@@ -460,30 +460,30 @@ function familySection() {
   return section('Семья',
     h('div', { class: 'kv' }, 'Вы: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты, история и подборки — только ваши.'),
     owner ? [
-      h('div', { class: 'sub' }, 'Родственник открывает ссылку в своём Telegram — и сразу слушает. У него будут свои лайки и плейлисты, а база — ваша группа и канал.'),
-      h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: async () => {
-        const name = await prompt('Для кого ссылка?', 'Например: Мама', '');
-        if (!name) return;
-        toast('Создаю вход для «' + name + '»…');
-        try {
-          const r = await backend.familyLink(name.slice(0, 30), () => prompt('Облачный пароль твинка', 'Telegram просит его для нового входа. Нужен один раз, приложение его не сохраняет.', '', true));
-          showInvite(name, 'https://t.me/' + BOT + '?startapp=' + r.code, r.shared);
-          refresh();
-        } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
-      } }, 'Пригласить')),
+      h('div', { class: 'sub' }, 'Одна ссылка на всю семью: отправьте её кому хотите. Человек открывает её в своём Telegram — и сразу слушает, со своими лайками и плейлистами. Каждый появится ниже под своим именем, отключить можно любого.'),
+      h('div', { class: 'pbtns' },
+        h('button', { class: 'btn pri', onclick: async () => {
+          toast('Готовлю ссылку…');
+          try {
+            const r = await backend.familyInvite(() => prompt('Облачный пароль твинка', 'На твинке ещё включён облачный пароль. Лучше отключите его (Telegram твинка → Настройки → Конфиденциальность → Облачный пароль), тогда этот вопрос пропадёт. Или введите его — один раз, приложение его не сохраняет.', '', true));
+            showInvite('https://t.me/' + BOT + '?startapp=' + r.code);
+          } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
+        } }, 'Пригласить'),
+        h('button', { class: 'btn', onclick: async () => {
+          if (!(await confirmBox('Сменить ссылку? Старая перестанет открываться. Кто уже подключён — продолжит слушать.'))) return;
+          try { await backend.familyResetLink(); toast('Старая ссылка отключена. Новая — по кнопке «Пригласить»'); } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
+        } }, 'Сменить ссылку')),
       h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключены'), listEl,
     ] : h('div', { class: 'sub' }, 'Музыка идёт из общей базы владельца.'));
 }
-function showInvite(name, link, shared) {
+function showInvite(link) {
   const copy = async (v, what) => {
     try { await navigator.clipboard.writeText(v); toast(what + ' скопирован' + (what === 'Ссылка' ? 'а' : '')); }
     catch (e) { prompt(what, 'Скопируйте вручную', v); }
   };
-  const text = 'Музыка 🎧 Открой ссылку — плеер сразу заработает. Если откроется просто чат с ботом: нажми кнопку бота внизу и вставь эту ссылку целиком.';
-  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ссылка для «' + name + '»'),
-    h('div', { class: 'sub' }, shared
-      ? 'Telegram не дал сделать отдельный вход, поэтому ссылка — с общим входом этого телефона. Работает так же, но отключить можно только всех сразу (кнопкой «Выйти»). Отправьте только своим.'
-      : 'Отправьте её только этому человеку: по ссылке можно слушать через общий аккаунт. Отключить можно здесь же, в «Семье».'),
+  const text = 'Музыка 🎧 Открой ссылку — плеер сразу заработает.';
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ссылка для семьи'),
+    h('div', { class: 'sub' }, 'Одна на всех — можно отправлять каждому. Отправляйте только своим: по ней слушают через ваш общий аккаунт.'),
     h('div', { class: 'opts' },
       h('button', { class: 'btn wide pri', onclick: () => {
         const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);

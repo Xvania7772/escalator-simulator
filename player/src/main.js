@@ -38,6 +38,8 @@ const backend = {
   logout: () => impl.logout(),
   inviteCode: () => impl.inviteCode(),
   familyLink: async (n, ask) => { await ready; return impl.familyLink(n, ask); },
+  familyInvite: async (ask) => { await ready; return impl.familyInvite(ask); },
+  familyResetLink: async () => { await ready; return impl.familyResetLink(); },
   familyList: async () => { await ready; return impl.familyList(); },
   familyRevoke: async (x) => { await ready; return impl.familyRevoke(x); },
 };

@@ -14,9 +14,9 @@ const peers = {};
 // Родственник открывает ссылку со своего Telegram — и сразу слушает, без входов и QR.
 const b64u = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-function packFamily(apiId, apiHash, session, shared = false) {
+function packFamily(apiId, apiHash, session, shared = false, kind = 0) {
   const head = Buffer.alloc(21);
-  head[0] = shared ? 3 : 2; head.writeUInt32BE(apiId, 1); Buffer.from(apiHash, 'hex').copy(head, 5);
+  head[0] = kind || (shared ? 3 : 2); head.writeUInt32BE(apiId, 1); Buffer.from(apiHash, 'hex').copy(head, 5);
   return b64u(Buffer.concat([head, Buffer.from(session.slice(1), 'base64')]));
 }
 export function parseFamily(code) {
@@ -24,13 +24,13 @@ export function parseFamily(code) {
     const c = (code || '').trim().replace(/^.*startapp=/, '').replace(/[^A-Za-z0-9_-].*$/, '');
     if (c.length < 300) return null;
     const b = unb64u(c);
-    if ((b[0] !== 2 && b[0] !== 3) || b.length < 280) return null;
-    return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64'), shared: b[0] === 3 };
+    if (![2, 3, 4].includes(b[0]) || b.length < 280) return null;
+    return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64'), shared: b[0] === 3, key: b[0] === 4, code: c };
   } catch (e) { return null; }
 }
 function applyFamily(f) {
   store.set('fam_via', '1'); // это устройство вошло по ссылке от владельца — значит, оно не владелец
-  store.set('fam_pending', f.shared ? 'shared' : 'own');
+  store.set('fam_pending', f.key ? 'key' : f.shared ? 'shared' : 'own');
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
 }
 // Новый вход в твинк: новый клиент просит вход по QR, а acceptor (уже вошедший клиент) сам его подтверждает.
@@ -99,6 +99,55 @@ export async function familyLink(name, askPassword) {
     return { code: packFamily(apiId, apiHash, store.get('tg_session'), true), shared: true };
   }
 }
+// ---------- семейная ссылка (одна на всех, постоянная) ----------
+// Владелец один раз создаёт вход «Vinyl · ссылка» и отправляет его ссылкой хоть всем сразу.
+// Телефон родственника при первом открытии сам заводит себе свой вход «Vinyl · <имя в Telegram>»
+// и дальше работает по нему, а ссылка остаётся рабочей для следующих. Нужен твинк без облачного пароля.
+const KEY_DM = 'Vinyl · ссылка';
+export async function familyInvite(askPassword) {
+  const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
+  const r = await client.invoke(new Api.account.GetAuthorizations());
+  const keys = (r.authorizations || []).filter((a) => a.deviceModel === KEY_DM && !a.passwordPending && !a.unconfirmed);
+  const have = store.get('fam_key');
+  if (have && keys.length) return { code: have };
+  // ссылка была сделана с другого телефона (её код тут не известен) или отключена — делаем новую
+  for (const a of keys) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  let c2;
+  try { c2 = await newLoginVia(client, 'ссылка', askPassword); }
+  catch (e) {
+    if (e.code === '2FA') throw new Error('на твинке включён облачный пароль. Отключите его: Telegram твинка → Настройки → Конфиденциальность → Облачный пароль');
+    throw e;
+  }
+  const code = packFamily(apiId, apiHash, c2.session.save(), false, 4);
+  try { await c2.disconnect(); } catch (e) {}
+  store.set('fam_key', code);
+  log('семейная ссылка создана');
+  return { code };
+}
+// «Сменить ссылку»: старая перестаёт открываться, уже подключённые остаются
+export async function familyResetLink() {
+  const r = await client.invoke(new Api.account.GetAuthorizations());
+  for (const a of r.authorizations || []) if (a.deviceModel === KEY_DM) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  store.del('fam_key');
+}
+async function ownLoginFromKey() {
+  const tries = parseInt(store.get('fam_tries') || '0', 10);
+  if (tries >= 5) return; // не выходит (например, вернули облачный пароль) — просто слушаем по ссылке
+  store.set('fam_tries', String(tries + 1));
+  try {
+    const name = (UNAME || 'семья').slice(0, 30);
+    const mine = await newLoginVia(client, name, null);
+    const old = client;
+    client = mine;
+    store.set('tg_session', mine.session.save());
+    store.del('fam_pending'); store.del('fam_tries');
+    try { await old.disconnect(); } catch (e) {}
+    log('свой вход «' + name + '» создан');
+  } catch (e) {
+    log('свой вход не создан (' + (e.code === '2FA' ? 'у твинка облачный пароль' : (e.errorMessage || e.message)) + ') — слушаю по общей ссылке');
+  }
+}
+
 // Первое открытие ссылки: если можно — заводим этому телефону собственный вход, а вход из ссылки закрываем.
 // С облачным паролем на твинке так нельзя (пароля у родственника нет) — тогда просто работаем по входу из ссылки:
 // он и так отдельный для этого человека, и владелец может его отключить
@@ -132,7 +181,7 @@ export async function familyList() {
   const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
   // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем
   for (const a of all) if (a.passwordPending || a.unconfirmed) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
-  return all.filter((a) => !a.passwordPending && !a.unconfirmed).map((a) => ({
+  return all.filter((a) => !a.passwordPending && !a.unconfirmed && a.deviceModel !== KEY_DM).map((a) => ({
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
   }));
 }
@@ -155,8 +204,9 @@ function parseInvite(code) {
 export async function init(ui, startParam) {
   // ссылка из семьи: применяем, если это новая ссылка (старую не применяем повторно поверх рабочей сессии)
   const fam = startParam && parseFamily(startParam);
-  if (fam && store.get('fam_link') !== fam.session.slice(-24)) {
-    applyFamily(fam); store.set('fam_link', fam.session.slice(-24)); store.set('fam_pending', fam.shared ? 'shared' : 'own'); log('вход по ссылке-приглашению');
+  if (fam && fam.code === store.get('fam_key')) log('это ваша же семейная ссылка — на этом телефоне ничего не меняю');
+  else if (fam && store.get('fam_link') !== fam.session.slice(-24)) {
+    applyFamily(fam); store.set('fam_link', fam.session.slice(-24)); log('вход по ссылке-приглашению');
   }
   let apiId = parseInt(store.get('api_id') || '', 10);
   let apiHash = store.get('api_hash') || '';
@@ -204,7 +254,9 @@ export async function init(ui, startParam) {
   });
   ui.hideQr();
   store.set('tg_session', client.session.save());
-  if (store.get('fam_pending')) await makeLinkOneTime(store.get('fam_pending') === 'shared');
+  const pend = store.get('fam_pending');
+  if (pend === 'key') await ownLoginFromKey();
+  else if (pend) await makeLinkOneTime(pend === 'shared');
   const me = await client.getMe();
   log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
 }
@@ -459,6 +511,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_pending'); store.del('fam_tries');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
