@@ -18,7 +18,7 @@ export async function init(ask) {
     store.set('api_hash', apiHash);
   }
   client = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
-    connectionRetries: 10, useWSS: true, floodSleepThreshold: 120, autoReconnect: true,
+    connectionRetries: 10, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
   });
   client.setLogLevel('error');
   log('подключаюсь к Telegram…');
@@ -165,7 +165,7 @@ async function getPart(loc, dcId, offset, limit) {
     } catch (e) {
       const m = e.errorMessage || e.message || String(e);
       if (++attempt > 6) throw e;
-      const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m);
+      const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       const wait = fw ? (parseInt(fw[1], 10) + 1) * 1000 : 600 * attempt;
       log('повтор куска @' + offset + ': ' + m);
       await sleep(wait);

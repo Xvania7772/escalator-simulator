@@ -1,7 +1,7 @@
 import { tg, log, sleep } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync } from './catalog.js';
+import { setBackend, loadLocal, sync, setStage } from './catalog.js';
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
 import { startUI, prompt, toast } from './ui.js';
@@ -37,12 +37,15 @@ log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platf
   startUI(backend);
   await Promise.all([loadLib(), loadLocal()]);
   restore();
+  setStage('подключаюсь к Telegram…');
   try {
     await impl.init((title, hint, secret) => prompt(title, hint, '', secret, false));
+    setStage('ищу канал и группу…');
     await impl.resolve();
     readyRes();
   } catch (e) {
     log('ОШИБКА входа: ' + (e.errorMessage || e.message || e));
+    setStage('нет связи с Telegram — откройте ⚙ → лог');
     toast('Не удалось подключиться к Telegram');
     return;
   }

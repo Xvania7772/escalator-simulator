@@ -13,7 +13,7 @@ let topicList = [];
 export const C = {
   tracks: [], byKey: new Map(), artists: new Map(), albums: new Map(), genres: new Map(),
   topics: [], favTopic: null, version: 0,
-  status: { g: '', c: '' },
+  status: { g: '', c: '', stage: '' },
 };
 const listeners = new Set();
 export function onCatalog(fn) { listeners.add(fn); }
@@ -34,6 +34,33 @@ export async function loadLocal() {
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ' треков');
 }
 
+export function setStage(text) { C.status.stage = text; C.background = true; emit(); }
+
+// Запрос с обработкой ограничений Telegram (FLOOD_WAIT): ждём и пробуем снова, с записью в лог
+async function page(src, args) {
+  for (let attempt = 0; ; attempt++) {
+    const t0 = performance.now();
+    try {
+      const r = await B.historyPage(src, args);
+      const ms = performance.now() - t0;
+      if (ms > 3000) log((src === 'g' ? 'группа' : 'канал') + ': медленный ответ ' + (ms / 1000).toFixed(1) + ' с');
+      return r;
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      const fw = /FLOOD_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
+      if (fw && attempt < 5) {
+        const sec = parseInt(fw[1], 10) + 1;
+        log('Telegram ограничил частоту запросов, жду ' + sec + ' с');
+        setStage('Telegram просит подождать ' + sec + ' с…');
+        await sleep(sec * 1000);
+        continue;
+      }
+      if (attempt < 3) { log('ошибка истории (' + m + '), повтор'); await sleep(2000 * (attempt + 1)); continue; }
+      throw e;
+    }
+  }
+}
+
 // ---------- синхронизация: один проход по истории (обложки и треки вместе, от новых к старым) ----------
 async function syncHist(src, onPage) {
   const k = src + ':hist';
@@ -49,7 +76,7 @@ async function syncHist(src, onPage) {
     let off = 0, maxId = M.top;
     const A = [], Ph = [];
     for (;;) {
-      const r = await B.historyPage(src, { offsetId: off, minId: M.top, limit: 100 });
+      const r = await page(src, { offsetId: off, minId: M.top, limit: 100 });
       if (!r.ids.length) break;
       A.push(...r.audio); Ph.push(...r.photo);
       maxId = Math.max(maxId, ...r.ids);
@@ -60,7 +87,7 @@ async function syncHist(src, onPage) {
     if (A.length) log((src === 'g' ? 'группа' : 'канал') + ': новых треков ' + A.length);
   }
   while (!M.done) {
-    const r = await B.historyPage(src, { offsetId: M.bottom || 0, limit: 100 });
+    const r = await page(src, { offsetId: M.bottom || 0, limit: 100 });
     M.total = r.count;
     if (!r.ids.length) { M.done = true; await save([], []); break; }
     if (!M.top) M.top = Math.max(...r.ids);
@@ -80,18 +107,27 @@ export async function sync() {
   try {
     const t = await B.topics();
     if (t.length) { topicList = t; await db.put('kv', 'topics', t); }
-    await syncHist('g');
+    const tg0 = Date.now();
+    setStage(meta['g:hist'].done ? 'проверяю новое в группе…' : 'загружаю группу…');
+    await syncHist('g', (src, M) => {
+      setStage('группа: ' + raw.g.audio.size + ' треков (' + Math.min(99, Math.round((M.seen / Math.max(1, M.total)) * 100)) + '%)');
+      if (Date.now() - lastRebuild > 1500) rebuild(true);
+    });
+    log('группа проиндексирована за ' + Math.round((Date.now() - tg0) / 1000) + ' с');
+    C.status.stage = '';
     rebuild();
     log('группа: ' + raw.g.audio.size + ' треков, ' + C.albums.size + ' альбомов');
     const t0 = Date.now();
     await syncHist('c', (src, M) => {
       C.status.c = Math.min(99, Math.round((M.seen / Math.max(1, M.total)) * 100)) + '% (' + raw.c.audio.size + ' треков)';
+      if (M.seen % 2000 < 100) log('канал: ' + C.status.c + ', ' + Math.round((Date.now() - t0) / 1000) + ' с');
       if (Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
     });
     C.status.c = '';
     rebuild();
     log('канал: ' + raw.c.audio.size + ' треков, ' + C.albums.size + ' альбомов (' + Math.round((Date.now() - t0) / 1000) + ' с)');
   } catch (e) {
+    C.status.stage = '';
     log('индексация прервана: ' + (e.errorMessage || e.message) + ' — продолжу при следующем запуске');
     rebuild();
   } finally { syncing = false; }

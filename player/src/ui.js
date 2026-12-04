@@ -184,7 +184,7 @@ const VIEWS = {
     const myArtists = [...C.artists.values()].filter((a) => a.mine).sort((a, b) => b.mine - a.mine).slice(0, 15);
     const rec = recent(15);
     return h('div', { class: 'view' },
-      header('Vinyl', st.g ? null : 'загружаю каталог…', ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
+      header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
       h('div', { class: 'cards' },
         card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, 'hero', null, icon('shuffle', 26)),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24)),
