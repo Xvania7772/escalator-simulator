@@ -10,3 +10,10 @@ const out = process.argv[3] || '../docs/player.js';
 await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
   outfile: out, inject: ['src/shim.js'], plugins: [stub], minify: true, sourcemap: false, logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"' } });
+// страница: подставляем версию
+import { readFileSync, writeFileSync } from 'fs';
+if (!process.argv[2]) {
+  const ver = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
+  writeFileSync('../docs/app.html', readFileSync('app.html', 'utf8').replaceAll('__VER__', ver));
+  console.log('app.html версия', ver);
+}

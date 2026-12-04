@@ -1,0 +1,190 @@
+// Реальный бэкенд: MTProto через GramJS, вход под твинком
+import { TelegramClient, Api } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import { store, log, sleep } from './util.js';
+
+const GROUP_ID = '-1004332714902';
+const CHANNEL = 'clubfanlossless';
+let client = null;
+const peers = {};
+
+export async function init(ask) {
+  let apiId = parseInt(store.get('api_id') || '', 10);
+  let apiHash = store.get('api_hash') || '';
+  if (!apiId || !apiHash) {
+    apiId = parseInt(await ask('api_id', 'Число с my.telegram.org → API development tools (аккаунт твинка)'), 10);
+    apiHash = await ask('api_hash', 'Длинная строка оттуда же', true);
+    store.set('api_id', String(apiId));
+    store.set('api_hash', apiHash);
+  }
+  client = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
+    connectionRetries: 10, useWSS: true, floodSleepThreshold: 120, autoReconnect: true,
+  });
+  client.setLogLevel('error');
+  log('подключаюсь к Telegram…');
+  await client.start({
+    phoneNumber: () => ask('Номер телефона', 'Номер твинка в формате +7…'),
+    phoneCode: () => ask('Код', 'Код пришёл в Telegram твинка'),
+    password: () => ask('Пароль', 'Пароль двухэтапной защиты', true),
+    onError: (e) => { log('вход: ' + (e.errorMessage || e.message)); return false; },
+  });
+  store.set('tg_session', client.session.save());
+  const me = await client.getMe();
+  log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
+}
+
+export async function resolve() {
+  try { peers.c = await client.getEntity(CHANNEL); } catch (e) { log('канал не найден: ' + e.message); }
+  try {
+    for (const d of await client.getDialogs({ limit: 300 })) {
+      if (String(d.id) === GROUP_ID) { peers.g = d.entity; break; }
+    }
+  } catch (e) { log('диалоги: ' + e.message); }
+  log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ'));
+  return { g: !!peers.g, c: !!peers.c };
+}
+
+export function connected() { return !!(client && client.connected); }
+
+export async function topics() {
+  if (!peers.g) return [];
+  try {
+    const r = await client.invoke(new Api.channels.GetForumTopics({
+      channel: peers.g, offsetDate: 0, offsetId: 0, offsetTopic: 0, limit: 100,
+    }));
+    return (r.topics || []).filter((t) => t.title).map((t) => ({ id: t.id, title: t.title }));
+  } catch (e) { log('темы: ' + (e.errorMessage || e.message)); return []; }
+}
+
+function topicOf(m) {
+  const r = m.replyTo;
+  if (!r) return 0;
+  return r.replyToTopId || (r.forumTopic ? r.replyToMsgId : 0) || 0;
+}
+
+function audioRec(m) {
+  const doc = m.media && m.media.document;
+  if (!doc) return null;
+  const at = doc.attributes || [];
+  const aud = at.find((a) => a.className === 'DocumentAttributeAudio');
+  const fn = at.find((a) => a.className === 'DocumentAttributeFilename');
+  if (!aud && !/audio|flac/i.test(doc.mimeType || '')) return null;
+  let t = (aud && aud.title) || '';
+  let a = (aud && aud.performer) || '';
+  if (!t && fn) {
+    const base = fn.fileName.replace(/\.[a-z0-9]+$/i, '');
+    const mm = /^(.+?)\s+-\s+(.+)$/.exec(base);
+    if (mm && !a) { a = mm[1]; t = mm[2]; } else t = base;
+  }
+  return {
+    id: m.id, a: a || 'Неизвестный исполнитель', t: t || 'Без названия',
+    d: (aud && aud.duration) || 0, s: Number(doc.size || 0), tp: topicOf(m),
+    th: !!(doc.thumbs && doc.thumbs.some((x) => x.className === 'PhotoSize' || x.className === 'PhotoSizeProgressive')),
+    dt: m.date || 0,
+  };
+}
+function photoRec(m) {
+  if (!m.message) return null;
+  return { id: m.id, cap: m.message, tp: topicOf(m) };
+}
+
+// Одна страница поиска. kind: 'audio' | 'photo'. Возвращает {recs, ids, count}
+export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, limit = 100 } = {}) {
+  const peer = peers[src];
+  if (!peer) return { recs: [], ids: [], count: 0 };
+  const res = await client.invoke(new Api.messages.Search({
+    peer, q,
+    filter: kind === 'audio' ? new Api.InputMessagesFilterMusic() : new Api.InputMessagesFilterPhotos(),
+    minDate: 0, maxDate: 0, offsetId, addOffset: 0, limit, maxId: 0, minId, hash: BigInt(0),
+  }));
+  const msgs = res.messages || [];
+  const conv = kind === 'audio' ? audioRec : photoRec;
+  return {
+    recs: msgs.map(conv).filter(Boolean),
+    ids: msgs.map((m) => m.id),
+    count: res.count != null ? res.count : msgs.length,
+  };
+}
+
+async function getMsg(src, id) {
+  const r = await client.getMessages(peers[src], { ids: [id] });
+  const m = r && r[0];
+  if (!m || !m.media) throw new Error('сообщение ' + id + ' не найдено');
+  return m;
+}
+
+const CHUNK = 512 * 1024;
+async function getPart(loc, dcId, offset, limit) {
+  let attempt = 0;
+  for (;;) {
+    try {
+      const r = await client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId);
+      if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
+      return r.bytes;
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      if (++attempt > 6) throw e;
+      const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m);
+      const wait = fw ? (parseInt(fw[1], 10) + 1) * 1000 : 600 * attempt;
+      log('повтор куска @' + offset + ': ' + m);
+      await sleep(wait);
+    }
+  }
+}
+
+export async function download(src, id, onProgress, ctl, threads = 8) {
+  const m = await getMsg(src, id);
+  const doc = m.media.document;
+  const size = Number(doc.size);
+  const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+  const out = new Uint8Array(size);
+  const parts = Math.ceil(size / CHUNK);
+  let next = 0, bytes = 0;
+  async function worker() {
+    while (!ctl.cancelled) {
+      const i = next++;
+      if (i >= parts) return;
+      const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
+      if (ctl.cancelled) return;
+      out.set(b, i * CHUNK);
+      bytes += b.length;
+      onProgress(bytes, size);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(32, threads)) }, worker));
+  if (ctl.cancelled) throw new Error('отменено');
+  return { bytes: out, mime: doc.mimeType || 'audio/flac' };
+}
+
+function pickSize(sizes) {
+  const ok = (sizes || []).filter((s) => s.className === 'PhotoSize' || s.className === 'PhotoSizeProgressive');
+  for (const t of ['m', 'x', 'y', 's']) { const s = ok.find((z) => z.type === t); if (s) return s; }
+  return ok[ok.length - 1];
+}
+
+// Обложка: kind 'photo' (пост-обложка альбома) или 'doc' (миниатюра внутри аудиофайла)
+export async function cover(src, id, kind) {
+  const m = await getMsg(src, id);
+  let loc, dc, sz;
+  if (kind === 'photo') {
+    const p = m.media.photo;
+    if (!p) return null;
+    sz = pickSize(p.sizes);
+    if (!sz) return null;
+    loc = new Api.InputPhotoFileLocation({ id: p.id, accessHash: p.accessHash, fileReference: p.fileReference, thumbSize: sz.type });
+    dc = p.dcId;
+  } else {
+    const d = m.media.document;
+    if (!d) return null;
+    sz = pickSize(d.thumbs);
+    if (!sz) return null;
+    loc = new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: sz.type });
+    dc = d.dcId;
+  }
+  const b = await getPart(loc, dc, 0, 512 * 1024);
+  return new Blob([b], { type: 'image/jpeg' });
+}
+
+export function logout() {
+  store.del('tg_session'); store.del('api_id'); store.del('api_hash');
+}

@@ -1,0 +1,71 @@
+// Фейковый бэкенд для проверки интерфейса без Telegram (?mock=1)
+import { sleep, hash } from './util.js';
+
+const ART = ['Король и Шут', 'Спектакль Джо', 'Кино', 'Сплин', 'Ария', 'Пикник', 'Агата Кристи', 'Nirvana', 'Metallica', 'Radiohead', 'Muse', 'Linkin Park', 'Земфира', 'Би-2', 'Ленинград', 'Наутилус Помпилиус'];
+const WORDS = ['Лесник', 'Ночь', 'Дорога', 'Ветер', 'Звезда', 'Город', 'Пламя', 'Тень', 'Море', 'Сон', 'Камень', 'Рыцарь', 'Друид', 'Цирк', 'Песня', 'Зима', 'Свет', 'Время', 'Дом', 'Небо'];
+const GEN = ['Rock', 'Punk', 'Metal', 'Alternative', 'Folk', 'Indie'];
+
+function build() {
+  const g = { audio: [], photo: [] }, c = { audio: [], photo: [] };
+  let id = 10;
+  const topics = [208, 1988, 2069, 2118];
+  for (let al = 0; al < 25; al++) {
+    const a = ART[al % 8];
+    g.photo.push({ id: id++, cap: (2000 + al) + ' - Альбом ' + WORDS[al % 20] + '\nFLAC (16-bit / 44.1 kHz) • Треков: 8', tp: 0 });
+    for (let i = 0; i < 8; i++) {
+      g.audio.push({ id: id++, a, t: WORDS[(al * 3 + i) % 20] + ' ' + (i + 1), d: 120 + ((al * 7 + i * 13) % 180), s: 25e6, tp: 0, th: i % 2 === 0, dt: 0 });
+    }
+  }
+  for (let i = 0; i < 60; i++) {
+    const src = g.audio[(i * 17) % g.audio.length];
+    g.audio.push({ ...src, id: id++, tp: topics[i % 4] });
+  }
+  id = 1000;
+  for (let al = 0; al < 300; al++) {
+    const a = ART[al % ART.length];
+    const y = 1985 + (al % 38);
+    c.photo.push({ id: id++, cap: a + ' - ' + WORDS[al % 20] + ' ' + WORDS[(al * 7) % 20] + ' (' + y + ') #' + GEN[al % 6] + ' #' + GEN[(al + 2) % 6], tp: 0 });
+    for (let i = 0; i < 10; i++) {
+      c.audio.push({ id: id++, a, t: WORDS[(al + i * 3) % 20] + ' ' + WORDS[(al * 5 + i) % 20], d: 150 + ((al + i * 31) % 200), s: 30e6, tp: 0, th: false, dt: 0 });
+    }
+  }
+  return { g, c };
+}
+const DATA = build();
+
+export async function init() { await sleep(200); }
+export async function resolve() { return { g: true, c: true }; }
+export function connected() { return true; }
+export async function topics() {
+  return [{ id: 1, title: 'General' }, { id: 208, title: 'Любимое' }, { id: 1988, title: 'Мрачное и сюжетное' }, { id: 2069, title: 'Тяжёлое и боевое' }, { id: 2118, title: 'Лиричное и грустное' }];
+}
+export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, limit = 100 } = {}) {
+  await sleep(src === 'c' ? 120 : 30);
+  let arr = DATA[src][kind].slice().sort((x, y) => y.id - x.id);
+  if (q) { const n = q.toLowerCase(); arr = arr.filter((r) => ((r.a || '') + ' ' + (r.t || r.cap)).toLowerCase().includes(n)); }
+  const count = arr.length;
+  if (minId) arr = arr.filter((r) => r.id > minId);
+  if (offsetId) arr = arr.filter((r) => r.id < offsetId);
+  arr = arr.slice(0, limit);
+  return { recs: arr.map((r) => ({ ...r })), ids: arr.map((r) => r.id), count };
+}
+export async function download(src, id, onProgress, ctl) {
+  const f = 't2_' + ((id % 5) + 1) + '.flac';
+  const r = await fetch(f);
+  const b = new Uint8Array(await r.arrayBuffer());
+  for (let i = 1; i <= 4; i++) { if (ctl.cancelled) throw new Error('отменено'); await sleep(150); onProgress((b.length * i) / 4, b.length); }
+  return { bytes: b, mime: 'audio/flac' };
+}
+export async function cover(src, id) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 320;
+  const x = c.getContext('2d');
+  const hu = hash(src + id) % 360;
+  const gr = x.createLinearGradient(0, 0, 320, 320);
+  gr.addColorStop(0, 'hsl(' + hu + ',60%,45%)'); gr.addColorStop(1, 'hsl(' + ((hu + 60) % 360) + ',60%,20%)');
+  x.fillStyle = gr; x.fillRect(0, 0, 320, 320);
+  x.fillStyle = 'rgba(255,255,255,.85)'; x.font = 'bold 120px sans-serif'; x.fillText('♪', 110, 200);
+  await sleep(80);
+  return new Promise((res) => c.toBlob(res, 'image/jpeg'));
+}
+export function logout() {}
