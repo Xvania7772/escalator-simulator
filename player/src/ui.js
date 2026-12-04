@@ -381,22 +381,24 @@ function familySection() {
         if (!name) return;
         toast('Создаю вход для «' + name + '»…');
         try {
-          const code = await backend.familyLink(name.slice(0, 30));
-          showInvite(name, 'https://t.me/' + BOT + '?startapp=' + code, code);
+          const r = await backend.familyLink(name.slice(0, 30));
+          showInvite(name, 'https://t.me/' + BOT + '?startapp=' + r.code, r.shared);
           refresh();
         } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
       } }, 'Пригласить')),
       h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключены'), listEl,
     ] : h('div', { class: 'sub' }, 'Музыка идёт из общей базы владельца.'));
 }
-function showInvite(name, link, code) {
+function showInvite(name, link, shared) {
   const copy = async (v, what) => {
     try { await navigator.clipboard.writeText(v); toast(what + ' скопирован' + (what === 'Ссылка' ? 'а' : '')); }
     catch (e) { prompt(what, 'Скопируйте вручную', v); }
   };
   const text = 'Музыка 🎧 Открой ссылку — плеер сразу заработает. Если откроется просто чат с ботом: нажми кнопку бота внизу и вставь эту ссылку целиком.';
   $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ссылка для «' + name + '»'),
-    h('div', { class: 'sub' }, 'Отправьте её только этому человеку: по ссылке можно слушать через общий аккаунт. Отключить можно здесь же, в «Семье».'),
+    h('div', { class: 'sub' }, shared
+      ? 'Telegram не дал сделать отдельный вход, поэтому ссылка — с общим входом этого телефона. Работает так же, но отключить можно только всех сразу (кнопкой «Выйти»). Отправьте только своим.'
+      : 'Отправьте её только этому человеку: по ссылке можно слушать через общий аккаунт. Отключить можно здесь же, в «Семье».'),
     h('div', { class: 'opts' },
       h('button', { class: 'btn wide pri', onclick: () => {
         const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);
