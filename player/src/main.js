@@ -150,38 +150,81 @@ const cache = new Map(); // index -> Promise<{url}>
 let cur = -1;
 let curUrl = null;
 
+const CHUNK = 512 * 1024;
+async function fastDownload(msg, onProgress, ctl) {
+  const doc = msg.media.document;
+  const size = Number(doc.size);
+  const dcId = doc.dcId;
+  const loc = new Api.InputDocumentFileLocation({
+    id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '',
+  });
+  const out = new Uint8Array(size);
+  const parts = Math.ceil(size / CHUNK);
+  const N = Math.max(1, Math.min(32, parseInt($('thr').value, 10) || 8));
+  let next = 0, done = 0, bytes = 0;
+  async function worker() {
+    while (!ctl.cancelled) {
+      const idx = next++;
+      if (idx >= parts) return;
+      let attempt = 0;
+      for (;;) {
+        if (ctl.cancelled) return;
+        try {
+          const r = await client.invoke(new Api.upload.GetFile({
+            location: loc, offset: BigInt(idx) * BigInt(CHUNK), limit: CHUNK, precise: false, cdnSupported: false,
+          }), dcId);
+          if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
+          out.set(r.bytes, idx * CHUNK);
+          bytes += r.bytes.length; done++;
+          onProgress(bytes);
+          break;
+        } catch (e) {
+          const m = e.errorMessage || e.message || String(e);
+          if (++attempt > 5) throw e;
+          const fw = /FLOOD_WAIT_(\d+)|FLOOD_PREMIUM_WAIT_(\d+)/.exec(m);
+          const wait = fw ? (parseInt(fw[1] || fw[2], 10) + 1) * 1000 : 500 * attempt;
+          log('повтор куска ' + idx + ': ' + m + ' (жду ' + (wait / 1000).toFixed(1) + ' с)');
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: N }, worker));
+  if (ctl.cancelled) throw new Error('отменено');
+  return out;
+}
+
 function download(i) {
-  if (cache.has(i)) return cache.get(i);
+  if (cache.has(i)) return cache.get(i).p;
   const it = results[i];
+  const ctl = { cancelled: false };
   const p = (async () => {
     const t = performance.now();
     let lastLog = 0;
-    log('качаю: ' + it.title + ' (' + (it.size / 1048576).toFixed(1) + ' МБ)');
-    const buf = await client.downloadMedia(it.msg, {
-      progressCallback: (done, total) => {
-        const now = performance.now();
-        if (now - lastLog > 3000) {
-          lastLog = now;
-          const mb = Number(done) / 1048576;
-          log('  ' + mb.toFixed(1) + ' МБ, ' + (mb / ((now - t) / 1000)).toFixed(2) + ' МБ/с');
-        }
-      },
-    });
+    log('качаю: ' + it.title + ' (' + (it.size / 1048576).toFixed(1) + ' МБ, потоков ' + $('thr').value + ')');
+    const buf = await fastDownload(it.msg, (bytes) => {
+      const now = performance.now();
+      if (now - lastLog > 3000) {
+        lastLog = now;
+        const mb = bytes / 1048576;
+        log('  ' + mb.toFixed(1) + ' МБ, ' + (mb / ((now - t) / 1000)).toFixed(2) + ' МБ/с');
+      }
+    }, ctl);
     const sec = (performance.now() - t) / 1000;
     const mb = buf.length / 1048576;
     log('скачано ' + mb.toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с (' + (mb / sec).toFixed(2) + ' МБ/с)');
-    const blob = new Blob([buf], { type: 'audio/flac' });
-    return { url: URL.createObjectURL(blob) };
+    return { url: URL.createObjectURL(new Blob([buf], { type: 'audio/flac' })) };
   })();
   p.catch((e) => { log('ошибка загрузки: ' + (e.message || e)); cache.delete(i); });
-  cache.set(i, p);
+  cache.set(i, { p, ctl });
   return p;
 }
 
 function dropOld(keep) {
   for (const [k, v] of cache) {
     if (!keep.includes(k)) {
-      v.then((x) => URL.revokeObjectURL(x.url)).catch(() => {});
+      v.ctl.cancelled = true;
+      v.p.then((x) => URL.revokeObjectURL(x.url)).catch(() => {});
       cache.delete(k);
     }
   }
@@ -192,6 +235,7 @@ async function playIndex(i) {
   if (i < 0 || i >= results.length) return;
   const my = ++playReq;
   const it = results[i];
+  dropOld([i, cur]);
   const tReq = performance.now();
   $('now').textContent = 'Загрузка: ' + it.title + '…';
   let r;
