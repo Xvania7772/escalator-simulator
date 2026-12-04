@@ -1,7 +1,7 @@
 // Реальный бэкенд: MTProto через GramJS, вход под твинком
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
-import { store, log, sleep } from './util.js';
+import { store, log, sleep, withTimeout } from './util.js';
 
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
@@ -142,7 +142,7 @@ async function flush() {
       const ws = ids.map((i) => [i, m.get(i)]);
       ids.forEach((i) => m.delete(i));
       try {
-        const r = await client.getMessages(peers[src], { ids });
+        const r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения');
         const by = new Map();
         for (const x of r || []) if (x && x.id) by.set(x.id, x);
         for (const [i, arr] of ws) {
@@ -159,7 +159,7 @@ async function getPart(loc, dcId, offset, limit) {
   let attempt = 0;
   for (;;) {
     try {
-      const r = await client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId);
+      const r = await withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 20000, 'кусок файла');
       if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
       return r.bytes;
     } catch (e) {
@@ -174,7 +174,14 @@ async function getPart(loc, dcId, offset, limit) {
 }
 
 export async function download(src, id, onProgress, ctl, threads = 8) {
-  const m = await getMsg(src, id);
+  const t0 = performance.now();
+  let m;
+  for (let a = 1; ; a++) {
+    try { m = await getMsg(src, id); break; }
+    catch (e) { if (a >= 3 || ctl.cancelled) throw e; log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a); }
+  }
+  const tm = performance.now() - t0;
+  if (tm > 2000) log('трек: сообщение получено за ' + (tm / 1000).toFixed(1) + ' с');
   const doc = m.media.document;
   const size = Number(doc.size);
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });

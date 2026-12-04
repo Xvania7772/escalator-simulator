@@ -67,3 +67,10 @@ export function h(tag, attrs, ...kids) {
 export function haptic(kind = 'light') {
   try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(kind); } catch (e) {}
 }
+
+// Общий флаг: плеер грузит трек — фоновые задачи уступают сеть
+export const busy = { loading: false };
+export function withTimeout(p, ms, what) {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('таймаут: ' + what)), ms); })]).finally(() => clearTimeout(t));
+}

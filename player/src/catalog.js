@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { norm, log, sleep } from './util.js';
+import { norm, log, sleep, busy } from './util.js';
 import { lib, onLib } from './cloud.js';
 
 let B = null; // бэкенд (tg или mock)
@@ -62,6 +62,9 @@ async function page(src, args) {
 }
 
 // ---------- синхронизация: один проход по истории (обложки и треки вместе, от новых к старым) ----------
+// Канал огромный (сотни тысяч постов): держим в индексе только свежие посты,
+// остальное ищется через поиск Telegram
+const CHANNEL_CAP = 30000;
 async function syncHist(src, onPage) {
   const k = src + ':hist';
   const M = meta[k];
@@ -76,6 +79,7 @@ async function syncHist(src, onPage) {
     let off = 0, maxId = M.top;
     const A = [], Ph = [];
     for (;;) {
+      while (busy.loading) await sleep(500);
       const r = await page(src, { offsetId: off, minId: M.top, limit: 100 });
       if (!r.ids.length) break;
       A.push(...r.audio); Ph.push(...r.photo);
@@ -86,7 +90,8 @@ async function syncHist(src, onPage) {
     await save(A, Ph);
     if (A.length) log((src === 'g' ? 'группа' : 'канал') + ': новых треков ' + A.length);
   }
-  while (!M.done) {
+  while (!M.done && !(src === 'c' && (M.seen || 0) >= CHANNEL_CAP)) {
+    while (busy.loading) await sleep(500); // трек грузится — не мешаем
     const r = await page(src, { offsetId: M.bottom || 0, limit: 100 });
     M.total = r.count;
     if (!r.ids.length) { M.done = true; await save([], []); break; }
@@ -95,7 +100,7 @@ async function syncHist(src, onPage) {
     M.seen = (M.seen || 0) + r.ids.length;
     await save(r.audio, r.photo);
     onPage && onPage(src, M);
-    await sleep(src === 'c' ? 120 : 20);
+    await sleep(src === 'c' ? 400 : 20);
   }
 }
 
@@ -119,7 +124,7 @@ export async function sync() {
     log('группа: ' + raw.g.audio.size + ' треков, ' + C.albums.size + ' альбомов');
     const t0 = Date.now();
     await syncHist('c', (src, M) => {
-      C.status.c = Math.min(99, Math.round((M.seen / Math.max(1, M.total)) * 100)) + '% (' + raw.c.audio.size + ' треков)';
+      C.status.c = Math.min(99, Math.round((M.seen / Math.min(CHANNEL_CAP, Math.max(1, M.total))) * 100)) + '% (' + raw.c.audio.size + ' треков)';
       if (M.seen % 2000 < 100) log('канал: ' + C.status.c + ', ' + Math.round((Date.now() - t0) / 1000) + ' с');
       if (Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
     });
@@ -132,12 +137,14 @@ export async function sync() {
     rebuild();
   } finally { syncing = false; }
 }
-export function channelComplete() { return !!(meta['c:hist'] && meta['c:hist'].done); }
+// канал целиком не индексируется — поиск по нему всегда дополняется сервером
+export function channelComplete() { return false; }
+function channelIndexed() { const M = meta['c:hist'] || {}; return !!(M.done || (M.seen || 0) >= CHANNEL_CAP); }
 export function indexStats() {
   const M = meta['c:hist'] || {};
   return {
     g: raw.g.audio.size, c: raw.c.audio.size, cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
-    cDone: channelComplete(), albums: C.albums.size, artists: C.artists.size,
+    cDone: channelIndexed(), cSeen: (meta['c:hist'] || {}).seen || 0, cTotal: (meta['c:hist'] || {}).total || 0, albums: C.albums.size, artists: C.artists.size,
   };
 }
 export async function resetIndex() {

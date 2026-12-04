@@ -1,4 +1,4 @@
-import { log, store, sleep } from './util.js';
+import { log, store, sleep, busy } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl } from './catalog.js';
 import { lib } from './cloud.js';
 
@@ -186,8 +186,9 @@ function entry(t, isCurrent) {
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     return URL.createObjectURL(new Blob([r.bytes], { type: blobType(r.mime) }));
   })();
-  ent.p.then(() => { ent.done = true; preRes(null); onDownloaded(t); }, (e) => {
+  ent.p.then(() => { ent.done = true; preRes(null); if (current() === t) busy.loading = false; onDownloaded(t); }, (e) => {
     preRes(null);
+    if (current() === t) busy.loading = false;
     if (cache.get(t.key) === ent) cache.delete(t.key);
     if (!ctl.cancelled) log('ошибка загрузки «' + t.t + '»: ' + (e.errorMessage || e.message || e));
   });
@@ -240,6 +241,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   cleanup();
   const t0 = performance.now();
   const ent = entry(t, true);
+  busy.loading = !ent.done;
   let url, partial = false;
   try {
     if (ent.done || store.get('quick') === '0') url = await ent.p;

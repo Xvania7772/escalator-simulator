@@ -193,7 +193,7 @@ const VIEWS = {
       lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, cover(null, 'big', p.name), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
       myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
       homeAlbums.length ? section('Альбомы из канала', hscroll(homeAlbums.map(albumTile))) : null,
-      st.cDone ? null : h('div', { class: 'note' }, 'Канал индексируется в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по нему уже работает через Telegram.'));
+      st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
   },
 
   search() {
@@ -304,7 +304,8 @@ const VIEWS = {
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',
         h('div', { class: 'kv' }, 'Группа: ' + plural(st.g, 'трек', 'трека', 'треков')),
-        h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + (st.cDone ? ' (полностью)' : ' — индексируется, ' + st.cPct + '%')),
+        h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
+        h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram.'),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс')),
       section('Загрузка',
