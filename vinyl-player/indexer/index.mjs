@@ -172,7 +172,8 @@ async function fullPass(files) {
     if (!idx.top) idx.top = Math.max(...r.ids);
     idx.bottom = Math.min(...r.ids);
     idx.A.push(...r.A); idx.P.push(...r.P);
-    if (++pages % 250 === 0) say('страниц ' + pages + ', треков ' + idx.A.length + ', пройдено ' + Math.round((1 - idx.bottom / Math.max(1, idx.top)) * 100) + '%');
+    if (++pages % 1000 === 0) console.log('::notice::Прогресс: ' + idx.A.length + ' треков, пройдено ' + Math.round((1 - idx.bottom / Math.max(1, idx.top)) * 100) + '% (' + Math.round((Date.now() - T0) / 60000) + ' мин)');
+    if (pages % 250 === 0) say('страниц ' + pages + ', треков ' + idx.A.length + ', пройдено ' + Math.round((1 - idx.bottom / Math.max(1, idx.top)) * 100) + '%');
     if (Date.now() - lastSave > CHECKPOINT_MS) {
       const m = await put('partial', idx); await drop(oldPartial); oldPartial = [{ msg: m }]; lastSave = Date.now();
     }
