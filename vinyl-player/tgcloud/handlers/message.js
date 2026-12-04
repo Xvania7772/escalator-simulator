@@ -1,13 +1,28 @@
-// handlers/message.js — runs on each `message` update. The file name is the
-// Telegram update type; the platform calls the default export with the matching
-// payload (here, a Message). The full update is available as `ctx.update`.
+// handlers/message.js — ответ бота в личке: на /start и на любое сообщение — кнопка, открывающая плеер.
+// Плеер живёт на GitHub Pages; бот сам ничего не хранит.
 
 import { api } from 'sdk';
 
-export default async function (message, ctx) {
-  // Echo the text back — replace with your own logic.
-  await api.sendMessage({
-    chat_id: message.chat.id,
-    text: `You said: ${message.text ?? '(no text)'}`,
-  });
+const APP = 'https://xvania7772.github.io/escalator-simulator/';
+const openBtn = { reply_markup: { inline_keyboard: [[{ text: '▶️ Открыть плеер', web_app: { url: APP } }]] } };
+
+export default async function (message) {
+  if (!message.chat || message.chat.type !== 'private') return; // в группе молчим
+  const text = (message.text || '').trim();
+
+  if (/^\/start\b/.test(text)) {
+    // кнопка «Плеер» рядом с полем ввода — чтобы не искать это сообщение
+    try {
+      await api.setChatMenuButton({ chat_id: message.chat.id, menu_button: { type: 'web_app', text: 'Плеер', web_app: { url: APP } } });
+    } catch (e) {}
+    const name = (message.from && message.from.first_name) || '';
+    await api.sendMessage({
+      chat_id: message.chat.id,
+      text: `Привет${name ? ', ' + name : ''}! 🎧\n\nЭто музыкальный плеер: FLAC из «Моей музыки» и @clubfanlossless, поиск, перемешка, миксы, офлайн.\n\nОткрыть — кнопкой ниже или «Плеер» слева от поля ввода. Если ты из семьи — открой ссылку-приглашение, которую тебе прислали.`,
+      ...openBtn,
+    });
+    return;
+  }
+
+  await api.sendMessage({ chat_id: message.chat.id, text: 'Музыка — в плеере 👇', ...openBtn });
 }

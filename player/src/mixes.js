@@ -1,7 +1,7 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
-import { C, likedTracks, splitArtists } from './catalog.js';
+import { C, likedTracks, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
-import { norm, hash } from './util.js';
+import { hash } from './util.js';
 import { plays, lastPlayed, hist, statsVer } from './stats.js';
 
 // ---------- профиль вкуса ----------
@@ -25,7 +25,7 @@ function profile() {
   for (const al of C.albums.values()) {
     if (!al.genres.length) continue;
     const ans = new Set(al.tracks.map((t) => t.pa));
-    if (al.artist) ans.add(norm(splitArtists(al.artist)[0]));
+    if (al.ark) ans.add(al.ark);
     for (const an of ans) for (const g of al.genres) inc(ag, an, g.toLowerCase());
   }
   // темы группы как «настроения» артиста
@@ -75,7 +75,7 @@ export function related(an, n = 6) {
 }
 
 function artistPool(an, cap = 60) {
-  const a = C.artists.get(an);
+  const a = artistByKey(an);
   if (!a) return [];
   const mine = a.tracks.filter((t) => t.src === 'g');
   const other = a.tracks.filter((t) => t.src !== 'g');

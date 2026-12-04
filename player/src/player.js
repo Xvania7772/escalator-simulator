@@ -1,5 +1,5 @@
 import { log, store, sleep, busy, ukey } from './util.js';
-import { C, trackByKey, isLiked, likedTracks, coverUrl } from './catalog.js';
+import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix } from './mixes.js';
@@ -57,7 +57,7 @@ export function ctxList(desc) {
     case 'all': return C.tracks.filter((t) => t.src === 'g');
     case 'likes': return likedTracks();
     case 'topic': { const x = C.topics.find((z) => String(z.id) === String(desc.id)); return x ? x.tracks : []; }
-    case 'artist': { const a = C.artists.get(desc.id); return a ? artistTracks(a) : []; }
+    case 'artist': { const a = artistByKey(desc.id); return a ? artistTracks(a) : []; }
     case 'album': { const a = C.albums.get(desc.id); return a ? a.tracks : []; }
     case 'playlist': { const p = lib.playlists.find((z) => z.id === desc.id); return p ? p.tracks.map(trackByKey).filter(Boolean) : []; }
     case 'offline': return off.cachedKeys().map(trackByKey).filter(Boolean);

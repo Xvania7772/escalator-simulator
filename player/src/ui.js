@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
-import { C, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { loudOn, enableNow, loudState } from './loud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB } from './offline.js';
@@ -226,7 +226,7 @@ const VIEWS = {
     const gmixes = mine.length ? genreMixes() : [];
     const fresh = newAlbums(20);
     const forgot = mine.length ? forgotten() : [];
-    const myArtists = [...C.artists.values()].filter((a) => a.mine).sort((a, b) => b.mine - a.mine).slice(0, 15);
+    const myArtists = [...C.artists.values()].filter((a) => a.mine && a.main).sort((a, b) => b.mine - a.mine).slice(0, 15);
     return h('div', { class: 'view' },
       header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
       h('div', { class: 'cards' },
@@ -282,8 +282,13 @@ const VIEWS = {
         const f = norm(flt.value); s.f = flt.value;
         let items;
         if (seg === 'ar') {
-          items = memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name))).filter((a) => !f || a.an.includes(f));
-          out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)));
+          // гости фитов (1–2 совместных трека) не засоряют список: они под отдельной кнопкой и находятся фильтром
+          const all = memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name)));
+          const ff = f ? fold(f) : '';
+          items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => a.main || s.guests);
+          const nGuests = f || s.guests ? 0 : all.length - items.length;
+          out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : '') + (a.main ? '' : ' · гость'), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)),
+            nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fill(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + ' из совместных треков') : '');
         } else {
           items = memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort((a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.title, [a.artist, a.year].filter(Boolean).join(' · '), () => go('album', { key: a.key }), null, a)));
@@ -297,7 +302,7 @@ const VIEWS = {
   },
 
   artist({ an }) {
-    const a = C.artists.get(an);
+    const a = artistByKey(an);
     if (!a) return h('div', { class: 'view' }, header('Артист не найден'));
     const desc = { type: 'artist', id: an, title: a.name };
     const list = artistTracks(a);
@@ -315,7 +320,7 @@ const VIEWS = {
     const desc = { type: 'album', id: key, title: a.title };
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, cover(a, 'xl'), h('h1', null, a.title),
-        h('div', { class: 'sub link', onclick: () => go('artist', { an: a.an }) }, a.artist),
+        artistByKey(a.ark) ? h('div', { class: 'sub link', onclick: () => go('artist', { an: a.ark }) }, a.artist) : h('div', { class: 'sub' }, a.artist),
         h('div', { class: 'sub' }, [a.year, ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
       playButtons(desc, a.tracks),
       trackList(a.tracks, desc, { numbered: true }));
@@ -691,7 +696,7 @@ function renderFull(force) {
         ibtn('list', () => { showQueue = !showQueue; renderFull(true); }, showQueue ? 'acc' : '', 26, 'Очередь')),
       showQueue ? queueView() : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
-        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (C.artists.has(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
+        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
         h('div', { class: 'fp-times' }, h('span', { id: 'tCur' }, '0:00'), h('span', { id: 'tDur' }, fmtDur(t.d)))),

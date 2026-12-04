@@ -11,7 +11,7 @@ const meta = {}; // 'g:audio' -> {top,bottom,done,total}
 let topicList = [];
 
 export const C = {
-  tracks: [], byKey: new Map(), artists: new Map(), albums: new Map(), genres: new Map(),
+  tracks: [], byKey: new Map(), artists: new Map(), alias: new Map(), albums: new Map(), genres: new Map(),
   topics: [], favTopic: null, version: 0,
   status: { g: '', c: '', stage: '' },
 };
@@ -161,6 +161,14 @@ export function splitArtists(a) {
   const parts = (a || '').split(SPLIT).map((x) => x.trim()).filter(Boolean);
   return parts.length ? parts : [a || ''];
 }
+// «A & B», «A / B», «A vs B», «A with B», «A + B» делим, только если хоть один из них есть в каталоге сам по себе:
+// «Nagart & Хелависа» → Nagart + Хелависа, а «Simon & Garfunkel» остаётся группой
+const AMP = /\s+(?:&|\/|\+|vs\.?|with)\s+/i;
+// гость в названии: «Песня (feat. X)», «Песня [ft. X]», «Песня (при участии X)»
+const FEAT_T = /[([]\s*(?:feat\.?|ft\.?|featuring|при уч\.|при участии|с участием)\s+([^)\]]+)[)\]]/i;
+const NOT_ARTIST = /^(va|v a|various|various artists|сборник|разные|разные исполнители|unknown|unknown artist|неизвестен|неизвестный исполнитель|артист|исполнитель)$/;
+const cleanName = (n) => n.trim().replace(/[\s.,;:]+$/, '').replace(/^[\s.,;:]+/, '');
+export const artistByKey = (k) => C.artists.get(k) || C.artists.get(C.alias.get(k)) || null;
 function parseCaption(src, cap) {
   const lines = cap.split('\n').map((s) => s.trim()).filter(Boolean);
   const genres = [...cap.matchAll(/#([\p{L}\p{N}_]+)/gu)].map((m) => m[1].replace(/_/g, ' '));
@@ -208,9 +216,13 @@ export function rebuild(background = false) {
           al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], an: norm(pc.artist) };
           albums.set(key, al);
         }
+        // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста
+        // (сравниваем первого исполнителя: «Би-2 & Сплин» подходит к альбому «Би-2 feat. Сплин»)
         if (src === 'c' && al.an && !/^(va|various)/.test(al.an)) {
-          const tn = r._an !== undefined ? r._an : (r._an = norm(r.a), r._tn = norm(r.t), r._an);
-          if (tn && !tn.includes(al.an) && !al.an.includes(tn)) al = null;
+          const first = (x) => norm(splitArtists(x)[0].split(AMP)[0]);
+          const aa = al.a1 || (al.a1 = first(al.artist));
+          const ta = r._a1 !== undefined ? r._a1 : (r._a1 = first(r.a));
+          if (ta && aa && !ta.includes(aa) && !aa.includes(ta)) al = null;
         }
       }
       const t = makeTrack(src, r);
@@ -245,18 +257,52 @@ export function rebuild(background = false) {
       (genres.get(gk) || genres.set(gk, { name: g, albums: [] }).get(gk)).albums.push(al);
     }
   }
+  // ---------- артисты ----------
+  // 1) кто встречается сам по себе (без соавторов) — по ним решаем, делить ли «A & B»
+  const solo = new Set();
+  const baseKey = (k) => k.replace(/^the /, '');
+  for (const t of tracks) if (t.arn.length === 1 && !AMP.test(t.arn[0])) { const k = norm(t.arn[0]); solo.add(k); solo.add(baseKey(k)); }
+  const partsOf = (n) => {
+    const sub = n.split(AMP).map(cleanName).filter(Boolean);
+    return sub.length > 1 && sub.some((x) => solo.has(baseKey(norm(x)))) ? sub : [cleanName(n)];
+  };
+  // 2) все исполнители трека: из тега + гости из названия; «Various Artists» артистом не считаем
+  const cnt = new Map();
+  for (const t of tracks) {
+    const names = t.arn.flatMap(partsOf);
+    const fm = FEAT_T.exec(t.t || '');
+    if (fm) names.push(...splitArtists(fm[1]).flatMap(partsOf));
+    const ks = [], ns = [];
+    for (const n of names) { const k = norm(n); if (!k || NOT_ARTIST.test(k) || ks.includes(k)) continue; ks.push(k); ns.push(n); }
+    t._ks = ks; t._ns = ns;
+    ks.forEach((k) => cnt.set(k, (cnt.get(k) || 0) + 1));
+  }
+  // 3) «The Prodigy» и «Prodigy» — один артист (ключ — у кого больше треков)
+  const alias = new Map();
+  for (const k of cnt.keys()) {
+    if (!k.startsWith('the ')) continue;
+    const b = k.slice(4);
+    if (!b || !cnt.has(b)) continue;
+    if (cnt.get(k) > cnt.get(b)) alias.set(b, k); else alias.set(k, b);
+  }
+  const canon = (k) => alias.get(k) || k;
   const forms = new Map(); // артист -> {написание: [сольно, всего]}
   for (const t of tracks) {
     t.h = t.an + ' ' + t.tn + (t.al ? ' ' + (t.al.tn || (t.al.tn = norm(t.al.title))) : '');
-    t.ars.forEach((k, i) => {
-      if (!k) return;
+    const ks = [], ns = [];
+    t._ks.forEach((k, i) => { k = canon(k); if (!ks.includes(k)) { ks.push(k); ns.push(t._ns[i]); } });
+    t._ks = t._ns = undefined;
+    if (ks.length) { t.ars = ks; t.arn = ns; t.pa = ks[0]; }
+    ks.forEach((k, i) => {
       let ar = artists.get(k);
-      if (!ar) { ar = { an: k, name: t.arn[i], tracks: [], albums: [], mine: 0 }; artists.set(k, ar); }
-      if (!ar.tracks.includes(t)) { ar.tracks.push(t); if (t.src === 'g') ar.mine++; }
+      if (!ar) { ar = { an: k, name: ns[i], tracks: [], albums: [], mine: 0, solo: 0, main: false }; artists.set(k, ar); }
+      ar.tracks.push(t);
+      if (t.src === 'g') ar.mine++;
+      if (ks.length === 1) ar.solo++;
       const f = forms.get(k) || forms.set(k, new Map()).get(k);
-      const c = f.get(t.arn[i]) || [0, 0];
-      c[1]++; if (t.ars.length === 1) c[0]++;
-      f.set(t.arn[i], c);
+      const c = f.get(ns[i]) || [0, 0];
+      c[1]++; if (ks.length === 1) c[0]++;
+      f.set(ns[i], c);
     });
   }
   // имя артиста — самое частое написание в сольных треках
@@ -264,12 +310,21 @@ export function rebuild(background = false) {
     const best = [...f.entries()].sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1])[0];
     if (best) artists.get(k).name = best[0];
   }
+  // альбом → артист: по подписи альбома, если такого нет — по первому треку
+  const keyOfName = (name) => { const n = partsOf(splitArtists(name)[0])[0] || ''; return canon(norm(n)); };
   for (const al of albums.values()) {
-    const k = norm(splitArtists(al.artist)[0]);
-    const ar = artists.get(k) || (al.tracks[0] && artists.get(al.tracks[0].pa));
+    let k = al.artist ? keyOfName(al.artist) : '';
+    if (!artists.has(k)) k = (al.tracks.find((t) => artists.has(t.pa)) || {}).pa || '';
+    al.ark = k;
+    const ar = artists.get(k);
     if (ar && !ar.albums.includes(al)) ar.albums.push(al);
   }
-  for (const ar of artists.values()) ar.albums.sort((a, b) => (b.year || 0) - (a.year || 0));
+  // «основные» артисты — есть сольные треки, альбом или хотя бы 3 трека; остальные — гости фитов
+  for (const ar of artists.values()) {
+    ar.albums.sort((a, b) => (b.year || 0) - (a.year || 0));
+    ar.main = ar.solo > 0 || ar.albums.length > 0 || ar.tracks.length >= 3;
+  }
+  C.alias = alias;
   C.tracks = tracks; C.byKey = byKey; C.artists = artists; C.albums = albums; C.genres = genres;
   C.topics = topicList.map((tp) => ({ id: tp.id, title: tp.title, tracks: tracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
     .filter((x) => x.tracks.length);
@@ -351,7 +406,7 @@ function searchMode(q, mode) {
   const qn = norm(q);
   const m = matcher(q, mode);
   const artists = [...C.artists.values()].filter((a) => m(a, a.an))
-    .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
+    .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.main - x.main || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
   const albums = [...C.albums.values()].filter((a) => m(a, a.an + ' ' + (a.tn || (a.tn = norm(a.title)))))
     .sort((x, y) => (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) || (y.year || 0) - (x.year || 0)).slice(0, 20);
   const scored = [];

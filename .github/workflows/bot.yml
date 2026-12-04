@@ -1,0 +1,30 @@
+# Выкладывает ответы бота (vinyl-player/tgcloud) в Telegram Serverless.
+# Нужен секрет репозитория TGCLOUD_TOKEN: @BotFather → бот → Serverless → CLI Access → Access token.
+name: bot
+on:
+  push:
+    paths:
+      - 'vinyl-player/tgcloud/**'
+      - '.github/workflows/bot.yml'
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+    defaults:
+      run:
+        working-directory: vinyl-player
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Нет токена — пропускаю
+        if: ${{ env.TGCLOUD_TOKEN == '' }}
+        run: echo "::warning::Добавьте секрет TGCLOUD_TOKEN (Settings → Secrets and variables → Actions) и перезапустите"
+      - name: Выложить обработчик сообщений
+        if: ${{ env.TGCLOUD_TOKEN != '' }}
+        run: |
+          npm ci
+          npx tgcloud push tgcloud/handlers/message.js --force
