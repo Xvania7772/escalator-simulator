@@ -180,7 +180,8 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const out = new Uint8Array(size);
   const parts = Math.ceil(size / CHUNK);
-  let next = 0, bytes = 0;
+  let next = 0, bytes = 0, contig = 0, prefixSent = false;
+  const got = new Uint8Array(parts);
   async function worker() {
     while (!ctl.cancelled) {
       const i = next++;
@@ -188,8 +189,15 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
       if (ctl.cancelled) return;
       out.set(b, i * CHUNK);
+      got[i] = 1;
+      while (contig < parts && got[contig]) contig++;
       bytes += b.length;
       onProgress(bytes, size);
+      // начало файла скачано подряд — можно начинать играть, не дожидаясь конца
+      if (ctl.onPrefix && !prefixSent && contig < parts && contig * CHUNK >= (ctl.prefixBytes || 2097152)) {
+        prefixSent = true;
+        ctl.onPrefix(out.slice(0, contig * CHUNK), doc.mimeType || 'audio/flac');
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, Math.min(32, threads)) }, worker));

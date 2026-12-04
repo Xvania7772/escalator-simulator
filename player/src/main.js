@@ -1,4 +1,4 @@
-import { tg, log, sleep } from './util.js';
+import { tg, log, sleep, store } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage } from './catalog.js';
@@ -9,6 +9,8 @@ import { startUI, prompt, toast } from './ui.js';
 if (tg) {
   try { tg.ready(); tg.expand(); } catch (e) {}
   try { if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes(); } catch (e) {}
+  // на весь экран (Bot API 8.0+); выключается в настройках
+  try { if (tg.isVersionAtLeast('8.0') && store.get('fullscreen') !== '0' && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
   try { if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor('bg_color'); tg.setBackgroundColor('bg_color'); } } catch (e) {}
 }
 window.addEventListener('error', (e) => log('JS-ошибка: ' + e.message));

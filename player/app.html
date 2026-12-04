@@ -17,6 +17,8 @@
   --sep: var(--tg-theme-section-separator-color, rgba(127,127,127,.18));
   --card: rgba(127,127,127,.13);
   --sb: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
+  /* в полноэкранном режиме сверху кнопки Telegram и «чёлка» */
+  --st: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
   color-scheme: dark light;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -24,7 +26,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   font: 15px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 input { font: inherit; color: inherit; -webkit-user-select: text; user-select: text; }
-#app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; padding-top: var(--st); }
 #views { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .view { padding: 8px 16px 24px; max-width: 720px; margin: 0 auto; }
 h1 { font-size: 26px; margin: 0; letter-spacing: -.3px; }
@@ -122,7 +124,7 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 @keyframes sp { to { transform: rotate(360deg); } }
 
 #full { position: fixed; inset: 0; z-index: 10; background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 28%, var(--bg)) 0%, var(--bg) 60%);
-  transform: translateY(100%); transition: transform .28s cubic-bezier(.3,.7,.2,1); display: flex; flex-direction: column; padding: 8px 22px calc(var(--sb) + 18px); }
+  transform: translateY(100%); transition: transform .28s cubic-bezier(.3,.7,.2,1); display: flex; flex-direction: column; padding: calc(var(--st) + 8px) 22px calc(var(--sb) + 18px); }
 #full.open { transform: none; }
 .fp-top { display: flex; align-items: center; gap: 8px; }
 .fp-ctx { flex: 1; text-align: center; min-width: 0; } .fp-ctx b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -149,7 +151,7 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .sh-i { display: block; width: 100%; text-align: left; padding: 14px 18px; font-size: 16px; }
 .sh-i:active { background: var(--card); }
 .sh-i.danger { color: #ff453a; } .sh-i.cancel { text-align: center; font-weight: 600; color: var(--acc); }
-#modal { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: none; align-items: flex-start; justify-content: center; padding: 12vh 16px 0; }
+#modal { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: none; align-items: flex-start; justify-content: center; padding: calc(var(--st) + 8vh) 16px 0; }
 #modal.open { display: flex; }
 .md { background: var(--bg2); border-radius: 16px; padding: 18px; width: 100%; max-width: 420px; }
 .md h2 { margin: 0 0 4px; }

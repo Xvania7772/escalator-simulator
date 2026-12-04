@@ -16,6 +16,9 @@ function build() {
       g.audio.push({ id: id++, a, t: WORDS[(al * 3 + i) % 20] + ' ' + (i + 1), d: 120 + ((al * 7 + i * 13) % 180), s: 25e6, tp: 0, th: i % 2 === 0, dt: 0 });
     }
   }
+  g.audio.push({ id: id++, a: 'Спектакль Джо, Кино', t: 'Фит один', d: 200, s: 2e7, tp: 0, th: false, dt: 0 });
+  g.audio.push({ id: id++, a: 'СПЕКТАКЛЬ ДЖО feat. Сплин', t: 'Фит два', d: 210, s: 2e7, tp: 0, th: false, dt: 0 });
+  g.audio.push({ id: id++, a: 'Ария;Пикник', t: 'Фит три', d: 220, s: 2e7, tp: 0, th: false, dt: 0 });
   for (let i = 0; i < 60; i++) {
     const src = g.audio[(i * 17) % g.audio.length];
     g.audio.push({ ...src, id: id++, tp: topics[i % 4] });
@@ -53,7 +56,12 @@ export async function download(src, id, onProgress, ctl) {
   const f = 't2_' + ((id % 5) + 1) + '.flac';
   const r = await fetch(f);
   const b = new Uint8Array(await r.arrayBuffer());
-  for (let i = 1; i <= 4; i++) { if (ctl.cancelled) throw new Error('отменено'); await sleep(150); onProgress((b.length * i) / 4, b.length); }
+  for (let i = 1; i <= 4; i++) {
+    if (ctl.cancelled) throw new Error('отменено');
+    await sleep(window.__mockSlow || 150);
+    onProgress((b.length * i) / 4, b.length);
+    if (i === 2 && ctl.onPrefix) ctl.onPrefix(b.slice(0, b.length / 2), 'audio/flac');
+  }
   return { bytes: b, mime: 'audio/flac' };
 }
 export async function cover(src, id) {

@@ -148,6 +148,12 @@ export async function resetIndex() {
 }
 
 // ---------- построение каталога ----------
+// «A, B feat. C» → [A, B, C]. По «&» не делим: «Simon & Garfunkel» — одна группа
+const SPLIT = /\s*[,;]\s*|\s+(?:feat\.?|ft\.?|featuring|x|×)\s+/i;
+export function splitArtists(a) {
+  const parts = (a || '').split(SPLIT).map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts : [a || ''];
+}
 function parseCaption(src, cap) {
   const lines = cap.split('\n').map((s) => s.trim()).filter(Boolean);
   const genres = [...cap.matchAll(/#([\p{L}\p{N}_]+)/gu)].map((m) => m[1].replace(/_/g, ' '));
@@ -164,7 +170,9 @@ function parseCaption(src, cap) {
 
 function makeTrack(src, r) {
   if (r._an === undefined) { r._an = norm(r.a); r._tn = norm(r.t); }
-  return { key: src + r.id, src, id: r.id, a: r.a, t: r.t, d: r.d, s: r.s, th: r.th, al: null, tps: null, an: r._an, tn: r._tn, h: '' };
+  if (!r._ars) { r._arn = splitArtists(r.a); r._ars = r._arn.map(norm); }
+  return { key: src + r.id, src, id: r.id, a: r.a, t: r.t, d: r.d, s: r.s, th: r.th, al: null, tps: null, an: r._an, tn: r._tn,
+    ars: r._ars, arn: r._arn, pa: r._ars[0], h: '' };
 }
 
 export function rebuild(background = false) {
@@ -230,15 +238,28 @@ export function rebuild(background = false) {
       (genres.get(gk) || genres.set(gk, { name: g, albums: [] }).get(gk)).albums.push(al);
     }
   }
+  const forms = new Map(); // артист -> {написание: [сольно, всего]}
   for (const t of tracks) {
     t.h = t.an + ' ' + t.tn + (t.al ? ' ' + (t.al.tn || (t.al.tn = norm(t.al.title))) : '');
-    let ar = artists.get(t.an);
-    if (!ar) { ar = { an: t.an, name: t.a, tracks: [], albums: [], mine: 0 }; artists.set(t.an, ar); }
-    ar.tracks.push(t);
-    if (t.src === 'g') ar.mine++;
+    t.ars.forEach((k, i) => {
+      if (!k) return;
+      let ar = artists.get(k);
+      if (!ar) { ar = { an: k, name: t.arn[i], tracks: [], albums: [], mine: 0 }; artists.set(k, ar); }
+      if (!ar.tracks.includes(t)) { ar.tracks.push(t); if (t.src === 'g') ar.mine++; }
+      const f = forms.get(k) || forms.set(k, new Map()).get(k);
+      const c = f.get(t.arn[i]) || [0, 0];
+      c[1]++; if (t.ars.length === 1) c[0]++;
+      f.set(t.arn[i], c);
+    });
+  }
+  // имя артиста — самое частое написание в сольных треках
+  for (const [k, f] of forms) {
+    const best = [...f.entries()].sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1])[0];
+    if (best) artists.get(k).name = best[0];
   }
   for (const al of albums.values()) {
-    const ar = artists.get(al.an) || (al.tracks[0] && artists.get(al.tracks[0].an));
+    const k = norm(splitArtists(al.artist)[0]);
+    const ar = artists.get(k) || (al.tracks[0] && artists.get(al.tracks[0].pa));
     if (ar && !ar.albums.includes(al)) ar.albums.push(al);
   }
   for (const ar of artists.values()) ar.albums.sort((a, b) => (b.year || 0) - (a.year || 0));

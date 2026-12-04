@@ -289,9 +289,16 @@ const VIEWS = {
 
   settings() {
     const st = indexStats();
-    const thr = h('input', { class: 'inp small', type: 'number', min: 1, max: 32, value: store.get('threads') || '8', onchange: (e) => store.set('threads', String(e.target.value)) });
+    const thr = h('input', { class: 'inp small', type: 'number', min: 1, max: 32, value: store.get('threads') || '12', onchange: (e) => store.set('threads', String(e.target.value)) });
     const pre = h('input', { type: 'checkbox', onchange: (e) => store.set('prefetch', e.target.checked ? '1' : '0') });
     pre.checked = store.get('prefetch') !== '0';
+    const quick = h('input', { type: 'checkbox', onchange: (e) => store.set('quick', e.target.checked ? '1' : '0') });
+    quick.checked = store.get('quick') !== '0';
+    const fsBox = h('input', { type: 'checkbox', onchange: (e) => {
+      store.set('fullscreen', e.target.checked ? '1' : '0');
+      try { if (e.target.checked) tg.requestFullscreen(); else tg.exitFullscreen(); } catch (err) { log('экран: ' + err.message); }
+    } });
+    fsBox.checked = store.get('fullscreen') !== '0';
     const logEl = h('pre', { class: 'log' });
     attachLog(logEl);
     return h('div', { class: 'view' }, header('Настройки'),
@@ -302,7 +309,10 @@ const VIEWS = {
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс')),
       section('Загрузка',
         h('label', { class: 'kv' }, 'Потоков загрузки ', thr),
-        h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек')),
+        h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
+        h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)')),
+      tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? section('Экран',
+        h('label', { class: 'kv' }, fsBox, ' На весь экран')) : null,
       section('Лог', logEl,
         h('div', { class: 'pbtns' },
           h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
@@ -409,7 +419,7 @@ function trackMenu(t, desc, playlist) {
     [isLiked(t) ? 'Убрать из любимого' : '♥ В любимое', () => toggleLike(t)],
     ['В плейлист…', () => choosePlaylist(t)],
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
-    C.artists.has(t.an) ? ['Артист: ' + t.a, () => go('artist', { an: t.an })] : null,
+    ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
     t.al ? ['Альбом: ' + t.al.title, () => go('album', { key: t.al.key })] : null,
   ]);
 }
@@ -495,7 +505,7 @@ function renderFull(force) {
         ibtn('list', () => { showQueue = !showQueue; renderFull(true); }, showQueue ? 'acc' : '', 26, 'Очередь')),
       showQueue ? queueView() : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
-        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { if (C.artists.has(t.an)) { closeFull(); go('artist', { an: t.an }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
+        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (C.artists.has(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
         h('div', { class: 'fp-times' }, h('span', { id: 'tCur' }, '0:00'), h('span', { id: 'tDur' }, fmtDur(t.d)))),
@@ -507,7 +517,7 @@ function renderFull(force) {
         h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)));
   }
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
-  $('fpLoad').textContent = P.loading ? 'Загрузка ' + Math.round(P.progress * 100) + '%' : '';
+  $('fpLoad').textContent = P.loading ? 'Загрузка ' + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
 }
 function queueView() {
   const box = h('div', { class: 'queue' });

@@ -66,13 +66,13 @@ export function artistTracks(a) {
 function pick(list) {
   if (!list.length) return null;
   const cnt = new Map();
-  for (const t of list) cnt.set(t.an, (cnt.get(t.an) || 0) + 1);
+  for (const t of list) cnt.set(t.pa, (cnt.get(t.pa) || 0) + 1);
   const nArt = cnt.size;
   const K = Math.min(4, nArt - 1);
   const qKeys = P.queue.map((x) => x.t.key);
   const avoidN = Math.min(Math.floor(list.length * 0.85), 800);
   const recentKeys = new Set(qKeys.concat(hist).slice(-avoidN));
-  const lastArt = P.queue.slice(-K).map((x) => x.t.an);
+  const lastArt = P.queue.slice(-K).flatMap((x) => x.t.ars || [x.t.an]);
   const ctxFav = P.ctx && P.ctx.type === 'likes';
   const veryRecent = new Set(qKeys.slice(-Math.min(list.length - 1, 20)));
   const last = P.queue.length ? P.queue[P.queue.length - 1].t : null;
@@ -80,10 +80,10 @@ function pick(list) {
     const cand = [], ws = [];
     let sum = 0;
     for (const t of list) {
-      if (relax === 0 && (recentKeys.has(t.key) || (K > 0 && lastArt.includes(t.an)))) continue;
+      if (relax === 0 && (recentKeys.has(t.key) || (K > 0 && (t.ars || [t.an]).some((a) => lastArt.includes(a))))) continue;
       if (relax === 1 && veryRecent.has(t.key)) continue;
       if (relax === 2 && t === last && list.length > 1) continue;
-      let w = 1 / Math.sqrt(cnt.get(t.an));
+      let w = 1 / Math.sqrt(cnt.get(t.pa));
       if (!ctxFav && isLiked(t)) w *= 1.8;
       w /= 1 + (skips[t.key] || 0);
       if (!plays[t.key]) w *= 1.25;
@@ -166,29 +166,38 @@ export function removeFromQueue(i) {
 }
 
 // ---------- загрузка ----------
-const cache = new Map(); // key -> {p, ctl}
-function download(t) {
-  if (cache.has(t.key)) return cache.get(t.key).p;
-  const ctl = { cancelled: false };
-  const p = (async () => {
+const cache = new Map(); // key -> {p, ctl, pre, done}
+const blobType = (m) => (/flac/i.test(m) ? 'audio/flac' : m);
+function entry(t, isCurrent) {
+  if (cache.has(t.key)) return cache.get(t.key);
+  const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
+  let preRes;
+  const pre = new Promise((r) => { preRes = r; });
+  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime) => preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) })));
+  const ent = { ctl, pre, done: false };
+  ent.p = (async () => {
     const t0 = performance.now();
-    const threads = parseInt(store.get('threads') || '8', 10);
+    // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
+    const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
     const r = await B.download(t.src, t.id, (done, total) => {
       if (current() === t) { P.progress = done / total; emitProgress(); }
     }, ctl, threads);
     const sec = (performance.now() - t0) / 1000;
-    log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с');
-    return URL.createObjectURL(new Blob([r.bytes], { type: /flac/i.test(r.mime) ? 'audio/flac' : r.mime }));
+    log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
+    return URL.createObjectURL(new Blob([r.bytes], { type: blobType(r.mime) }));
   })();
-  const ent = { p, ctl };
+  ent.p.then(() => { ent.done = true; preRes(null); onDownloaded(t); }, (e) => {
+    preRes(null);
+    if (cache.get(t.key) === ent) cache.delete(t.key);
+    if (!ctl.cancelled) log('ошибка загрузки «' + t.t + '»: ' + (e.errorMessage || e.message || e));
+  });
   cache.set(t.key, ent);
-  p.catch((e) => { if (cache.get(t.key) === ent) cache.delete(t.key); if (!ctl.cancelled) log('ошибка загрузки «' + t.t + '»: ' + (e.errorMessage || e.message || e)); });
-  return p;
+  return ent;
 }
 let progT = 0;
 function emitProgress() { const n = performance.now(); if (n - progT > 300) { progT = n; emit(); } }
 
-function prefetch() {
+function cleanup() {
   const keep = new Set();
   const cur = current();
   if (cur) keep.add(cur.key);
@@ -201,8 +210,16 @@ function prefetch() {
       cache.delete(k);
     }
   }
-  if (nx && store.get('prefetch') !== '0') download(nx.t).catch(() => {});
 }
+// Следующий трек качаем только когда текущий уже скачан целиком — иначе они делят канал
+function prefetch() {
+  cleanup();
+  const cur = current();
+  const ce = cur && cache.get(cur.key);
+  const nx = P.queue[P.qi + 1];
+  if (nx && ce && ce.done && store.get('prefetch') !== '0') entry(nx.t, false);
+}
+function onDownloaded(t) { if (current() === t) prefetch(); }
 
 // ---------- воспроизведение ----------
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false;
@@ -220,11 +237,18 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   audio.pause();
   setMeta(t);
   emit();
-  prefetch();
+  cleanup();
   const t0 = performance.now();
-  let url;
-  try { url = await download(t); }
-  catch (e) {
+  const ent = entry(t, true);
+  let url, partial = false;
+  try {
+    if (ent.done || store.get('quick') === '0') url = await ent.p;
+    else {
+      // что раньше: начало файла (быстрый старт) или весь файл
+      const pre = await Promise.race([ent.pre, ent.p.then(() => null)]);
+      if (pre && !ent.done) { url = pre; partial = true; } else url = await ent.p;
+    }
+  } catch (e) {
     if (my !== req) return;
     P.loading = false; emit();
     if (!autoplay) return;
@@ -234,17 +258,39 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   }
   if (my !== req) return;
   fails = 0;
+  P.partial = partial; waitingFull = false;
   audio.src = url;
   if (seek) { try { audio.currentTime = seek; } catch (e) {} }
   P.loading = false;
   if (autoplay) {
-    try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с)'); }
+    try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : '') + ')'); }
     catch (e) { log('play(): ' + e.name + ' ' + e.message); }
+  }
+  if (partial) {
+    ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => {});
   }
   playStartedAt = Date.now();
   prefetch();
   emit();
   persist();
+}
+
+// Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
+let waitingFull = false;
+function swapToFull(full, preUrl) {
+  const pos = audio.currentTime;
+  const wasPlaying = !audio.paused || waitingFull;
+  P.partial = false; waitingFull = false; P.loading = false;
+  const onMeta = () => {
+    audio.removeEventListener('loadedmetadata', onMeta);
+    try { audio.currentTime = pos; } catch (e) {}
+    if (wasPlaying) audio.play().catch((e) => log('play(): ' + e.message));
+  };
+  audio.addEventListener('loadedmetadata', onMeta);
+  audio.src = full;
+  setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
+  log('переключился на полный файл (позиция ' + pos.toFixed(1) + ' с)');
+  emit();
 }
 
 export function toggle() {
@@ -265,6 +311,7 @@ export function prev() {
 export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, sec)); }
 
 audio.addEventListener('ended', () => {
+  if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
   if (t) { plays[t.key] = (plays[t.key] || 0) + 1; if (!curCountedPlay) hist.push(t.key); curCountedPlay = true; saveStats(); }
   log('трек закончился → следующий');
@@ -276,7 +323,10 @@ audio.addEventListener('timeupdate', () => {
   posState();
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => { emit(); if (ev === 'pause') persist(); });
-audio.addEventListener('error', () => log('ошибка аудио: код ' + (audio.error && audio.error.code)));
+audio.addEventListener('error', () => {
+  if (P.partial) { waitingFull = true; P.loading = true; log('начало файла не играется, жду докачку'); emit(); return; }
+  log('ошибка аудио: код ' + (audio.error && audio.error.code));
+});
 
 // ---------- экран блокировки ----------
 let posT = 0;
