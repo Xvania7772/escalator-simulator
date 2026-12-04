@@ -91,6 +91,14 @@ export async function cover(src, id) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
 export function logout() {}
+// тест: window.__mockIdx = [{id, kind, v, top, nA, bytes}] — файлы каталога; сам файл берётся по адресу __idx/<id>
+export async function catalogFiles() { return window.__mockIdx || null; }
+export async function catalogDownload(id, onProgress) {
+  const r = await fetch('__idx/' + id);
+  const b = new Uint8Array(await r.arrayBuffer());
+  onProgress(b.length, b.length);
+  return b;
+}
 
 export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } = {}) {
   await sleep(src === 'c' ? 120 : 30);

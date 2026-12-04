@@ -293,11 +293,29 @@ export async function groupCreatorId() {
   } catch (e) { log('создатель группы: ' + (e.errorMessage || e.message)); return null; }
 }
 
+// ---------- готовый каталог канала (его собирает индексатор в GitHub Actions) ----------
+const SVC_TITLE = 'Vinyl · каталог';
+// файлы в закрытом канале «Vinyl · каталог»: [{id, kind: base|delta|partial, v, top, nA, bytes, built}]
+export async function catalogFiles() {
+  if (!peers.k) return null;
+  const out = [];
+  for (const m of await withTimeout(client.getMessages(peers.k, { limit: 50 }), 20000, 'каталог')) {
+    if (!m || !m.media || !m.message) continue;
+    let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
+    if (meta && meta.kind) out.push({ ...meta, id: m.id });
+  }
+  return out;
+}
+export async function catalogDownload(id, onProgress) {
+  return (await download('k', id, onProgress, { cancelled: false }, 8)).bytes;
+}
+
 export async function resolve() {
   try { peers.c = await client.getEntity(CHANNEL); } catch (e) { log('канал не найден: ' + e.message); }
   try {
     for (const d of await client.getDialogs({ limit: 300 })) {
-      if (String(d.id) === GROUP_ID) { peers.g = d.entity; break; }
+      if (String(d.id) === GROUP_ID) peers.g = d.entity;
+      else if (d.isChannel && d.title === SVC_TITLE) peers.k = d.entity;
     }
   } catch (e) { log('диалоги: ' + e.message); }
   log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ'));
@@ -384,7 +402,7 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 }
 
 // Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
-const pend = { g: new Map(), c: new Map() };
+const pend = { g: new Map(), c: new Map(), k: new Map() };
 let flushT = null;
 function getMsg(src, id) {
   return new Promise((res, rej) => {
@@ -395,7 +413,7 @@ function getMsg(src, id) {
 }
 async function flush() {
   flushT = null;
-  for (const src of ['g', 'c']) {
+  for (const src of ['g', 'c', 'k']) {
     const m = pend[src];
     while (m.size) {
       const ids = [...m.keys()].slice(0, 100);

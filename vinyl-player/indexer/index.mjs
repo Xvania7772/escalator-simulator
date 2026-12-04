@@ -21,7 +21,7 @@ import fs from 'node:fs';
 const CHANNEL = 'clubfanlossless';
 const SVC_TITLE = 'Vinyl · каталог';
 // Формат 2: gzip из строк. Первая строка — {заголовок}, дальше по строке на запись:
-// трек — массив из 7 значений, фото — из 2. Телефон читает файл потоком, не держа его целиком в памяти.
+// трек — [id, исполнитель, название, длит., размер, миниатюра, дата, норм. название или 0], фото — [id, подпись]. Телефон читает файл потоком, не держа его целиком в памяти.
 // Формат 1 (один большой JSON) читаем для совместимости и переводим в формат 2.
 const FORMAT = 2;
 const T0 = Date.now();
@@ -124,10 +124,13 @@ async function listFiles() {
   for (const k of Object.keys(out)) out[k].sort((a, b) => b.msg.id - a.msg.id);
   return out;
 }
+// нормализованное название — точно как norm() в плеере (util.js); 0 — «то же, что в нижнем регистре»
+export const norm = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const withTn = (r) => { if (r.length !== 7) return r; const tn = norm(r[2]); return [...r, tn === r[2].toLowerCase() ? 0 : tn]; };
 export function encode(idx) {
   const head = { v: FORMAT, src: idx.src, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, built: idx.built, nA: idx.A.length, nP: idx.P.length };
   const parts = [JSON.stringify(head)];
-  for (const r of idx.A) parts.push(JSON.stringify(r));
+  for (const r of idx.A) parts.push(JSON.stringify(withTn(r)));
   for (const r of idx.P) parts.push(JSON.stringify(r));
   return zlib.gzipSync(Buffer.from(parts.join('\n')), { level: 9 });
 }
