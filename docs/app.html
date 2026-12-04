@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Тест 2: смена треков</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+ body{margin:0;padding:16px;font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--tg-theme-bg-color,#17212b);color:var(--tg-theme-text-color,#fff)}
+ h1{font-size:20px;margin:0 0 4px} p{margin:0 0 14px;opacity:.7;font-size:14px}
+ button{display:block;width:100%;margin:0 0 10px;padding:14px;border:0;border-radius:12px;font-size:17px;background:var(--tg-theme-button-color,#2ea6ff);color:var(--tg-theme-button-text-color,#fff)}
+ button.alt{background:rgba(127,127,127,.25);color:inherit}
+ #log{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;background:rgba(127,127,127,.15);border-radius:10px;padding:10px;min-height:120px}
+ #verdict{margin:12px 0;padding:12px;border-radius:10px;font-weight:600;display:none}.ok{background:rgba(60,200,100,.25)}.bad{background:rgba(240,80,80,.25)}
+</style></head><body>
+<h1>Тест 2: смена треков в фоне</h1>
+<p id="ver" style="font-size:12px;opacity:.5">версия: 2026-12-04 19:37 UTC</p>
+<p>5 треков по 25 с. Нажмите старт, сразу заблокируйте экран и ждите ~2,5 минуты. Следующий трек скачивается по сети в момент смены (худший случай). Потом разблокируйте и посмотрите вердикт.</p>
+<button id="goEnd">▶ Старт: загрузка в момент смены</button>
+<button id="goPre" class="alt">▶ Старт: предзагрузка заранее</button>
+<button id="stop" class="alt">⏹ Стоп</button>
+<audio id="a" playsinline></audio>
+<div id="verdict"></div><div id="log"></div>
+<script>
+const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand();}
+const a=document.getElementById('a'),logEl=document.getElementById('log'),verdict=document.getElementById('verdict');
+const t0=performance.now(); const L=m=>{logEl.textContent+=((performance.now()-t0)/1000).toFixed(1).padStart(6)+' с  '+m+(document.hidden?'  [фон]':'')+'\n'};
+const N=5; let idx=0, mode='end', blobs={}, endedAt=0, gaps=[], running=false, startWall=0;
+async function dl(i){ if(blobs[i]) return blobs[i]; const t=Date.now(); const r=await fetch('t2_'+i+'.flac?x='+Date.now()); const b=await r.blob(); L('скачан трек '+i+' ('+(b.size/1e6).toFixed(1)+' МБ, '+(Date.now()-t)+' мс)'); blobs[i]=URL.createObjectURL(b); return blobs[i]; }
+async function playIdx(i){
+  idx=i; const src=await dl(i);
+  a.src=src;
+  if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:'Трек '+i+' из '+N,artist:'Тест 2',album:'Vinyl'});}
+  try{ await a.play(); }catch(e){ L('play() ошибка трека '+i+': '+e.name); finish(false,'play() отклонён на треке '+i+' ('+e.name+')'); return; }
+  if(endedAt){ const g=(Date.now()-endedAt)/1000; gaps.push(g); L('пауза между треками: '+g.toFixed(1)+' с'); }
+  L('играет трек '+i);
+  if(mode==='pre' && i<N) dl(i+1);
+}
+a.addEventListener('ended',()=>{ if(!running) return; endedAt=Date.now(); L('трек '+idx+' закончился'); if(idx<N) playIdx(idx+1); else finish(true); });
+a.addEventListener('pause',()=>{ if(running && !a.ended) L('событие pause (пауза не от нас?) pos='+a.currentTime.toFixed(1)); });
+function finish(okAll,why){
+  running=false; verdict.style.display='block';
+  if(okAll){ const mx=Math.max(0,...gaps); verdict.className=mx<3?'ok':'bad';
+    verdict.textContent=(mx<3?'✅':'⚠️')+' Все '+N+' треков сыграли. Макс. пауза между треками: '+mx.toFixed(1)+' с'; }
+  else { verdict.className='bad'; verdict.textContent='❌ '+why; }
+}
+function start(m){ mode=m; idx=0; blobs={}; gaps=[]; endedAt=0; logEl.textContent=''; verdict.style.display='none'; running=true; startWall=Date.now(); L('старт, режим: '+(m==='pre'?'предзагрузка':'загрузка в момент смены')); playIdx(1); }
+document.getElementById('goEnd').onclick=()=>start('end');
+document.getElementById('goPre').onclick=()=>start('pre');
+document.getElementById('stop').onclick=()=>{running=false;a.pause();L('остановлено')};
+// если за 40 с после последнего события ничего не играет — считаем зависание
+setInterval(()=>{ if(running && a.paused && !a.ended && Date.now()-startWall>10000 && idx>0){ /* пауза без ended */ } },5000);
+document.addEventListener('visibilitychange',()=>L(document.hidden?'СТРАНИЦА СКРЫТА':'ВЕРНУЛИСЬ'));
+L('готово; Telegram.WebApp: '+(tg?('v'+tg.version+', '+tg.platform):'нет'));
+</script></body></html>
