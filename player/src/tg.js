@@ -124,6 +124,25 @@ export async function familyInvite(askPassword) {
   log('семейная ссылка создана');
   return { code };
 }
+// ---------- ключ для индексатора (GitHub Actions) ----------
+// Отдельный вход «Vinyl · индексатор»: его можно отключить, не трогая остальных. Старый при этом закрываем.
+const IDX_DM = 'Vinyl · индексатор';
+export async function indexerKey() {
+  const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
+  const r = await client.invoke(new Api.account.GetAuthorizations());
+  for (const a of r.authorizations || []) if (a.deviceModel === IDX_DM || a.deviceModel === 'Vinyl · индексатор') { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  const c2 = await newLoginVia(client, 'индексатор', null);
+  const code = packFamily(apiId, apiHash, c2.session.save(), false, 5);
+  try { await c2.disconnect(); } catch (e) {}
+  log('ключ для индексатора создан');
+  return code;
+}
+export async function indexerStatus() {
+  const r = await client.invoke(new Api.account.GetAuthorizations());
+  const a = (r.authorizations || []).find((x) => x.deviceModel === IDX_DM);
+  return a ? { active: a.dateActive, ip: a.country || '' } : null;
+}
+
 // «Сменить ссылку»: старая перестаёт открываться, уже подключённые остаются
 export async function familyResetLink() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
@@ -181,7 +200,7 @@ export async function familyList() {
   const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
   // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем
   for (const a of all) if (a.passwordPending || a.unconfirmed) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
-  return all.filter((a) => !a.passwordPending && !a.unconfirmed && a.deviceModel !== KEY_DM).map((a) => ({
+  return all.filter((a) => !a.passwordPending && !a.unconfirmed && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM).map((a) => ({
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
   }));
 }

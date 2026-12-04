@@ -1,0 +1,233 @@
+// Индексатор канала для плеера. Работает в GitHub Actions (см. .github/workflows/indexer.yml).
+//
+// Что делает: проходит канал целиком (сотни тысяч постов) и кладёт сжатый каталог файлами
+// в закрытый канал твинка «Vinyl · каталог». Телефоны скачивают готовый файл вместо того,
+// чтобы часами листать канал сами.
+//
+// Файлы в «Vinyl · каталог» (подпись каждого — JSON с полем kind):
+//   base    — весь канал до поста top (пересобирается раз в месяц или когда добавка разрослась)
+//   delta   — посты новее base (обновляется при каждом запуске, килобайты)
+//   partial — недоделанный первый проход (если не уложились в лимит времени — продолжим отсюда)
+//
+// Ключ — секрет TG_INDEXER: строка из плеера (⚙ → «Ключ для индексатора»).
+// В лог пишутся только числа — названия треков в публичные логи не попадают.
+
+import { TelegramClient, Api } from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
+import { CustomFile } from 'telegram/client/uploads.js';
+import zlib from 'node:zlib';
+import fs from 'node:fs';
+
+const CHANNEL = 'clubfanlossless';
+const SVC_TITLE = 'Vinyl · каталог';
+const FORMAT = 1;
+const T0 = Date.now();
+const BUDGET_MS = (parseInt(process.env.MAX_MINUTES || '320', 10)) * 60000; // GitHub даёт 6 ч на задачу
+const CHECKPOINT_MS = 25 * 60000;
+const PAUSE_MS = 300;
+const DELTA_MAX = 15000;              // столько треков в добавке — пора пересобрать base
+const BASE_MAX_AGE = 30 * 86400;      // и раз в месяц — тоже
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
+const notice = (m) => { console.log('::notice::' + m); summary(m); };
+function summary(m) { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); }
+
+// ---------- ключ: тот же формат, что у ссылок плеера ----------
+export function parseKey(code) {
+  const c = (code || '').trim().replace(/^.*startapp=/, '').replace(/[^A-Za-z0-9_-].*$/, '');
+  const b = Buffer.from(c.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  if (b.length < 280) throw new Error('ключ не распознан — скопируйте его в плеере заново');
+  return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64') };
+}
+
+// ---------- записи (как на телефоне, но компактнее) ----------
+// трек:  [id, исполнитель, название, длительность, размер, есть_миниатюра, дата]
+// фото:  [id, подпись] — от подписи оставляем только то, что нужно для альбома:
+//        первую строку, хэштеги (жанры) и «Треков: N»
+export function compactCap(cap) {
+  const lines = cap.split('\n').map((s) => s.trim()).filter(Boolean);
+  let out = lines[0] || '';
+  const tags = [...cap.matchAll(/#[\p{L}\p{N}_]+/gu)].map((m) => m[0]).filter((t) => !out.includes(t));
+  if (tags.length) out += '\n' + [...new Set(tags)].join(' ');
+  const c = /(?:Треков|Tracks)\s*:\s*(\d+)|(\d+)\s+(?:треков|трека|tracks)\b/i.exec(cap);
+  if (c) out += '\nТреков: ' + (c[1] || c[2]);
+  return out;
+}
+export function audioRow(m) {
+  const doc = m.media && m.media.document;
+  if (!doc) return null;
+  const at = doc.attributes || [];
+  const aud = at.find((a) => a.className === 'DocumentAttributeAudio');
+  const fn = at.find((a) => a.className === 'DocumentAttributeFilename');
+  if (!aud && !/audio|flac/i.test(doc.mimeType || '')) return null;
+  let t = (aud && aud.title) || '';
+  let a = (aud && aud.performer) || '';
+  if (!t && fn) {
+    const base = fn.fileName.replace(/\.[a-z0-9]+$/i, '');
+    const mm = /^(.+?)\s+-\s+(.+)$/.exec(base);
+    if (mm && !a) { a = mm[1]; t = mm[2]; } else t = base;
+  }
+  const th = !!(doc.thumbs && doc.thumbs.some((x) => x.className === 'PhotoSize' || x.className === 'PhotoSizeProgressive'));
+  return [m.id, a || 'Неизвестный исполнитель', t || 'Без названия', (aud && aud.duration) || 0, Number(doc.size || 0), th ? 1 : 0, m.date || 0];
+}
+export function photoRow(m) { return m.message ? [m.id, compactCap(m.message)] : null; }
+
+export function emptyIndex() { return { v: FORMAT, src: CHANNEL, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [] }; }
+// склеить: новые записи поверх старых, без повторов, от новых к старым
+export function merge(base, add) {
+  const out = { ...base, A: [], P: [] };
+  for (const k of ['A', 'P']) {
+    const seen = new Set();
+    for (const r of [...add[k], ...base[k]]) if (!seen.has(r[0])) { seen.add(r[0]); out[k].push(r); }
+    out[k].sort((x, y) => y[0] - x[0]);
+  }
+  out.top = Math.max(base.top || 0, add.top || 0);
+  return out;
+}
+
+// ---------- Telegram ----------
+const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
+let client, chan, svc;
+
+async function connect(key) {
+  const ss = new StringSession(key.session);
+  // ключ сделан в браузере (адреса вида venus.web.telegram.org) — здесь подключаемся напрямую по IP
+  ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
+  client = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 900, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
+  client.setLogLevel('error');
+  await client.connect();
+  if (!(await client.checkAuthorization())) throw new Error('ключ не работает (вход отключён?) — сделайте новый в плеере');
+  say('подключился');
+}
+
+async function findOrCreateSvc() {
+  for await (const d of client.iterDialogs({})) {
+    if (d.isChannel && d.title === SVC_TITLE) return d.entity;
+  }
+  const r = await client.invoke(new Api.channels.CreateChannel({ title: SVC_TITLE, about: 'Служебный: каталог канала для плеера. Не удалять.', broadcast: true }));
+  say('создал закрытый канал «' + SVC_TITLE + '»');
+  return r.chats[0];
+}
+
+// последние файлы каждого вида в служебном канале
+async function listFiles() {
+  const out = {};
+  for (const m of await client.getMessages(svc, { limit: 50 })) {
+    if (!m || !m.media || !m.message) continue;
+    let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
+    if (!meta.kind || meta.v !== FORMAT) continue;
+    (out[meta.kind] = out[meta.kind] || []).push({ msg: m, meta });
+  }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => b.msg.id - a.msg.id);
+  return out;
+}
+async function load(f) {
+  const buf = await client.downloadMedia(f.msg, {});
+  return JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
+}
+async function put(kind, idx) {
+  const buf = zlib.gzipSync(Buffer.from(JSON.stringify(idx)), { level: 9 });
+  const meta = { kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
+  const m = await client.sendFile(svc, { file: new CustomFile(kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
+  say(kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
+  return m;
+}
+async function drop(files) {
+  const ids = (files || []).map((f) => f.msg.id);
+  if (ids.length) await client.deleteMessages(svc, ids, { revoke: true });
+}
+
+async function page(args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await client.invoke(new Api.messages.GetHistory({ peer: chan, offsetDate: 0, addOffset: 0, maxId: 0, hash: BigInt(0), limit: 100, offsetId: 0, minId: 0, ...args }));
+      const msgs = (r.messages || []).filter((m) => m.className === 'Message');
+      const A = [], P = [];
+      for (const m of msgs) {
+        if (!m.media) continue;
+        if (m.media.className === 'MessageMediaPhoto') { const x = photoRow(m); if (x) P.push(x); }
+        else if (m.media.className === 'MessageMediaDocument') { const x = audioRow(m); if (x) A.push(x); }
+      }
+      return { A, P, ids: (r.messages || []).map((m) => m.id), count: r.count != null ? r.count : msgs.length };
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      const fw = /FLOOD_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
+      if (fw) { say('Telegram просит подождать ' + fw[1] + ' с'); await sleep((parseInt(fw[1], 10) + 1) * 1000); continue; }
+      if (attempt >= 5) throw e;
+      say('ошибка (' + m + '), повтор ' + attempt); await sleep(3000 * attempt);
+    }
+  }
+}
+
+// ---------- первый проход: весь канал сверху вниз, с сохранением прогресса ----------
+async function fullPass(files) {
+  let idx = emptyIndex(), oldPartial = files.partial || [];
+  if (oldPartial.length) { idx = await load(oldPartial[0]); say('продолжаю первый проход: уже ' + idx.A.length + ' треков'); }
+  let lastSave = Date.now(), pages = 0;
+  while (!idx.done) {
+    if (Date.now() - T0 > BUDGET_MS) break;
+    const r = await page({ offsetId: idx.bottom || 0 });
+    idx.total = r.count;
+    if (!r.ids.length) { idx.done = true; break; }
+    if (!idx.top) idx.top = Math.max(...r.ids);
+    idx.bottom = Math.min(...r.ids);
+    idx.A.push(...r.A); idx.P.push(...r.P);
+    if (++pages % 250 === 0) say('страниц ' + pages + ', треков ' + idx.A.length + ', пройдено ' + Math.round((1 - idx.bottom / Math.max(1, idx.top)) * 100) + '%');
+    if (Date.now() - lastSave > CHECKPOINT_MS) {
+      const m = await put('partial', idx); await drop(oldPartial); oldPartial = [{ msg: m }]; lastSave = Date.now();
+    }
+    await sleep(PAUSE_MS);
+  }
+  if (!idx.done) {
+    await put('partial', idx); await drop(oldPartial);
+    notice('Первый проход не закончен: ' + idx.A.length + ' треков, продолжу при следующем запуске');
+    return;
+  }
+  idx.built = Math.floor(Date.now() / 1000);
+  await put('base', idx); await drop(oldPartial); await drop(files.base);
+  notice('Каталог готов: ' + idx.A.length + ' треков, ' + idx.P.length + ' обложек/описаний (' + Math.round((Date.now() - T0) / 60000) + ' мин)');
+}
+
+// ---------- обычный запуск: только новое ----------
+async function update(files) {
+  const baseF = files.base[0];
+  const top0 = Math.max(baseF.meta.top, files.delta ? files.delta[0].meta.top : 0);
+  const add = emptyIndex(); add.top = top0;
+  let off = 0;
+  for (;;) {
+    const r = await page({ offsetId: off, minId: top0 });
+    if (!r.ids.length) break;
+    add.A.push(...r.A); add.P.push(...r.P);
+    add.top = Math.max(add.top, ...r.ids);
+    off = Math.min(...r.ids);
+    await sleep(PAUSE_MS);
+  }
+  if (!add.A.length && !add.P.length) { notice('Новых постов нет'); return; }
+  let delta = files.delta ? await load(files.delta[0]) : { ...emptyIndex(), top: baseF.meta.top, done: true };
+  delta = merge(delta, add); delta.done = true; delta.built = Math.floor(Date.now() / 1000);
+  const old = Date.now() / 1000 - (baseF.meta.built || 0) > BASE_MAX_AGE;
+  if (delta.A.length > DELTA_MAX || old) {
+    const base = merge(await load(baseF), delta);
+    base.built = Math.floor(Date.now() / 1000);
+    await put('base', base); await drop(files.base); await drop(files.delta);
+    notice('Каталог пересобран: ' + base.A.length + ' треков (новых ' + add.A.length + ')');
+  } else {
+    await put('delta', delta); await drop(files.delta);
+    notice('Добавлено новых треков: ' + add.A.length + ' (в добавке ' + delta.A.length + ')');
+  }
+}
+
+async function main() {
+  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER — добавьте его (Settings → Secrets and variables → Actions). Ключ — в плеере: ⚙ → «Ключ для индексатора»'); return; }
+  await connect(parseKey(process.env.TG_INDEXER));
+  chan = await client.getInputEntity(CHANNEL);
+  svc = await findOrCreateSvc();
+  const files = await listFiles();
+  if (files.base && files.base.length) await update(files);
+  else await fullPass(files);
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+  main().then(async () => { try { await client?.disconnect(); } catch (e) {} process.exit(0); })
+    .catch((e) => { console.log('::error::' + (e.errorMessage || e.message)); process.exit(1); });
+}

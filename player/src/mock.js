@@ -47,6 +47,8 @@ const fam = [{ hash: 1, name: 'Мама', active: Math.floor(Date.now() / 1000) 
 export async function familyLink(name) { await sleep(800); fam.push({ hash: fam.length + 1, name, active: Math.floor(Date.now() / 1000), current: false }); return { code: 'A'.repeat(400), shared: false }; }
 export async function familyInvite() { await sleep(500); return { code: 'B'.repeat(400) }; }
 export async function familyResetLink() { await sleep(300); }
+export async function indexerKey() { await sleep(500); return 'C'.repeat(400); }
+export async function indexerStatus() { await sleep(100); return null; }
 export async function familyList() { await sleep(200); return fam.slice(); }
 export async function familyRevoke(hash) { const i = fam.findIndex((x) => x.hash === hash); if (i >= 0) fam.splice(i, 1); }
 export async function resolve() { return { g: true, c: true }; }

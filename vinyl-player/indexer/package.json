@@ -1,0 +1,7 @@
+{
+  "name": "vinyl-indexer",
+  "private": true,
+  "type": "module",
+  "description": "Собирает каталог всего канала и кладёт его в закрытый канал твинка «Vinyl · каталог». Запускается в GitHub Actions.",
+  "dependencies": { "telegram": "2.26.22" }
+}

@@ -1,0 +1,39 @@
+# Каталог всего канала для плеера: проходит канал и кладёт сжатый файл в закрытый канал твинка «Vinyl · каталог».
+# Нужен секрет репозитория TG_INDEXER — строка из плеера: ⚙ → «Ключ для индексатора».
+# Первый запуск — весь канал (несколько часов, продолжит сам, если не успеет), дальше — только новое.
+name: indexer
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  push:
+    paths:
+      - 'vinyl-player/indexer/**'
+      - '.github/workflows/indexer.yml'
+  workflow_dispatch:
+concurrency:
+  group: indexer
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TG_INDEXER: ${{ secrets.TG_INDEXER }}
+    defaults:
+      run:
+        working-directory: vinyl-player/indexer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Нет ключа — пропускаю
+        if: ${{ env.TG_INDEXER == '' }}
+        run: echo "::warning::Добавьте секрет TG_INDEXER (Settings → Secrets and variables → Actions). Ключ — в плеере, ⚙ → «Ключ для индексатора»"
+      - name: Индексировать
+        if: ${{ env.TG_INDEXER != '' }}
+        run: |
+          npm ci --no-audit --no-fund
+          node index.mjs

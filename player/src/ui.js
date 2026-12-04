@@ -389,6 +389,7 @@ const VIEWS = {
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
         h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
       familySection(),
+      ownerNow() ? indexerSection() : null,
       section('Лог', logEl,
         h('div', { class: 'pbtns' },
           h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
@@ -439,6 +440,24 @@ function themeBox() {
 }
 // ---------- семья ----------
 const BOT = 'vinyl_tg_bot';
+// ---------- индексатор всего канала (только владелец) ----------
+function indexerSection() {
+  const st = h('div', { class: 'sub' }, 'Проверяю…');
+  backend.indexerStatus().then((x) => fill(st, [x ? 'Индексатор подключён, последний раз работал ' + new Date(x.active * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : 'Индексатор ещё не подключён.'])).catch(() => fill(st, ['']));
+  return section('Весь канал',
+    h('div', { class: 'sub' }, 'Каталог всего канала собирает сервер GitHub и кладёт его в закрытый канал твинка «Vinyl · каталог». Для этого нужен ключ: нажмите кнопку, затем на github.com откройте репозиторий → Settings → Secrets and variables → Actions → New repository secret, имя TG_INDEXER, вставьте ключ. Новый ключ отключает старый.'),
+    st,
+    h('div', { class: 'pbtns' }, h('button', { class: 'btn', onclick: async () => {
+      if (!(await confirmBox('Сделать новый ключ для индексатора? Старый перестанет работать.'))) return;
+      toast('Создаю ключ…');
+      try {
+        const code = await backend.indexerKey();
+        try { await navigator.clipboard.writeText(code); toast('Ключ скопирован — вставьте его в секрет TG_INDEXER на GitHub'); }
+        catch (e) { prompt('Ключ для индексатора', 'Скопируйте целиком и вставьте в секрет TG_INDEXER на GitHub', code); }
+      } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
+    } }, 'Ключ для индексатора')));
+}
+
 function familySection() {
   const listEl = h('div', { class: 'list' });
   const refresh = async () => {

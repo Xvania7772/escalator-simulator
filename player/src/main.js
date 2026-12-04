@@ -40,6 +40,8 @@ const backend = {
   familyLink: async (n, ask) => { await ready; return impl.familyLink(n, ask); },
   familyInvite: async (ask) => { await ready; return impl.familyInvite(ask); },
   familyResetLink: async () => { await ready; return impl.familyResetLink(); },
+  indexerKey: async () => { await ready; return impl.indexerKey(); },
+  indexerStatus: async () => { await ready; return impl.indexerStatus(); },
   familyList: async () => { await ready; return impl.familyList(); },
   familyRevoke: async (x) => { await ready; return impl.familyRevoke(x); },
 };
