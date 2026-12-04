@@ -28,6 +28,7 @@ export function parseFamily(code) {
   } catch (e) { return null; }
 }
 function applyFamily(f) {
+  store.set('fam_via', '1'); // это устройство вошло по ссылке от владельца — значит, оно не владелец
   store.set('fam_pending', f.shared ? 'shared' : 'own');
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
 }
@@ -173,6 +174,7 @@ export async function groupCreatorId() {
       channel: peers.g, filter: new Api.ChannelParticipantsAdmins(), offset: 0, limit: 50, hash: BigInt(0),
     }));
     const c = (r.participants || []).find((x) => x.className === 'ChannelParticipantCreator');
+    if (c) log('создатель группы: id ' + c.userId);
     return c ? String(c.userId) : null;
   } catch (e) { log('создатель группы: ' + (e.errorMessage || e.message)); return null; }
 }
@@ -385,6 +387,9 @@ export async function cover(src, id, kind) {
   return new Blob([b], { type: 'image/jpeg' });
 }
 
+// вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
+export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
+  store.del('fam_via'); store.del('fam_link');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

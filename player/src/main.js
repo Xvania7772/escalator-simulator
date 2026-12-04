@@ -54,11 +54,13 @@ log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platf
     // владелец группы видит своё «Любимое» из темы группы; остальные — только свои лайки
     const ownKey = 'owner@' + UID;
     if (store.get(ownKey) === '1') setOwner(true);
+    // владелец — создатель группы или тот, кто сам вошёл в твинк (родственники входят только по ссылке)
+    if (!impl.viaFamily()) setOwner(true);
     impl.groupCreatorId().then((cid) => {
-      const own = !!cid && cid === UID;
+      const own = (!!cid && cid === UID) || !impl.viaFamily();
       store.set(ownKey, own ? '1' : '0');
       setOwner(own);
-      log(own ? 'вы — владелец группы' : 'пользователь: ' + UID);
+      log(own ? 'вы — владелец (' + (cid === UID ? 'создатель группы' : 'вход в твинк без ссылки') + ')' : 'пользователь: ' + UID + ' (вход по ссылке)');
     });
   } catch (e) {
     log('ОШИБКА входа: ' + (e.errorMessage || e.message || e));
