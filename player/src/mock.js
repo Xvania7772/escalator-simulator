@@ -37,6 +37,8 @@ function build() {
 const DATA = build();
 
 export async function init() { await sleep(200); }
+export async function groupCreatorId() { return 'anon'; }
+export function inviteCode() { return 'TEST-INVITE'; }
 export async function resolve() { return { g: true, c: true }; }
 export function connected() { return true; }
 export async function topics() {

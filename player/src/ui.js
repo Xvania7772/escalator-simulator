@@ -1,6 +1,9 @@
+import qrcode from 'qrcode-generator';
+import { UNAME } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
 import { C, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix } from './mixes.js';
 import { P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
@@ -126,7 +129,7 @@ function playButtons(desc, list) {
 function trackRow(t, desc, { num, onMore } = {}) {
   const sub = [t.a];
   if (t.al && desc.type !== 'album') sub.push(t.al.title);
-  return h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t); } },
+  return h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),
@@ -160,6 +163,12 @@ function artistTile(a) {
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(a.tracks.length, 'трек', 'трека', 'треков')));
 }
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false && k !== ''));
+function mixTile(m) {
+  const desc = { ...m.desc, sub: m.sub };
+  const cv = cover(m.coverOf && (m.coverOf.albums ? (m.coverOf.albums[0] || m.coverOf.tracks.find(hasCover)) : m.coverOf) || null, 'big', m.title);
+  cv.appendChild(h('button', { class: 'tplay', 'aria-label': 'Играть', onclick: (e) => { e.stopPropagation(); haptic('medium'); playContext(desc); } }, icon('play', 22)));
+  return h('div', { class: 'tile', onclick: () => go('mix', desc) }, cv, h('div', { class: 'tt' }, m.title), h('div', { class: 'ts' }, m.sub || ''));
+}
 function hscroll(items) { return h('div', { class: 'hs' }, items); }
 function card(title, sub, onclick, cls, x, glyph) {
   return h('div', { class: 'card ' + (cls || ''), onclick }, glyph ? h('div', { class: 'cov card-c glyph' }, glyph) : cover(x || null, 'card-c', title), h('div', { class: 'card-t' }, h('b', null, title), sub ? h('span', null, sub) : null));
@@ -180,20 +189,37 @@ const VIEWS = {
     const mine = C.tracks.filter((t) => t.src === 'g');
     const liked = likedTracks();
     const moods = C.topics.filter((x) => x !== C.favTopic && x.id !== 1);
-    if (!homeAlbums || homeAlbums.length < 10) homeAlbums = [...C.albums.values()].filter((a) => a.src === 'c').sort(() => Math.random() - 0.5).slice(0, 12);
-    const myArtists = [...C.artists.values()].filter((a) => a.mine).sort((a, b) => b.mine - a.mine).slice(0, 15);
     const rec = recent(15);
+    const mixes = mine.length ? homeMixes() : [];
+    const gmixes = mine.length ? genreMixes() : [];
+    const fresh = newAlbums(20);
+    const forgot = mine.length ? forgotten() : [];
+    const myArtists = [...C.artists.values()].filter((a) => a.mine).sort((a, b) => b.mine - a.mine).slice(0, 15);
     return h('div', { class: 'view' },
       header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
       h('div', { class: 'cards' },
-        card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, 'hero', null, icon('shuffle', 26)),
-        card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24)),
-        ...moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover)))),
+        card('Моя волна', 'ваше + немного нового · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
+        card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
+        card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
+      mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m)))) : null,
+      moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
+      gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
+      fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
+      forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
       lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, cover(null, 'big', p.name), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
       myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
-      homeAlbums.length ? section('Альбомы из канала', hscroll(homeAlbums.map(albumTile))) : null,
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
+  },
+
+  mix(desc) {
+    const r = resolveMix(desc) || { list: [] };
+    const list = r.list.slice(0, 150);
+    return h('div', { class: 'view' }, header(desc.title, desc.sub || null),
+      h('div', { class: 'pbtns' },
+        h('button', { class: 'btn pri', onclick: () => { haptic('medium'); playContext(desc); } }, icon('play', 20), 'Слушать'),
+        h('span', { class: 'sub' }, 'перемешано · ' + plural(r.list.length, 'трек', 'трека', 'треков') + ' в пуле')),
+      trackList(list, desc, { limit: 50 }));
   },
 
   search() {
@@ -294,6 +320,8 @@ const VIEWS = {
     pre.checked = store.get('prefetch') !== '0';
     const quick = h('input', { type: 'checkbox', onchange: (e) => store.set('quick', e.target.checked ? '1' : '0') });
     quick.checked = store.get('quick') !== '0';
+    const aheadSel = h('select', { class: 'inp small', onchange: (e) => store.set('ahead', e.target.value) }, ['1', '2', '3'].map((v) => h('option', { value: v }, v)));
+    aheadSel.value = store.get('ahead') || '2';
     const fsBox = h('input', { type: 'checkbox', onchange: (e) => {
       store.set('fullscreen', e.target.checked ? '1' : '0');
       try { if (e.target.checked) tg.requestFullscreen(); else tg.exitFullscreen(); } catch (err) { log('экран: ' + err.message); }
@@ -311,9 +339,17 @@ const VIEWS = {
       section('Загрузка',
         h('label', { class: 'kv' }, 'Потоков загрузки ', thr),
         h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
-        h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)')),
+        h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
+        h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.'))),
       tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? section('Экран',
         h('label', { class: 'kv' }, fsBox, ' На весь экран')) : null,
+      section('Семья',
+        h('div', { class: 'kv' }, 'Вы вошли как: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты и история — только ваши.'),
+        h('div', { class: 'sub' }, 'Чтобы подключить родственника: отправьте ему бота и этот код. При первом запуске он вставит код и войдёт в общий аккаунт по QR (вы сканируете с телефона, где открыт твинк) или по коду из Telegram твинка.'),
+        h('div', { class: 'pbtns' }, h('button', { class: 'btn', onclick: async () => {
+          try { await navigator.clipboard.writeText(backend.inviteCode()); toast('Код приглашения скопирован'); }
+          catch (e) { prompt('Код приглашения', 'Скопируйте вручную', backend.inviteCode()); }
+        } }, 'Скопировать код приглашения'))),
       section('Лог', logEl,
         h('div', { class: 'pbtns' },
           h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
@@ -415,6 +451,7 @@ function toggleLike(t) {
 }
 function trackMenu(t, desc, playlist) {
   sheet(t.a + ' — ' + t.t, [
+    ['📻 Радио по треку', () => { playContext({ type: 'radio', id: t.key, title: 'Радио: ' + t.t }); toast('Радио: ' + t.t); }],
     ['Играть следующим', () => { playNext(t); toast('Сыграет следующим'); }],
     ['Добавить в очередь', () => { addToQueue(t); toast('Добавлено в очередь'); }],
     [isLiked(t) ? 'Убрать из любимого' : '♥ В любимое', () => toggleLike(t)],
@@ -457,6 +494,23 @@ export function prompt(title, hint, value, secret = false, cancellable = true) {
     setTimeout(() => inp.focus(), 50);
   });
 }
+export function choose(title, hint, options) {
+  return new Promise((resolve) => {
+    $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, title), hint ? h('div', { class: 'sub' }, hint) : null,
+      h('div', { class: 'opts' }, options.map(([v, label]) => h('button', { class: 'btn wide', onclick: () => { $('modal').classList.remove('open'); resolve(v); } }, label)))));
+    $('modal').classList.add('open');
+  });
+}
+let qrOpen = false;
+export function showQr(url, hint) {
+  const q = qrcode(0, 'M');
+  q.addData(url); q.make();
+  const img = h('div', { class: 'qr', html: q.createSvgTag({ cellSize: 6, margin: 3, scalable: true }) });
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Вход по QR-коду'), img, h('div', { class: 'sub' }, hint)));
+  $('modal').classList.add('open');
+  qrOpen = true;
+}
+export function hideQr() { if (qrOpen) { qrOpen = false; $('modal').classList.remove('open'); } }
 function confirmBox(text) {
   if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) return new Promise((r) => tg.showConfirm(text, r));
   return Promise.resolve(window.confirm(text));

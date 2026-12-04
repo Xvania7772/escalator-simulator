@@ -8,29 +8,73 @@ const CHANNEL = 'clubfanlossless';
 let client = null;
 const peers = {};
 
-export async function init(ask) {
+// Код приглашения = api_id и api_hash одной строкой (чтобы родственникам не вводить их руками)
+export function inviteCode() {
+  const raw = 'v1:' + store.get('api_id') + ':' + store.get('api_hash');
+  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function parseInvite(code) {
+  try {
+    const raw = atob(code.trim().replace(/^inv_/, '').replace(/-/g, '+').replace(/_/g, '/'));
+    const m = /^v1:(\d+):([0-9a-f]{32})$/i.exec(raw);
+    return m ? { apiId: parseInt(m[1], 10), apiHash: m[2] } : null;
+  } catch (e) { return null; }
+}
+
+// ui: { ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
+export async function init(ui, startParam) {
   let apiId = parseInt(store.get('api_id') || '', 10);
   let apiHash = store.get('api_hash') || '';
-  if (!apiId || !apiHash) {
-    apiId = parseInt(await ask('api_id', 'Число с my.telegram.org → API development tools (аккаунт твинка)'), 10);
-    apiHash = await ask('api_hash', 'Длинная строка оттуда же', true);
-    store.set('api_id', String(apiId));
-    store.set('api_hash', apiHash);
+  const fromLink = startParam && parseInvite(startParam);
+  if ((!apiId || !apiHash) && fromLink) { apiId = fromLink.apiId; apiHash = fromLink.apiHash; log('код приглашения из ссылки'); }
+  while (!apiId || !apiHash) {
+    const v = await ui.ask('Вход', 'Вставьте код приглашения (его можно скопировать в ⚙ у того, кто уже вошёл) — или api_id с my.telegram.org');
+    const inv = parseInvite(v);
+    if (inv) { apiId = inv.apiId; apiHash = inv.apiHash; break; }
+    if (/^\d+$/.test(v)) { apiId = parseInt(v, 10); apiHash = await ui.ask('api_hash', 'Длинная строка с my.telegram.org', true); }
   }
+  store.set('api_id', String(apiId));
+  store.set('api_hash', apiHash);
   client = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
     connectionRetries: 10, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
   });
   client.setLogLevel('error');
   log('подключаюсь к Telegram…');
+  let method = null;
   await client.start({
-    phoneNumber: () => ask('Номер телефона', 'Номер твинка в формате +7…'),
-    phoneCode: () => ask('Код', 'Код пришёл в Telegram твинка'),
-    password: () => ask('Пароль', 'Пароль двухэтапной защиты', true),
+    phoneNumber: async () => {
+      if (!method) method = await ui.choose('Вход в общий аккаунт', 'Музыка берётся через общий аккаунт (твинк). Войти один раз на этом телефоне:', [
+        ['qr', 'По QR-коду — отсканировать с телефона, где открыт твинк'],
+        ['phone', 'По номеру — код придёт в Telegram твинка'],
+      ]);
+      if (method === 'qr') { const e = new Error('qr'); e.errorMessage = 'RESTART_AUTH_WITH_QR'; throw e; }
+      return ui.ask('Номер телефона', 'Номер твинка в формате +7…');
+    },
+    qrCode: async ({ token }) => {
+      const b64 = btoa(String.fromCharCode(...token)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      ui.showQr('tg://login?token=' + b64,
+        'На телефоне с твинком: Telegram → Настройки → Устройства → «Подключить устройство» и наведите камеру на этот код. Код обновляется каждые 30 секунд.');
+    },
+    phoneCode: () => ui.ask('Код', 'Код пришёл в Telegram твинка'),
+    password: () => { ui.hideQr(); return ui.ask('Пароль', 'Пароль двухэтапной защиты твинка', true); },
     onError: (e) => { log('вход: ' + (e.errorMessage || e.message)); return false; },
   });
+  ui.hideQr();
   store.set('tg_session', client.session.save());
   const me = await client.getMe();
   log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
+}
+
+// Кто создатель группы «Моя музыка» — его «Любимое» из темы группы считается лайками только для него
+export async function groupCreatorId() {
+  if (!peers.g) return null;
+  try {
+    const r = await client.invoke(new Api.channels.GetParticipants({
+      channel: peers.g, filter: new Api.ChannelParticipantsAdmins(), offset: 0, limit: 50, hash: BigInt(0),
+    }));
+    const c = (r.participants || []).find((x) => x.className === 'ChannelParticipantCreator');
+    return c ? String(c.userId) : null;
+  } catch (e) { log('создатель группы: ' + (e.errorMessage || e.message)); return null; }
 }
 
 export async function resolve() {

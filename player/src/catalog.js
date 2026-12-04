@@ -280,12 +280,15 @@ export function rebuild(background = false) {
 
 // ---------- лайки ----------
 let likeSet = new Set(), unlikeSet = new Set();
+let isOwner = false;
+export function setOwner(v) { if (isOwner !== v) { isOwner = v; emit(); } }
+const favT = () => (isOwner ? C.favTopic : null);
 function rebuildLikes() { likeSet = new Set(lib.likes); unlikeSet = new Set(lib.unlikes); }
 onLib(() => { rebuildLikes(); });
 export function isLiked(t) {
   if (!t) return false;
   if (likeSet.has(t.key)) return true;
-  return !!(C.favTopic && t.tps && t.tps.has(C.favTopic.id) && !unlikeSet.has(t.key));
+  return !!(favT() && t.tps && t.tps.has(favT().id) && !unlikeSet.has(t.key));
 }
 export function likedTracks() {
   const out = [], seen = new Set();
@@ -293,7 +296,7 @@ export function likedTracks() {
     const t = trackByKey(lib.likes[i]);
     if (t && !seen.has(t)) { seen.add(t); out.push(t); }
   }
-  if (C.favTopic) for (const t of C.favTopic.tracks) if (!seen.has(t) && !unlikeSet.has(t.key)) { seen.add(t); out.push(t); }
+  if (favT()) for (const t of favT().tracks) if (!seen.has(t) && !unlikeSet.has(t.key)) { seen.add(t); out.push(t); }
   return out;
 }
 

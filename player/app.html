@@ -62,6 +62,9 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .cov.round { border-radius: 50%; }
 .cov.glyph { background: var(--card); color: var(--acc); }
 .cov.add { background: var(--card); color: var(--fg); }
+.tplay { position: absolute; right: 8px; bottom: 8px; width: 40px; height: 40px; border-radius: 50%; background: var(--acc); color: var(--acc-fg); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+.tplay:active { transform: scale(.92); }
+select.inp { color: inherit; }
 
 .list { margin: 2px 0; }
 .row { display: flex; align-items: center; gap: 12px; padding: 7px 0; min-height: 60px; }
@@ -92,7 +95,7 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .card .card-c { width: 58px; height: 58px; border-radius: 0; font-size: 22px; align-self: stretch; height: auto; min-height: 58px; }
 .card-t { min-width: 0; padding-right: 8px; } .card-t b { display: block; font-size: 13.5px; line-height: 1.25; }
 .card-t span { color: var(--mut); font-size: 12px; }
-.card.hero { grid-column: 1 / -1; background: linear-gradient(120deg, var(--acc), color-mix(in srgb, var(--acc) 40%, #000)); color: #fff; min-height: 72px; }
+.card.hero { grid-column: 1 / -1; min-height: 84px; background: linear-gradient(120deg, var(--acc), color-mix(in srgb, var(--acc) 40%, #000)); color: #fff; min-height: 72px; }
 .card.hero .card-c { background: rgba(0,0,0,.18); color: #fff; width: 72px; }
 .card.hero b { font-size: 18px; } .card.hero span { color: rgba(255,255,255,.85); font-size: 13px; }
 .card.fav .card-c { background: linear-gradient(135deg, #6f4bd8, #b8a9f5); color: #fff; }
@@ -156,6 +159,9 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .md { background: var(--bg2); border-radius: 16px; padding: 18px; width: 100%; max-width: 420px; }
 .md h2 { margin: 0 0 4px; }
 .md .pbtns { justify-content: flex-end; }
+.opts .btn.wide { justify-content: flex-start; text-align: left; margin: 8px 0 0; border-radius: 12px; padding: 13px 14px; }
+.qr { background: #fff; border-radius: 12px; padding: 8px; margin: 12px auto; width: min(80vw, 300px); }
+.qr svg { display: block; width: 100%; height: auto; }
 #toast { position: fixed; left: 50%; bottom: calc(var(--sb) + 130px); transform: translate(-50%, 20px); background: var(--fg); color: var(--bg); padding: 9px 16px; border-radius: 20px; font-size: 14px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; }
 #toast.open { opacity: 1; transform: translate(-50%, 0); }
 </style>

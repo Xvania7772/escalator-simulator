@@ -1,5 +1,5 @@
 // Лайки и плейлисты: Telegram CloudStorage (переживает переустановку) + локальная копия
-import { tg, store, log } from './util.js';
+import { tg, store, log, ukey } from './util.js';
 
 const CS = tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9') ? tg.CloudStorage : null;
 const CHUNK = 4000;
@@ -55,13 +55,13 @@ function apply(j) {
 }
 
 export async function loadLib() {
-  apply(store.json('lib', null));
+  apply(store.json(ukey('lib'), null));
   emit();
   try {
     const s = await cloudRead('lib');
     if (s) {
       const j = JSON.parse(s);
-      if (apply(j)) { store.set('lib', s); log('плейлисты загружены из облака Telegram'); emit(); }
+      if (apply(j)) { store.set(ukey('lib'), s); log('плейлисты загружены из облака Telegram'); emit(); }
     } else if (CS && (lib.likes.length || lib.playlists.length)) {
       await cloudWrite('lib', serialize());
     }
@@ -72,7 +72,7 @@ export async function loadLib() {
 let saveTimer = null;
 export function saveLib() {
   const s = serialize();
-  store.set('lib', s);
+  store.set(ukey('lib'), s);
   emit();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => cloudWrite('lib', s).catch(() => {}), 800);

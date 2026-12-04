@@ -1,6 +1,8 @@
-import { log, store, sleep, busy } from './util.js';
+import { log, store, sleep, busy, ukey } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl } from './catalog.js';
 import { lib } from './cloud.js';
+import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
+import { resolveMix } from './mixes.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -15,8 +17,8 @@ export const P = {
   queue: [],      // [{t, manual}]
   qi: -1,
   ctx: null,      // {type, id, title, list:[tracks]}
-  shuffle: store.get('shuffle') !== '0',
-  repeat: store.get('repeat') || 'off', // off | all | one
+  shuffle: store.get(ukey('shuffle')) !== '0',
+  repeat: store.get(ukey('repeat')) || 'off', // off | all | one
   loading: false,
   progress: 0,    // 0..1 загрузки текущего
 };
@@ -25,11 +27,7 @@ export function onPlayer(fn) { listeners.add(fn); }
 function emit() { listeners.forEach((f) => { try { f(); } catch (e) { log('ui: ' + e.message); } }); }
 export const current = () => (P.qi >= 0 && P.queue[P.qi] ? P.queue[P.qi].t : null);
 
-// ---------- статистика для умной перемешки ----------
-const hist = store.json('hist', []);           // последние сыгранные ключи
-const skips = store.json('skips', {});          // ключ -> сколько раз пропущен в первые 30 с
-const plays = store.json('plays', {});          // ключ -> сколько раз дослушан
-function saveStats() { store.setJson('hist', hist.slice(-1500)); store.setJson('skips', skips); store.setJson('plays', plays); }
+// ---------- статистика ----------
 export function recent(n = 30) {
   const out = [], seen = new Set();
   for (let i = hist.length - 1; i >= 0 && out.length < n; i--) {
@@ -43,7 +41,15 @@ export function topPlayed(n = 30) {
 }
 
 // ---------- контексты ----------
+// Контекст = откуда играем. Подборки возвращают ещё и доли (parts) для перемешки
+export function resolveCtx(desc) {
+  const m = resolveMix(desc);
+  if (m) return m;
+  return { list: ctxList(desc) };
+}
 export function ctxList(desc) {
+  const m = resolveMix(desc);
+  if (m) return m.list;
   switch (desc.type) {
     case 'all': return C.tracks.filter((t) => t.src === 'g');
     case 'likes': return likedTracks();
@@ -97,26 +103,36 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function pickParts(parts) {
+  let r = Math.random(), sum = 0;
+  const live = parts.filter((x) => x.list.length);
+  const tot = live.reduce((a, x) => a + x.p, 0);
+  for (const x of live) { sum += x.p / tot; if (r <= sum) { const t = pick(x.list); if (t) return t; } }
+  return pick(live.length ? live[0].list : []);
+}
 function ensureAhead() {
   if (!P.ctx || !P.shuffle) return;
   const list = P.ctx.list;
-  while (P.queue.length - P.qi - 1 < 3 && list.length) {
-    const t = pick(list);
+  while (P.queue.length - P.qi - 1 < 4 && list.length) {
+    const t = P.ctx.parts ? pickParts(P.ctx.parts) : pick(list);
     if (!t) break;
     P.queue.push({ t, manual: false });
   }
 }
 
 // Начать играть контекст. start — трек, с которого начать (или null)
+const MIX_TYPES = ['wave', 'amix', 'gmix', 'radio'];
 export function playContext(desc, start, opts = {}) {
-  const list = ctxList(desc);
+  const r = resolveCtx(desc);
+  const list = r.list;
   if (!list.length) return;
-  if (opts.shuffle != null) { P.shuffle = opts.shuffle; store.set('shuffle', P.shuffle ? '1' : '0'); }
-  P.ctx = { ...desc, list };
+  if (MIX_TYPES.includes(desc.type) && opts.shuffle == null) opts.shuffle = true; // миксы всегда перемешаны
+  if (opts.shuffle != null) { P.shuffle = opts.shuffle; store.set(ukey('shuffle'), P.shuffle ? '1' : '0'); }
+  P.ctx = { ...desc, list, parts: r.parts };
   if (P.shuffle) {
     P.queue = P.queue.slice(Math.max(0, P.qi - 30), P.qi + 1); // хвост истории для «назад»
     P.qi = P.queue.length - 1;
-    const first = start || pick(list);
+    const first = start || r.first || (r.parts ? pickParts(r.parts) : pick(list));
     P.queue.push({ t: first, manual: false });
     P.qi = P.queue.length - 1;
     ensureAhead();
@@ -129,7 +145,7 @@ export function playContext(desc, start, opts = {}) {
 
 export function setShuffle(on) {
   P.shuffle = on;
-  store.set('shuffle', on ? '1' : '0');
+  store.set(ukey('shuffle'), on ? '1' : '0');
   if (!P.ctx) { emit(); return; }
   const cur = current();
   const manual = P.queue.slice(P.qi + 1).filter((x) => x.manual);
@@ -143,7 +159,7 @@ export function setShuffle(on) {
 }
 export function cycleRepeat() {
   P.repeat = P.repeat === 'off' ? 'all' : P.repeat === 'all' ? 'one' : 'off';
-  store.set('repeat', P.repeat);
+  store.set(ukey('repeat'), P.repeat);
   emit();
 }
 
@@ -198,12 +214,12 @@ function entry(t, isCurrent) {
 let progT = 0;
 function emitProgress() { const n = performance.now(); if (n - progT > 300) { progT = n; emit(); } }
 
+const ahead = () => Math.max(0, Math.min(3, parseInt(store.get('ahead') || '2', 10)));
 function cleanup() {
   const keep = new Set();
   const cur = current();
   if (cur) keep.add(cur.key);
-  const nx = P.queue[P.qi + 1];
-  if (nx) keep.add(nx.t.key);
+  for (let j = 1; j <= Math.max(1, ahead()); j++) { const x = P.queue[P.qi + j]; if (x) keep.add(x.t.key); }
   for (const [k, v] of cache) {
     if (!keep.has(k)) {
       v.ctl.cancelled = true;
@@ -212,15 +228,21 @@ function cleanup() {
     }
   }
 }
-// Следующий трек качаем только когда текущий уже скачан целиком — иначе они делят канал
+// Качаем строго по одному: текущий → следующий → через один. Так ничто не делит канал,
+// а в запасе лежат готовые треки на случай тоннеля или плохой связи
 function prefetch() {
   cleanup();
+  if (store.get('prefetch') === '0') return;
   const cur = current();
-  const ce = cur && cache.get(cur.key);
-  const nx = P.queue[P.qi + 1];
-  if (nx && ce && ce.done && store.get('prefetch') !== '0') entry(nx.t, false);
+  let prevDone = !!(cur && cache.get(cur.key) && cache.get(cur.key).done);
+  for (let j = 1; j <= ahead() && prevDone; j++) {
+    const x = P.queue[P.qi + j];
+    if (!x) break;
+    const e = entry(x.t, false);
+    prevDone = e.done;
+  }
 }
-function onDownloaded(t) { if (current() === t) prefetch(); }
+function onDownloaded(t) { const i = P.queue.findIndex((x, j) => j >= P.qi && x.t === t); if (i >= P.qi && i <= P.qi + ahead()) prefetch(); }
 
 // ---------- воспроизведение ----------
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false;
@@ -228,7 +250,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (i < 0 || i >= P.queue.length) return;
   const prev = current();
   if (prev && i !== P.qi && audio.currentTime < 30 && audio.currentTime > 0 && !curCountedPlay && P.qi >= 0) {
-    skips[prev.key] = (skips[prev.key] || 0) + 1; saveStats();
+    markSkipped(prev.key);
   }
   P.qi = i;
   ensureAhead();
@@ -254,8 +276,16 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     if (my !== req) return;
     P.loading = false; emit();
     if (!autoplay) return;
-    if (++fails <= 3) { log('повторяю попытку ' + fails + '/3'); await sleep(1500 * fails); if (my === req) playAt(i, { seek }); }
-    else { fails = 0; log('трек недоступен, пропускаю'); next(true); }
+    const msg = (e && (e.errorMessage || e.message)) || '';
+    const missing = /не найдено|FILE_REFERENCE|MEDIA_EMPTY/i.test(msg);
+    // нет связи (тоннель, лифт) — ждём и повторяем тот же трек до ~2 минут; битый трек — пропускаем
+    const delays = [2, 3, 5, 8, 12, 15, 15, 20, 20, 20];
+    if (!missing && fails < delays.length) {
+      const d = delays[fails++];
+      log('нет связи? повтор через ' + d + ' с (' + fails + '/' + delays.length + ')');
+      await sleep(d * 1000);
+      if (my === req) playAt(i, { seek });
+    } else { fails = 0; log('трек недоступен, пропускаю'); next(true); }
     return;
   }
   if (my !== req) return;
@@ -315,16 +345,20 @@ export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, 
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
-  if (t) { plays[t.key] = (plays[t.key] || 0) + 1; if (!curCountedPlay) hist.push(t.key); curCountedPlay = true; saveStats(); }
+  if (t) { if (!curCountedPlay) markListened(t.key); markFinished(t.key); curCountedPlay = true; }
   log('трек закончился → следующий');
   next(true);
 });
 audio.addEventListener('timeupdate', () => {
   const t = current();
-  if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; hist.push(t.key); saveStats(); }
+  if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key); }
   posState();
 });
-for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => { emit(); if (ev === 'pause') persist(); });
+for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {
+  emit();
+  if (ev === 'pause') persist();
+  try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing'; } catch (e) {}
+});
 audio.addEventListener('error', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало файла не играется, жду докачку'); emit(); return; }
   log('ошибка аудио: код ' + (audio.error && audio.error.code));
@@ -342,8 +376,15 @@ function setMeta(t) {
   if (!('mediaSession' in navigator) || !t) return;
   const md = { title: t.t, artist: t.a, album: t.al ? t.al.title : '' };
   navigator.mediaSession.metadata = new MediaMetadata(md);
-  coverUrl(t).then((u) => {
-    if (u && current() === t) navigator.mediaSession.metadata = new MediaMetadata({ ...md, artwork: [{ src: u, sizes: '320x320', type: 'image/jpeg' }] });
+  coverUrl(t).then(async (u) => {
+    if (!u || current() !== t) return;
+    let src = u;
+    try {
+      // data:URL надёжнее blob: для экрана блокировки и CarPlay
+      const b = await (await fetch(u)).blob();
+      src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(u); r.readAsDataURL(b); });
+    } catch (e) {}
+    if (current() === t) navigator.mediaSession.metadata = new MediaMetadata({ ...md, artwork: [{ src, sizes: '320x320', type: 'image/jpeg' }] });
   });
 }
 if ('mediaSession' in navigator) {
@@ -360,7 +401,7 @@ if ('mediaSession' in navigator) {
 let pendingSeek = 0;
 function persist() {
   const from = Math.max(0, P.qi - 20);
-  store.setJson('pstate', {
+  store.setJson(ukey('pstate'), {
     q: P.queue.slice(from, P.qi + 40).map((x) => x.t.key), qi: P.qi - from,
     pos: audio.currentTime || 0,
     ctx: P.ctx ? { type: P.ctx.type, id: P.ctx.id, title: P.ctx.title } : null,
@@ -370,15 +411,16 @@ setInterval(() => { if (!audio.paused) persist(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 
 export function restore() {
-  const s = store.json('pstate', null);
+  const s = store.json(ukey('pstate'), null);
   if (!s || !s.q || !s.q.length || P.queue.length) return;
   const q = s.q.map((k) => trackByKey(k)).filter(Boolean);
   if (!q.length) return;
   P.queue = q.map((t) => ({ t, manual: false }));
   P.qi = Math.min(s.qi, q.length - 1);
-  if (s.ctx) P.ctx = { ...s.ctx, list: s.ctx.type === 'search' ? q : ctxList(s.ctx) };
+  if (s.ctx) { const r = s.ctx.type === 'search' || s.ctx.type === 'list' ? { list: q } : resolveCtx(s.ctx); P.ctx = { ...s.ctx, list: r.list.length ? r.list : q, parts: r.parts }; }
   pendingSeek = s.pos || 0;
   setMeta(current());
   emit();
 }
 window.__P = P;
+if (location.search.includes("mock=1")) window.__M = { resolveMix, C };

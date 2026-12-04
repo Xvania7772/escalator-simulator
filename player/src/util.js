@@ -15,6 +15,11 @@ export function log(m) {
 export function attachLog(el) { logEl = el; el.textContent = lines.join('\n'); }
 export function logText() { return lines.join('\n'); }
 
+// ---------- кто открыл приложение ----------
+// У каждого члена семьи свой Telegram — свои лайки, плейлисты, история
+export const UID = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 'anon');
+export const UNAME = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || '';
+
 // ---------- localStorage ----------
 export const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -23,6 +28,17 @@ export const store = {
   json(k, def) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } },
   setJson(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
 };
+// Личные ключи: «hist» → «hist@<id>». Старые общие данные один раз переезжают к первому пользователю
+export function ukey(k) {
+  const uk = k + '@' + UID;
+  try {
+    if (localStorage.getItem(uk) == null && localStorage.getItem(k) != null) {
+      const claim = localStorage.getItem('legacy_owner');
+      if (!claim || claim === UID) { localStorage.setItem('legacy_owner', UID); localStorage.setItem(uk, localStorage.getItem(k)); }
+    }
+  } catch (e) {}
+  return uk;
+}
 
 // ---------- строки ----------
 export function norm(s) {

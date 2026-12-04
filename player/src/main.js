@@ -1,10 +1,10 @@
-import { tg, log, sleep, store } from './util.js';
+import { tg, log, sleep, store, UID } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage } from './catalog.js';
+import { setBackend, loadLocal, sync, setStage, setOwner } from './catalog.js';
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
-import { startUI, prompt, toast } from './ui.js';
+import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
 
 if (tg) {
   try { tg.ready(); tg.expand(); } catch (e) {}
@@ -29,6 +29,7 @@ const backend = {
   cover: async (...a) => { await ready; return impl.cover(...a); },
   topics: async () => { await ready; return impl.topics(); },
   logout: () => impl.logout(),
+  inviteCode: () => impl.inviteCode(),
 };
 setBackend(backend);
 setPlayerBackend(backend);
@@ -41,10 +42,20 @@ log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platf
   restore();
   setStage('подключаюсь к Telegram…');
   try {
-    await impl.init((title, hint, secret) => prompt(title, hint, '', secret, false));
+    const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr }, startParam);
     setStage('ищу канал и группу…');
     await impl.resolve();
     readyRes();
+    // владелец группы видит своё «Любимое» из темы группы; остальные — только свои лайки
+    const ownKey = 'owner@' + UID;
+    if (store.get(ownKey) === '1') setOwner(true);
+    impl.groupCreatorId().then((cid) => {
+      const own = !!cid && cid === UID;
+      store.set(ownKey, own ? '1' : '0');
+      setOwner(own);
+      log(own ? 'вы — владелец группы' : 'пользователь: ' + UID);
+    });
   } catch (e) {
     log('ОШИБКА входа: ' + (e.errorMessage || e.message || e));
     setStage('нет связи с Telegram — откройте ⚙ → лог');
