@@ -4,7 +4,6 @@ import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix } from './mixes.js';
 import * as off from './offline.js';
-import * as loud from './loud.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -13,7 +12,6 @@ export const audio = new Audio();
 audio.preload = 'auto';
 audio.setAttribute('playsinline', '');
 document.body.appendChild(audio);
-loud.attach(audio);
 
 // ---------- состояние ----------
 export const P = {
@@ -209,11 +207,11 @@ function entry(t, isCurrent) {
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
-  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime) => { loud.learn(t.key, bytes).then(() => loud.refresh(t.key)); preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
+  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime) => { preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false };
   ent.p = (async () => {
     const cb = await off.getBlob(t.key);
-    if (cb) { log('«' + t.t + '» — из памяти телефона'); loud.learn(t.key, cb).then(() => loud.refresh(t.key)); return URL.createObjectURL(cb); }
+    if (cb) { log('«' + t.t + '» — из памяти телефона'); return URL.createObjectURL(cb); }
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
@@ -224,7 +222,6 @@ function entry(t, isCurrent) {
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
     off.save(t.key, blob).catch(() => {});
-    loud.learn(t.key, r.bytes).then(() => loud.refresh(t.key));
     return URL.createObjectURL(blob);
   })();
   ent.p.then(() => { ent.done = true; preRes(null); if (current() === t) busy.loading = false; onDownloaded(t); }, (e) => {
@@ -284,7 +281,6 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
   setMeta(t);
-  loud.onTrack(t.key, !P.shuffle && P.ctx && P.ctx.type === 'album' ? P.ctx.list.map((x) => x.key) : null);
   emit();
   cleanup();
   const t0 = performance.now();
@@ -456,4 +452,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal, parseTags: loud.parseTags, loudState: loud.loudState }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal }; });

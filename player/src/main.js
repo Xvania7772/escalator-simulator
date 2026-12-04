@@ -18,6 +18,8 @@ if (tg) {
     if (dark && tg.isVersionAtLeast('7.10')) tg.setBottomBarColor('#000000');
   } catch (e) {}
 }
+// выравнивание громкости убрано — его данные больше не нужны
+try { localStorage.removeItem('rg'); localStorage.removeItem('loud'); } catch (e) {}
 window.addEventListener('error', (e) => log('JS-ошибка: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => log('Promise-ошибка: ' + ((e.reason && (e.reason.errorMessage || e.reason.message)) || e.reason)));
 

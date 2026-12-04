@@ -338,17 +338,42 @@ async function flush() {
           const x = by.get(i);
           arr.forEach((w) => (x && x.media ? w.res(x) : w.rej(new Error('сообщение ' + i + ' не найдено'))));
         }
-      } catch (e) { ws.forEach(([, arr]) => arr.forEach((w) => w.rej(e))); }
+      } catch (e) { if (isTimeout(e)) revive('сообщения'); ws.forEach(([, arr]) => arr.forEach((w) => w.rej(e))); }
     }
   }
 }
+
+// ---------- живучесть связи ----------
+// iOS замораживает приложение в фоне, и сокеты к Telegram «умирают» молча: запросы просто висят.
+// Тогда рвём все соединения и подключаемся заново (один раз на всех, кто ждёт).
+let reviving = null, lastRevive = 0;
+export function revive(why) {
+  if (reviving) return reviving;
+  if (!client || Date.now() - lastRevive < 8000) return Promise.resolve();
+  reviving = (async () => {
+    const t0 = performance.now();
+    log('связь с Telegram зависла (' + why + ') — переподключаюсь');
+    try { await withTimeout(client.disconnect(), 5000, 'отключение'); } catch (e) {}
+    try { await withTimeout(client.connect(), 20000, 'подключение'); log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с'); }
+    catch (e) { log('переподключение: ' + (e.errorMessage || e.message)); }
+  })().finally(() => { reviving = null; lastRevive = Date.now(); });
+  return reviving;
+}
+// вернулись в приложение после паузы — проверяем связь коротким пингом
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!client || !hiddenAt || Date.now() - hiddenAt < 20000) return;
+  withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), 5000, 'пинг').catch(() => revive('после возврата в приложение'));
+});
+const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connected/i.test((e && (e.errorMessage || e.message)) || String(e));
 
 const CHUNK = 512 * 1024;
 async function getPart(loc, dcId, offset, limit) {
   let attempt = 0;
   for (;;) {
     try {
-      const r = await withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 20000, 'кусок файла');
+      const r = await withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 15000, 'кусок файла');
       if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
       return r.bytes;
     } catch (e) {
@@ -356,7 +381,8 @@ async function getPart(loc, dcId, offset, limit) {
       if (++attempt > 6) throw e;
       const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       const wait = fw ? (parseInt(fw[1], 10) + 1) * 1000 : 600 * attempt;
-      log('повтор куска @' + offset + ': ' + m);
+      if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m);
+      if (isTimeout(e)) { await revive('кусок файла'); continue; }
       await sleep(wait);
     }
   }

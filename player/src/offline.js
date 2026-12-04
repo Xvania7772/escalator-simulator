@@ -22,7 +22,7 @@ export async function loadOffline() {
   } catch (e) {}
 }
 
-export const limitMB = () => parseInt(store.get('cacheMB') || '2000', 10);
+export const limitMB = () => parseInt(store.get('cacheMB') || '1000', 10);
 export const isCached = (key) => meta.has(key);
 export const isPinned = (key) => !!(meta.get(key) || {}).pin;
 export function offStats() {

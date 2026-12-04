@@ -3,7 +3,6 @@ import { UNAME, ukey } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
-import { loudOn, enableNow, loudState } from './loud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
@@ -402,25 +401,15 @@ const VIEWS = {
 function soundSection() {
   const ap = h('input', { type: 'checkbox', onchange: (e) => store.set(ukey('autoplay'), e.target.checked ? '1' : '0') });
   ap.checked = autoplayOn();
-  const ld = h('input', { type: 'checkbox', onchange: (e) => {
-    store.set('loud', e.target.checked ? '1' : '0');
-    if (e.target.checked) { enableNow(); toast('Включено. Проверьте: заблокируйте экран — музыка должна играть'); }
-    else toast('Выключено' + (loudState().connected ? ' (полностью — после перезапуска)' : ''));
-  } });
-  ld.checked = loudOn();
-  const ls = loudState();
   return section('Звук',
-    h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'),
-    h('label', { class: 'kv' }, ld, ' Выравнивать громкость (эксперимент)'),
-    h('div', { class: 'sub' }, 'Тихие и громкие треки звучат одинаково, альбом по порядку — одним уровнем. Работает через Web Audio: если после блокировки экрана или в CarPlay звук пропадёт — выключите.' +
-      (ls.connected ? ' Сейчас: ' + ls.state + ', известно уровней: ' + ls.known + '.' : '')));
+    h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'));
 }
 
 // ---------- память телефона ----------
 function offlineSection() {
   const info = h('div');
   const lim = h('select', { class: 'inp', style: { width: 'auto' }, onchange: (e) => { store.set('cacheMB', e.target.value); toast('Сохранено'); } },
-    [['0', 'не хранить'], ['1000', '1 ГБ'], ['2000', '2 ГБ'], ['5000', '5 ГБ'], ['10000', '10 ГБ']].map(([v, n]) => h('option', { value: v }, n)));
+    [['0', 'не хранить'], ['500', '500 МБ'], ['1000', '1 ГБ'], ['2000', '2 ГБ'], ['5000', '5 ГБ'], ['10000', '10 ГБ']].map(([v, n]) => h('option', { value: v }, n)));
   lim.value = String(limitMB());
   let seen = false;
   const upd = () => {
@@ -773,4 +762,3 @@ export function startUI(b) {
   audio.addEventListener('timeupdate', tick);
   render();
 }
-window.addEventListener('loud-stuck', () => toast('iOS остановил звук. Нажмите паузу и снова ▶. Не помогло — выключите «Выравнивать громкость» в настройках'));
