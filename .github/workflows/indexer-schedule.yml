@@ -1,0 +1,33 @@
+# Расписание индексатора каталога для плеера (vinyl-player).
+# GitHub запускает расписания только из основной ветки, поэтому файл лежит здесь,
+# а сам индексатор берётся из ветки плеера.
+# Каждые 3 часа: добирает новые посты канала; если первый проход не успел — продолжает его.
+name: indexer-schedule
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+concurrency:
+  group: indexer
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TG_INDEXER: ${{ secrets.TG_INDEXER }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/telegram-bot-group-files-njf9sg
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Индексировать
+        if: ${{ env.TG_INDEXER != '' }}
+        working-directory: vinyl-player/indexer
+        run: |
+          npm ci --no-audit --no-fund
+          node index.mjs
