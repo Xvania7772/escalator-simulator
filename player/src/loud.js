@@ -79,6 +79,19 @@ export function attach(audio) {
   const kick = () => { if (loudOn()) setup(); else if (connected) setGainDb(0, 0.3); };
   document.addEventListener('touchend', kick, { capture: true, passive: true });
   document.addEventListener('click', kick, { capture: true });
+  // iOS «прерывает» Web Audio (звонок, другое приложение, сворачивание), а <audio> при этом идёт дальше —
+  // время бежит, звука нет. Будим контекст при каждом старте воспроизведения и возврате в приложение.
+  const wake = () => { if (ctx && connected && ctx.state !== 'running') ctx.resume().then(() => log('громкость: звук снова ' + ctx.state)).catch(() => {}); };
+  audio.addEventListener('play', wake);
+  audio.addEventListener('playing', wake);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  // сторож: играет, а контекст стоит дольше 3 с — подсказываем, как вернуть звук
+  let stuck = 0;
+  setInterval(() => {
+    if (!ctx || !connected || el.paused || ctx.state === 'running') { stuck = 0; return; }
+    wake();
+    if (++stuck === 3) { log('громкость: iOS остановил звук (' + ctx.state + ')'); window.dispatchEvent(new CustomEvent('loud-stuck')); }
+  }, 1000);
 }
 function setup() {
   try {

@@ -773,3 +773,4 @@ export function startUI(b) {
   audio.addEventListener('timeupdate', tick);
   render();
 }
+window.addEventListener('loud-stuck', () => toast('iOS остановил звук. Нажмите паузу и снова ▶. Не помогло — выключите «Выравнивать громкость» в настройках'));
