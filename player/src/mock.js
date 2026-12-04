@@ -69,3 +69,13 @@ export async function cover(src, id) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
 export function logout() {}
+
+export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } = {}) {
+  await sleep(src === 'c' ? 120 : 30);
+  let all = DATA[src].audio.map((r) => ['audio', r]).concat(DATA[src].photo.map((r) => ['photo', r])).sort((x, y) => y[1].id - x[1].id);
+  const count = all.length;
+  if (minId) all = all.filter((x) => x[1].id > minId);
+  if (offsetId) all = all.filter((x) => x[1].id < offsetId);
+  all = all.slice(0, limit);
+  return { audio: all.filter((x) => x[0] === 'audio').map((x) => ({ ...x[1] })), photo: all.filter((x) => x[0] === 'photo').map((x) => ({ ...x[1] })), ids: all.map((x) => x[1].id), count };
+}

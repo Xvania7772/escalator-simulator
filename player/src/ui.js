@@ -92,9 +92,13 @@ function render(restore) {
   updateBack();
   markPlaying();
 }
-function rerender() {
+function rerender(fromCatalog) {
   const s = top();
-  if (s.v === 'search' && document.activeElement === searchInput) { runSearch(); return; }
+  if (fromCatalog && C.background) {
+    // во время фоновой индексации не трогаем экран, на котором пользователь что-то делает
+    if (!(s.v === 'home' || s.v === 'settings') || viewsEl.scrollTop > 40 || fullOpen || sheetOpen) return;
+  }
+  if (s.v === 'search') { if (!fromCatalog || !searchInput.value.trim()) runSearch(); return; }
   s.scroll = viewsEl.scrollTop;
   render(true);
 }
@@ -155,11 +159,19 @@ function artistTile(a) {
   return h('div', { class: 'tile', onclick: () => go('artist', { an: a.an }) }, cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name),
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(a.tracks.length, 'трек', 'трека', 'треков')));
 }
+const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false && k !== ''));
 function hscroll(items) { return h('div', { class: 'hs' }, items); }
 function card(title, sub, onclick, cls, x, glyph) {
   return h('div', { class: 'card ' + (cls || ''), onclick }, glyph ? h('div', { class: 'cov card-c glyph' }, glyph) : cover(x || null, 'card-c', title), h('div', { class: 'card-t' }, h('b', null, title), sub ? h('span', null, sub) : null));
 }
 
+const coll = new Intl.Collator('ru', { sensitivity: 'base' });
+const sortedMemo = new Map();
+function memo(key, fn) {
+  const k = key + '@' + C.version;
+  if (!sortedMemo.has(k)) { if (sortedMemo.size > 8) sortedMemo.clear(); sortedMemo.set(k, fn()); }
+  return sortedMemo.get(k);
+}
 // ---------- виды ----------
 let homeAlbums = null;
 const VIEWS = {
@@ -211,14 +223,14 @@ const VIEWS = {
         const f = norm(flt.value); s.f = flt.value;
         let items;
         if (seg === 'ar') {
-          items = [...C.artists.values()].filter((a) => (scope === 'all' || a.mine) && (!f || a.an.includes(f))).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+          items = memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name))).filter((a) => !f || a.an.includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)));
         } else {
-          items = [...C.albums.values()].filter((a) => (scope === 'all' || a.src === 'g') && (!f || (a.an + ' ' + norm(a.title)).includes(f))).sort((a, b) => a.artist.localeCompare(b.artist, 'ru') || (a.year || 0) - (b.year || 0));
+          items = memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort((a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.title, [a.artist, a.year].filter(Boolean).join(' · '), () => go('album', { key: a.key }), null, a)));
         }
       };
-      flt.addEventListener('input', () => fill());
+      let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(fill, 150); });
       fill();
       body.append(chips, flt, out);
     }
@@ -285,7 +297,7 @@ const VIEWS = {
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',
         h('div', { class: 'kv' }, 'Группа: ' + plural(st.g, 'трек', 'трека', 'треков')),
-        h('div', { class: 'kv' }, 'Канал: ' + st.c + (st.cDone ? ' (полностью)' : ' из ~' + st.cTotal + ' — индексируется')),
+        h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + (st.cDone ? ' (полностью)' : ' — индексируется, ' + st.cPct + '%')),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс')),
       section('Загрузка',
@@ -332,7 +344,7 @@ function runSearch() {
   const q = searchInput.value.trim();
   if (!q) {
     const gs = [...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length).slice(0, 40);
-    searchOut.replaceChildren(
+    fill(searchOut,
       gs.length ? section('Жанры', h('div', { class: 'chips wrap' }, gs.map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name)))) : null,
       section('Часто слушаете', trackList(topPlayed(20), { type: 'list', title: 'Часто слушаете', list: topPlayed(20) }, { empty: 'Здесь появятся треки, которые вы дослушиваете' })) || '');
     return;
@@ -340,7 +352,7 @@ function runSearch() {
   const r = searchLocal(q);
   const desc = { type: 'list', title: 'Поиск: ' + q, list: r.tracks };
   const serverBox = h('div');
-  searchOut.replaceChildren(
+  fill(searchOut,
     r.artists.length ? section('Артисты', hscroll(r.artists.map(artistTile))) : null,
     r.albums.length ? section('Альбомы', hscroll(r.albums.map(albumTile))) : null,
     section('Треки', trackList(r.tracks, desc, { limit: 60, empty: channelComplete() ? 'Ничего не найдено' : 'В индексе нет — ищу в канале…' })),
@@ -350,7 +362,7 @@ function runSearch() {
     const fill = () => {
       const local = new Set(r.tracks.map((t) => t.key));
       const extra = serverRes.filter((t) => !local.has(t.key));
-      serverBox.replaceChildren(extra.length ? section('Ещё в канале', trackList(extra, { type: 'list', title: 'Поиск: ' + q, list: extra }, { limit: 60 })) : null);
+      fill(serverBox, extra.length ? section('Ещё в канале', trackList(extra, { type: 'list', title: 'Поиск: ' + q, list: extra }, { limit: 60 })) : null);
     };
     if (serverQ === q && serverRes) fill();
     else {
@@ -542,9 +554,10 @@ export function startUI(b) {
     h('button', { 'data-t': t, onclick: () => switchTab(t) }, icon(ic, 24), h('span', null, n))));
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
   let pend = null;
-  onCatalog(() => { clearTimeout(pend); pend = setTimeout(rerender, 150); });
-  onLib(() => { clearTimeout(pend); pend = setTimeout(rerender, 50); });
-  onPlayer(() => { renderMini(); renderFull(); markPlaying(); });
+  onCatalog(() => { clearTimeout(pend); pend = setTimeout(() => rerender(true), 150); });
+  onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
+  let lastMark = null;
+  onPlayer(() => { renderMini(); renderFull(); const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); } });
   audio.addEventListener('timeupdate', tick);
   render();
 }

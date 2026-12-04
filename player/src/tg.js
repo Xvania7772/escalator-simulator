@@ -106,11 +106,52 @@ export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, l
   };
 }
 
-async function getMsg(src, id) {
-  const r = await client.getMessages(peers[src], { ids: [id] });
-  const m = r && r[0];
-  if (!m || !m.media) throw new Error('сообщение ' + id + ' не найдено');
-  return m;
+// Страница истории: все сообщения подряд (обложки и треки вместе), от новых к старым
+export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } = {}) {
+  const peer = peers[src];
+  if (!peer) return { audio: [], photo: [], ids: [], count: 0 };
+  const res = await client.invoke(new Api.messages.GetHistory({
+    peer, offsetId, offsetDate: 0, addOffset: 0, limit, maxId: 0, minId, hash: BigInt(0),
+  }));
+  const msgs = (res.messages || []).filter((m) => m.className === 'Message');
+  const audio = [], photo = [];
+  for (const m of msgs) {
+    if (!m.media) continue;
+    if (m.media.className === 'MessageMediaPhoto') { const r = photoRec(m); if (r) photo.push(r); }
+    else if (m.media.className === 'MessageMediaDocument') { const r = audioRec(m); if (r) audio.push(r); }
+  }
+  return { audio, photo, ids: (res.messages || []).map((m) => m.id), count: res.count != null ? res.count : msgs.length };
+}
+
+// Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
+const pend = { g: new Map(), c: new Map() };
+let flushT = null;
+function getMsg(src, id) {
+  return new Promise((res, rej) => {
+    const m = pend[src];
+    (m.get(id) || m.set(id, []).get(id)).push({ res, rej });
+    if (!flushT) flushT = setTimeout(flush, 25);
+  });
+}
+async function flush() {
+  flushT = null;
+  for (const src of ['g', 'c']) {
+    const m = pend[src];
+    while (m.size) {
+      const ids = [...m.keys()].slice(0, 100);
+      const ws = ids.map((i) => [i, m.get(i)]);
+      ids.forEach((i) => m.delete(i));
+      try {
+        const r = await client.getMessages(peers[src], { ids });
+        const by = new Map();
+        for (const x of r || []) if (x && x.id) by.set(x.id, x);
+        for (const [i, arr] of ws) {
+          const x = by.get(i);
+          arr.forEach((w) => (x && x.media ? w.res(x) : w.rej(new Error('сообщение ' + i + ' не найдено'))));
+        }
+      } catch (e) { ws.forEach(([, arr]) => arr.forEach((w) => w.rej(e))); }
+    }
+  }
 }
 
 const CHUNK = 512 * 1024;

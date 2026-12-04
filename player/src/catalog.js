@@ -19,84 +19,94 @@ const listeners = new Set();
 export function onCatalog(fn) { listeners.add(fn); }
 function emit() { C.version++; listeners.forEach((f) => { try { f(); } catch (e) { log('ui: ' + e.message); } }); }
 
+const FMT = 2; // формат индекса: проход по истории
 export async function loadLocal() {
+  if ((await db.get('kv', 'fmt')) !== FMT) {
+    await db.clear('pages');
+    await db.put('kv', 'fmt', FMT);
+    log('формат индекса обновлён — индексирую заново');
+  }
   const pages = await db.all('pages');
   for (const p of pages) for (const r of p.recs) raw[p.src][p.kind].set(r.id, r);
-  for (const k of ['g:audio', 'g:photo', 'c:audio', 'c:photo']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0 };
+  for (const k of ['g:hist', 'c:hist']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0, seen: 0 };
   topicList = (await db.get('kv', 'topics')) || [];
   rebuild();
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ' треков');
 }
 
-// ---------- синхронизация ----------
-async function syncPart(src, kind, onPage) {
-  const k = src + ':' + kind;
+// ---------- синхронизация: один проход по истории (обложки и треки вместе, от новых к старым) ----------
+async function syncHist(src, onPage) {
+  const k = src + ':hist';
   const M = meta[k];
-  const save = async (recs) => {
-    if (recs.length) await db.add('pages', { src, kind, recs });
-    for (const r of recs) raw[src][kind].set(r.id, r);
+  const save = async (audio, photo) => {
+    if (audio.length) await db.add('pages', { src, kind: 'audio', recs: audio });
+    if (photo.length) await db.add('pages', { src, kind: 'photo', recs: photo });
+    for (const r of audio) raw[src].audio.set(r.id, r);
+    for (const r of photo) raw[src].photo.set(r.id, r);
     await db.put('kv', 'meta:' + k, M);
   };
-  // 1) новое сверху
   if (M.top) {
-    let off = 0, fresh = [], maxId = M.top;
+    let off = 0, maxId = M.top;
+    const A = [], Ph = [];
     for (;;) {
-      const r = await B.searchPage(src, kind, { offsetId: off, minId: M.top, limit: 100 });
+      const r = await B.historyPage(src, { offsetId: off, minId: M.top, limit: 100 });
       if (!r.ids.length) break;
-      fresh.push(...r.recs);
+      A.push(...r.audio); Ph.push(...r.photo);
       maxId = Math.max(maxId, ...r.ids);
       off = Math.min(...r.ids);
     }
     M.top = maxId;
-    await save(fresh);
-    if (fresh.length) log((src === 'g' ? 'группа' : 'канал') + ': новых ' + (kind === 'audio' ? 'треков ' : 'обложек ') + fresh.length);
+    await save(A, Ph);
+    if (A.length) log((src === 'g' ? 'группа' : 'канал') + ': новых треков ' + A.length);
   }
-  // 2) догрузка старого
   while (!M.done) {
-    const r = await B.searchPage(src, kind, { offsetId: M.bottom || 0, limit: 100 });
+    const r = await B.historyPage(src, { offsetId: M.bottom || 0, limit: 100 });
     M.total = r.count;
-    if (!r.ids.length) { M.done = true; await save([]); break; }
+    if (!r.ids.length) { M.done = true; await save([], []); break; }
     if (!M.top) M.top = Math.max(...r.ids);
     M.bottom = Math.min(...r.ids);
-    await save(r.recs);
-    onPage && onPage(src, kind, M);
-    await sleep(src === 'c' ? 200 : 30);
+    M.seen = (M.seen || 0) + r.ids.length;
+    await save(r.audio, r.photo);
+    onPage && onPage(src, M);
+    await sleep(src === 'c' ? 120 : 20);
   }
 }
 
 let lastRebuild = 0;
+let syncing = false;
 export async function sync() {
+  if (syncing) return;
+  syncing = true;
   try {
     const t = await B.topics();
     if (t.length) { topicList = t; await db.put('kv', 'topics', t); }
-    await syncPart('g', 'photo');
-    await syncPart('g', 'audio');
+    await syncHist('g');
     rebuild();
     log('группа: ' + raw.g.audio.size + ' треков, ' + C.albums.size + ' альбомов');
-    const onPage = (src, kind, M) => {
-      if (kind === 'audio') C.status.c = raw.c.audio.size + ' из ~' + M.total;
-      if (Date.now() - lastRebuild > 8000) rebuild();
-    };
-    await syncPart('c', 'photo', onPage);
-    await syncPart('c', 'audio', onPage);
+    const t0 = Date.now();
+    await syncHist('c', (src, M) => {
+      C.status.c = Math.min(99, Math.round((M.seen / Math.max(1, M.total)) * 100)) + '% (' + raw.c.audio.size + ' треков)';
+      if (Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
+    });
     C.status.c = '';
     rebuild();
-    log('канал: ' + raw.c.audio.size + ' треков проиндексировано');
+    log('канал: ' + raw.c.audio.size + ' треков, ' + C.albums.size + ' альбомов (' + Math.round((Date.now() - t0) / 1000) + ' с)');
   } catch (e) {
     log('индексация прервана: ' + (e.errorMessage || e.message) + ' — продолжу при следующем запуске');
     rebuild();
-  }
+  } finally { syncing = false; }
 }
-export function channelComplete() { return !!(meta['c:audio'] && meta['c:audio'].done); }
+export function channelComplete() { return !!(meta['c:hist'] && meta['c:hist'].done); }
 export function indexStats() {
+  const M = meta['c:hist'] || {};
   return {
-    g: raw.g.audio.size, c: raw.c.audio.size, cTotal: (meta['c:audio'] || {}).total || 0,
+    g: raw.g.audio.size, c: raw.c.audio.size, cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
     cDone: channelComplete(), albums: C.albums.size, artists: C.artists.size,
   };
 }
 export async function resetIndex() {
   await db.clear('pages');
-  for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
+  for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
   for (const s of ['g', 'c']) { raw[s].audio.clear(); raw[s].photo.clear(); }
   rebuild();
 }
@@ -117,15 +127,17 @@ function parseCaption(src, cap) {
 }
 
 function makeTrack(src, r) {
-  return { key: src + r.id, src, id: r.id, a: r.a, t: r.t, d: r.d, s: r.s, th: r.th, al: null, tps: null, an: norm(r.a), h: '' };
+  if (r._an === undefined) { r._an = norm(r.a); r._tn = norm(r.t); }
+  return { key: src + r.id, src, id: r.id, a: r.a, t: r.t, d: r.d, s: r.s, th: r.th, al: null, tps: null, an: r._an, tn: r._tn, h: '' };
 }
 
-export function rebuild() {
+export function rebuild(background = false) {
   lastRebuild = Date.now();
+  C.background = background;
   const tracks = [], byKey = new Map(), artists = new Map(), albums = new Map(), genres = new Map();
   const dupIdx = new Map(); // norm(a)|norm(t) -> [track]
   const findDup = (t) => {
-    const arr = dupIdx.get(t.an + '|' + norm(t.t));
+    const arr = dupIdx.get(t.an + '|' + t.tn);
     return arr && arr.find((x) => Math.abs(x.d - t.d) <= 3);
   };
   for (const src of ['g', 'c']) {
@@ -141,12 +153,12 @@ export function rebuild() {
         const key = src + p.id;
         al = albums.get(key);
         if (!al) {
-          const pc = parseCaption(src, p.cap);
+          const pc = p._pc || (p._pc = parseCaption(src, p.cap));
           al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], an: norm(pc.artist) };
           albums.set(key, al);
         }
         if (src === 'c' && al.an && !/^(va|various)/.test(al.an)) {
-          const tn = norm(r.a);
+          const tn = r._an !== undefined ? r._an : (r._an = norm(r.a), r._tn = norm(r.t), r._an);
           if (tn && !tn.includes(al.an) && !al.an.includes(tn)) al = null;
         }
       }
@@ -154,7 +166,7 @@ export function rebuild() {
       const dup = findDup(t);
       const prim = dup || t;
       if (!dup) {
-        const dk = t.an + '|' + norm(t.t);
+        const dk = t.an + '|' + t.tn;
         (dupIdx.get(dk) || dupIdx.set(dk, []).get(dk)).push(t);
         tracks.push(t);
         byKey.set(t.key, t);
@@ -183,7 +195,7 @@ export function rebuild() {
     }
   }
   for (const t of tracks) {
-    t.h = t.an + ' ' + norm(t.t) + (t.al ? ' ' + norm(t.al.title) : '');
+    t.h = t.an + ' ' + t.tn + (t.al ? ' ' + (t.al.tn || (t.al.tn = norm(t.al.title))) : '');
     let ar = artists.get(t.an);
     if (!ar) { ar = { an: t.an, name: t.a, tracks: [], albums: [], mine: 0 }; artists.set(t.an, ar); }
     ar.tracks.push(t);
@@ -229,12 +241,12 @@ export function searchLocal(q) {
   const match = (s) => words.every((w) => s.includes(w));
   const artists = [...C.artists.values()].filter((a) => match(a.an))
     .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
-  const albums = [...C.albums.values()].filter((a) => match(a.an + ' ' + norm(a.title)))
+  const albums = [...C.albums.values()].filter((a) => match(a.an + ' ' + (a.tn || (a.tn = norm(a.title)))))
     .sort((x, y) => (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) || (y.year || 0) - (x.year || 0)).slice(0, 20);
   const scored = [];
   for (const t of C.tracks) {
     if (!match(t.h)) continue;
-    const tn = norm(t.t);
+    const tn = t.tn;
     let s = 0;
     if (tn === qn) s += 6; else if (tn.startsWith(qn)) s += 3;
     if (t.an === qn) s += 2;
@@ -253,7 +265,7 @@ export async function searchServer(q) {
 const temp = new Map();
 function makeTempTrack(rec) {
   const t = makeTrack('c', rec);
-  t.h = t.an + ' ' + norm(t.t);
+  t.h = t.an + ' ' + t.tn;
   temp.set(t.key, t);
   return t;
 }
@@ -261,10 +273,11 @@ export function trackByKey(k) { return C.byKey.get(k) || temp.get(k) || null; }
 
 // ---------- обложки ----------
 const covMem = new Map(); // ключ -> Promise<url|null>
+let covErrs = 0;
 let active = 0;
 const waiters = [];
 async function slot() {
-  if (active < 3) { active++; return; }
+  if (active < 6) { active++; return; }
   await new Promise((r) => waiters.push(r));
   active++;
 }
@@ -286,7 +299,9 @@ export function coverUrl(x) {
     let blob = await db.get('covers', s.k);
     if (!blob) {
       await slot();
-      try { blob = await B.cover(s.src, s.id, s.kind); } catch (e) { blob = null; } finally { release(); }
+      try { blob = await B.cover(s.src, s.id, s.kind); }
+      catch (e) { if (covErrs++ < 5) log('обложка: ' + (e.errorMessage || e.message)); covMem.delete(s.k); return null; }
+      finally { release(); }
       if (blob) db.put('covers', s.k, blob);
     }
     return blob ? URL.createObjectURL(blob) : null;

@@ -22,6 +22,7 @@ let readyRes;
 const ready = new Promise((r) => { readyRes = r; });
 const backend = {
   searchPage: async (...a) => { await ready; return impl.searchPage(...a); },
+  historyPage: async (...a) => { await ready; return impl.historyPage(...a); },
   download: async (...a) => { await ready; return impl.download(...a); },
   cover: async (...a) => { await ready; return impl.cover(...a); },
   topics: async () => { await ready; return impl.topics(); },
