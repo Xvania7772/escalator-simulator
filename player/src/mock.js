@@ -35,6 +35,8 @@ function build() {
   return { g, c };
 }
 const DATA = build();
+// для проверок: настоящие данные можно подложить через window.__mockData = { g, c }
+if (typeof window !== 'undefined' && window.__mockData) Object.assign(DATA, window.__mockData);
 
 export async function init() { await sleep(200); }
 // window.__mockRelative = true — проверить, как видит приложение родственник

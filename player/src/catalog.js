@@ -180,7 +180,9 @@ function parseCaption(src, cap) {
   const y = /\((\d{4})\)/.exec(title);
   if (y) { year = year || y[1]; title = title.replace(y[0], '').trim(); }
   title = title.replace(/[\s\-–—]+$/, '');
-  return { artist, title, year, genres };
+  const c = /(?:Треков|Tracks)\s*:\s*(\d+)|(\d+)\s+(?:треков|трека|tracks)\b/i.exec(cap);
+  const count = c ? parseInt(c[1] || c[2], 10) : 0;
+  return { artist, title, year, genres, count };
 }
 
 function makeTrack(src, r) {
@@ -212,8 +214,8 @@ export function rebuild(background = false) {
         const key = src + p.id;
         al = albums.get(key);
         if (!al) {
-          const pc = p._pc || (p._pc = parseCaption(src, p.cap));
-          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], an: norm(pc.artist) };
+          const pc = p._pc2 || (p._pc2 = parseCaption(src, p.cap));
+          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], an: norm(pc.artist), max: pc.count, taken: 0 };
           albums.set(key, al);
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста
@@ -224,6 +226,8 @@ export function rebuild(background = false) {
           const ta = r._a1 !== undefined ? r._a1 : (r._a1 = first(r.a));
           if (ta && aa && !ta.includes(aa) && !aa.includes(ta)) al = null;
         }
+        // «Треков: 9» в подписи — альбом забирает ровно столько треков; синглы, выложенные следом, — уже не его
+        if (al) { if (al.max && al.taken >= al.max) al = null; else al.taken++; }
       }
       const t = makeTrack(src, r);
       const dup = findDup(t);
