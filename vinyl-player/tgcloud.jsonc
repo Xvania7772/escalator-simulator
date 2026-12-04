@@ -1,0 +1,6 @@
+{
+  "static": {
+    "source": "public"
+  },
+  "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json"
+}

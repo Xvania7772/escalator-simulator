@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Тест звука</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { color-scheme: dark light; }
+  body { margin:0; padding:16px; font:16px/1.4 -apple-system, system-ui, sans-serif;
+         background:var(--tg-theme-bg-color,#17212b); color:var(--tg-theme-text-color,#fff); }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.hint { margin:0 0 16px; opacity:.7; font-size:14px; }
+  button { display:block; width:100%; margin:0 0 10px; padding:14px; border:0; border-radius:12px;
+           font-size:17px; background:var(--tg-theme-button-color,#2ea6ff); color:var(--tg-theme-button-text-color,#fff); }
+  button.alt { background:rgba(127,127,127,.25); color:inherit; }
+  #now { margin:12px 0; font-variant-numeric:tabular-nums; font-size:15px; }
+  #log { white-space:pre-wrap; font:12px/1.5 ui-monospace, Menlo, monospace; background:rgba(127,127,127,.15);
+         border-radius:10px; padding:10px; min-height:120px; }
+  #verdict { margin:12px 0; padding:12px; border-radius:10px; font-weight:600; display:none; }
+  .ok { background:rgba(60,200,100,.25); } .bad { background:rgba(240,80,80,.25); }
+</style>
+</head>
+<body>
+<h1>Тест: играет ли звук в фоне</h1>
+<p class="hint">1) Нажмите play. 2) Сверните Mini App (или заблокируйте экран) на 30–60 секунд.
+3) Вернитесь: приложение покажет, играл ли звук всё это время.</p>
+
+<button id="playFlac">▶ Играть FLAC (8,7 МБ)</button>
+<button id="playMp3" class="alt">▶ Играть MP3 (2,4 МБ)</button>
+<button id="pause" class="alt">⏸ Пауза</button>
+
+<audio id="a" preload="auto" playsinline></audio>
+<div id="now">—</div>
+<div id="verdict"></div>
+<div id="log"></div>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const a = document.getElementById('a');
+const logEl = document.getElementById('log');
+const nowEl = document.getElementById('now');
+const verdict = document.getElementById('verdict');
+const t0 = performance.now();
+const stamp = () => ((performance.now() - t0) / 1000).toFixed(1).padStart(6) + ' с';
+function log(m) { logEl.textContent += stamp() + '  ' + m + '\n'; }
+
+let playWall = 0;        // когда нажали play (wall-clock, мс)
+let startPos = 0;        // позиция трека в этот момент
+let leftAt = 0;          // когда страница ушла в фон
+let leftPos = 0;
+let leftWasPlaying = false;
+
+function load(src, title) {
+  a.src = src;
+  a.load();
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Тест плеера', album: 'Vinyl' });
+    navigator.mediaSession.setActionHandler('play',  () => a.play());
+    navigator.mediaSession.setActionHandler('pause', () => a.pause());
+  }
+  a.play().then(() => { log('play() ok: ' + title); }).catch(e => log('play() ошибка: ' + e.name + ' ' + e.message));
+}
+
+document.getElementById('playFlac').onclick = () => load('test.flac', 'Тест FLAC');
+document.getElementById('playMp3').onclick  = () => load('test.mp3', 'Тест MP3');
+document.getElementById('pause').onclick    = () => a.pause();
+
+a.addEventListener('playing', () => { playWall = Date.now(); startPos = a.currentTime; log('событие playing, pos=' + a.currentTime.toFixed(1)); });
+a.addEventListener('pause',   () => log('событие pause, pos=' + a.currentTime.toFixed(1)));
+a.addEventListener('error',   () => log('ошибка аудио: код ' + (a.error && a.error.code)));
+a.addEventListener('stalled', () => log('stalled'));
+
+setInterval(() => {
+  nowEl.textContent = a.src ? ((a.paused ? '⏸ ' : '▶ ') + a.currentTime.toFixed(1) + ' / ' + (a.duration || 0).toFixed(0) + ' с') : '—';
+}, 500);
+
+function goneHidden() {
+  leftAt = Date.now(); leftPos = a.currentTime; leftWasPlaying = !a.paused;
+  log('СТРАНИЦА СКРЫТА (играло: ' + leftWasPlaying + ', pos=' + leftPos.toFixed(1) + ')');
+}
+function cameBack(src) {
+  const away = (Date.now() - leftAt) / 1000;
+  const advanced = a.currentTime - leftPos;
+  log('ВЕРНУЛИСЬ (' + src + '): отсутствие ' + away.toFixed(1) + ' с, трек продвинулся на ' + advanced.toFixed(1) + ' с, paused=' + a.paused);
+  if (!leftAt || away < 5) return;
+  verdict.style.display = 'block';
+  if (leftWasPlaying && advanced > away * 0.8) {
+    verdict.className = 'ok';
+    verdict.textContent = '✅ Звук играл в фоне (' + advanced.toFixed(0) + ' из ' + away.toFixed(0) + ' с)';
+  } else if (leftWasPlaying) {
+    verdict.className = 'bad';
+    verdict.textContent = '❌ Звук остановился в фоне (продвинулся на ' + advanced.toFixed(0) + ' из ' + away.toFixed(0) + ' с)';
+  } else {
+    verdict.className = 'bad';
+    verdict.textContent = 'Перед сворачиванием звук не играл — повторите тест.';
+  }
+  leftAt = 0;
+}
+
+document.addEventListener('visibilitychange', () => document.hidden ? goneHidden() : cameBack('visibility'));
+if (tg && tg.onEvent) {
+  tg.onEvent('deactivated', () => { log('Telegram: deactivated (свёрнуто)'); if (!leftAt) goneHidden(); });
+  tg.onEvent('activated',   () => { log('Telegram: activated'); if (leftAt) cameBack('activated'); });
+}
+
+log('готово; Telegram.WebApp: ' + (tg ? ('v' + tg.version + ', ' + tg.platform) : 'нет'));
+log('FLAC canPlayType: "' + a.canPlayType('audio/flac') + '"  MP3: "' + a.canPlayType('audio/mpeg') + '"');
+</script>
+</body>
+</html>
