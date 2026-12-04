@@ -1,7 +1,7 @@
 import { tg, log, sleep, store, UID } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner } from './catalog.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './catalog.js';
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
@@ -55,6 +55,7 @@ log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platf
 (async () => {
   startUI(backend);
   await Promise.all([loadLib(), loadLocal(), loadOffline()]);
+  setTimeout(covCheck, 8000);
   restore();
   setStage('подключаюсь к Telegram…');
   try {

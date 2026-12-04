@@ -7,8 +7,23 @@ export const plays = store.json(ukey('plays'), {});      // ключ -> скол
 export const lastPlayed = store.json(ukey('lastp'), {}); // ключ -> когда последний раз играл (unix, с)
 export const statsVer = { v: 0 };
 
+// localStorage маленький (~5 МБ): помним только последние 5000 треков, иначе он переполнится и всё перестанет сохраняться
+const KEEP = 5000;
+function prune() {
+  const keys = Object.keys(lastPlayed);
+  if (keys.length > KEEP + 500) {
+    const keep = new Set(keys.sort((a, b) => lastPlayed[b] - lastPlayed[a]).slice(0, KEEP));
+    for (const o of [plays, lastPlayed]) for (const k of Object.keys(o)) if (!keep.has(k)) delete o[k];
+  }
+  const sk = Object.keys(skips);
+  if (sk.length > KEEP + 500) { // пропуски без даты: оставляем самые частые
+    const keep = new Set(sk.sort((a, b) => skips[b] - skips[a]).slice(0, KEEP));
+    for (const k of sk) if (!keep.has(k)) delete skips[k];
+  }
+}
 export function saveStats() {
   if (hist.length > 1500) hist.splice(0, hist.length - 1500);
+  prune();
   store.setJson(ukey('hist'), hist); store.setJson(ukey('skips'), skips); store.setJson(ukey('plays'), plays); store.setJson(ukey('lastp'), lastPlayed);
   statsVer.v++;
 }

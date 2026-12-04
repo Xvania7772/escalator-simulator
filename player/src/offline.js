@@ -10,6 +10,7 @@ export const offVer = { v: 0 };
 export function onOffline(f) { listeners.add(f); return () => listeners.delete(f); }
 function emit() { offVer.v++; listeners.forEach((f) => { try { f(); } catch (e) {} }); }
 
+let quotaMB = 0; // сколько браузер разрешает занять всего (0 — неизвестно)
 export async function loadOffline() {
   for (const m of await db.all('fmeta')) if (m && m.key) meta.set(m.key, m);
   emit();
@@ -17,12 +18,37 @@ export async function loadOffline() {
     if (navigator.storage && navigator.storage.persist) {
       const p = await navigator.storage.persist();
       const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
-      log('память: ' + (p ? 'постоянная' : 'обычная') + (est ? ', доступно ~' + Math.round((est.quota || 0) / 1048576) + ' МБ' : '') + ', скачано ' + meta.size + ' треков');
+      if (est && est.quota) quotaMB = Math.round(est.quota / 1048576);
+      log('память: ' + (p ? 'постоянная' : 'обычная') + (est ? ', доступно ~' + quotaMB + ' МБ, занято ' + Math.round((est.usage || 0) / 1048576) + ' МБ' : '') + ', скачано ' + meta.size + ' треков');
     }
   } catch (e) {}
+  setTimeout(cleanup, 5000);
+}
+// мусор: файлы без записи о них (оборвалась запись) и записи без файлов — удаляем
+async function cleanup() {
+  try {
+    const files = new Set(await db.keys('files'));
+    let a = 0, b = 0;
+    for (const k of files) if (!meta.has(k)) { await db.del('files', k); a++; }
+    for (const k of [...meta.keys()]) if (!files.has(k)) { meta.delete(k); await db.del('fmeta', k); b++; }
+    if (a || b) { log('память: убрал мусор — файлов ' + a + ', записей ' + b); emit(); }
+    await evict(0, false); // лимит могли уменьшить
+  } catch (e) { log('память: проверка не удалась (' + e.message + ')'); }
 }
 
-export const limitMB = () => parseInt(store.get('cacheMB') || '1000', 10);
+// лимит под музыку; не больше 80% того, что вообще разрешено браузером
+export const limitMB = () => {
+  const want = parseInt(store.get('cacheMB') || '1000', 10);
+  return quotaMB ? Math.min(want, Math.floor(quotaMB * 0.8)) : want;
+};
+// влезет ли список: сколько нужно докачать и сколько свободно под лимитом с учётом уже скачанного кнопкой
+export function fitCheck(tracks) {
+  let need = 0;
+  for (const t of tracks) if (!meta.has(t.key)) need += t.s || 3e7;
+  const st = offStats();
+  const free = limitMB() * 1048576 - st.psize;
+  return { need, free, ok: need <= free, limit: limitMB(), quotaMB };
+}
 export const isCached = (key) => meta.has(key);
 export const isPinned = (key) => !!(meta.get(key) || {}).pin;
 export function offStats() {

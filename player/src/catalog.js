@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { norm, log, sleep, busy } from './util.js';
+import { norm, log, sleep, busy, store } from './util.js';
 import { lib, onLib } from './cloud.js';
 
 let B = null; // бэкенд (tg или mock)
@@ -113,7 +113,7 @@ async function syncChannelIndex() {
     const bytes = await B.catalogDownload(f.id, (got, total) => setStage('каталог канала: ' + Math.round((got / Math.max(1, total)) * 100) + '% из ' + mb + ' МБ'));
     const blob = new Blob([bytes]);
     await db.put('kv', 'cidx:' + k, blob);
-    cidx = { ...(cidx || {}), [k]: { id: f.id, top: f.top, built: f.built, nA: f.nA } };
+    cidx = { ...(cidx || {}), [k]: { id: f.id, top: f.top, built: f.built, nA: f.nA, bytes: bytes.length } };
     await db.put('kv', 'cidx', cidx);
     log('каталог канала: ' + k + ' ' + mb + ' МБ за ' + Math.round((Date.now() - t0) / 1000) + ' с');
     fresh.push(blob);
@@ -251,6 +251,8 @@ export async function sync() {
 // канал целиком не индексируется — поиск по нему всегда дополняется сервером
 export function channelComplete() { return false; }
 function channelIndexed() { const M = meta['c:hist'] || {}; return !!(cidx || M.done || (M.seen || 0) >= CHANNEL_CAP); }
+export const catalogBytes = () => (cidx ? ((cidx.base && cidx.base.bytes) || 0) + ((cidx.delta && cidx.delta.bytes) || 0) : 0);
+export const catalogBuilt = () => (cidx ? Math.max((cidx.base && cidx.base.built) || 0, (cidx.delta && cidx.delta.built) || 0) : 0);
 export function indexStats() {
   const M = meta['c:hist'] || {};
   return {
@@ -655,21 +657,78 @@ function coverSource(x) {
   return null;
 }
 export function hasCover(x) { return !!coverSource(x); }
+// Обложки на диске: не больше COV_MB, давно не показанные удаляются.
+// covIdx: ключ -> [размер, когда показывали (unix, с)] — хранится в localStorage, сохраняется не чаще раза в 5 с
+const COV_MB = 100;
+const covIdx = store.json('covIdx', {});
+let covTotal = 0, covSaveT = null;
+for (const k in covIdx) covTotal += covIdx[k][0];
+const now = () => Math.floor(Date.now() / 1000);
+function covSave() { clearTimeout(covSaveT); covSaveT = setTimeout(() => store.setJson('covIdx', covIdx), 5000); }
+function covTouch(k, size) {
+  const e = covIdx[k];
+  if (e) { e[1] = now(); if (size != null && size !== e[0]) { covTotal += size - e[0]; e[0] = size; } }
+  else { covIdx[k] = [size || 30000, now()]; covTotal += size || 30000; }
+  covSave();
+}
+async function covEvict() {
+  if (covTotal <= COV_MB * 1048576) return;
+  const old = Object.entries(covIdx).sort((a, b) => a[1][1] - b[1][1]);
+  let n = 0;
+  for (const [k, e] of old) {
+    if (covTotal <= COV_MB * 0.8 * 1048576) break;
+    delete covIdx[k]; covTotal -= e[0]; n++;
+    await db.del('covers', k);
+  }
+  covSave();
+  log('обложки: удалил ' + n + ' давних, осталось ' + Math.round(covTotal / 1048576) + ' МБ');
+}
+// при запуске: обложки, о которых индекс не знает (сохранены до лимита), считаем самыми давними
+export async function covCheck() {
+  const keys = await db.keys('covers');
+  const set = new Set(keys);
+  let add = 0;
+  for (const k of keys) if (!covIdx[k]) { covIdx[k] = [30000, 0]; covTotal += 30000; add++; }
+  for (const k in covIdx) if (!set.has(k)) { covTotal -= covIdx[k][0]; delete covIdx[k]; }
+  if (add) log('обложки: в памяти ' + keys.length + ' шт.');
+  covSave();
+  covEvict();
+}
+export const covStats = () => ({ n: Object.keys(covIdx).length, size: covTotal });
+export async function clearCovers() {
+  await db.clear('covers');
+  for (const k in covIdx) delete covIdx[k];
+  covTotal = 0; covSave();
+  covMem.clear();
+}
+// в памяти (ОЗУ) держим ссылки не больше чем на COV_MEM обложек — старые освобождаем
+const COV_MEM = 600;
+function covMemTrim() {
+  if (covMem.size <= COV_MEM) return;
+  let n = covMem.size - Math.round(COV_MEM * 0.75);
+  for (const [k, p] of covMem) {
+    if (n-- <= 0) break;
+    covMem.delete(k);
+    p.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 10000); });
+  }
+}
 export function coverUrl(x) {
   const s = coverSource(x);
   if (!s) return Promise.resolve(null);
-  if (covMem.has(s.k)) return covMem.get(s.k);
+  if (covMem.has(s.k)) { const p = covMem.get(s.k); covMem.delete(s.k); covMem.set(s.k, p); return p; }
   const p = (async () => {
     let blob = await db.get('covers', s.k);
-    if (!blob) {
+    if (blob) covTouch(s.k, blob.size);
+    else {
       await slot();
       try { blob = await B.cover(s.src, s.id, s.kind); }
       catch (e) { if (covErrs++ < 5) log('обложка: ' + (e.errorMessage || e.message)); covMem.delete(s.k); return null; }
       finally { release(); }
-      if (blob) db.put('covers', s.k, blob);
+      if (blob) { await db.put('covers', s.k, blob); covTouch(s.k, blob.size); covEvict(); }
     }
     return blob ? URL.createObjectURL(blob) : null;
   })();
   covMem.set(s.k, p);
+  covMemTrim();
   return p;
 }

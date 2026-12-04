@@ -1,9 +1,9 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
-import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB } from './offline.js';
+import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
@@ -142,6 +142,15 @@ function dlButton(list) {
       return;
     }
     const need = list.filter((t) => !isCached(t.key));
+    const fit = fitCheck(list);
+    if (!fit.ok) {
+      // не влезает в лимит: предлагаем поднять его (если телефон позволяет)
+      const opts = [500, 1000, 2000, 5000, 10000, 20000].filter((v) => !fit.quotaMB || v <= fit.quotaMB * 0.8);
+      const want = opts.find((v) => v * 1048576 - (offStats().psize) >= fit.need);
+      if (!want) { toast('Не влезет: нужно ~' + fmtMB(fit.need) + ', а свободно ' + fmtMB(Math.max(0, fit.free)) + '. Удалите скачанное в ⚙ → Память телефона'); return; }
+      if (!(await confirmBox('Не влезет в лимит ' + (fit.limit >= 1000 ? Math.round(fit.limit / 100) / 10 + ' ГБ' : fit.limit + ' МБ') + ': нужно ~' + fmtMB(fit.need) + ', свободно ' + fmtMB(Math.max(0, fit.free)) + '. Поднять лимит до ' + (want >= 1000 ? want / 1000 + ' ГБ' : want + ' МБ') + '?'))) return;
+      store.set('cacheMB', String(want));
+    }
     await downloadTracks(list);
     toast(need.length ? 'Скачиваю ' + plural(need.length, 'трек', 'трека', 'треков') + ' (~' + fmtMB(need.reduce((a, t) => a + (t.s || 3e7), 0)) + ')' : 'Сохранено в скачанное');
   };
@@ -374,8 +383,10 @@ const VIEWS = {
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',
         h('div', { class: 'kv' }, 'Группа: ' + plural(st.g, 'трек', 'трека', 'треков')),
-        h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
-        h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram.'),
+        catalogBuilt()
+          ? h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' — весь канал (каталог от ' + new Date(catalogBuilt() * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', новое добирается само)')
+          : h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
+        catalogBuilt() ? null : h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram. Весь канал появится, когда индексатор соберёт каталог.'),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс')),
       section('Загрузка',
@@ -417,17 +428,24 @@ function offlineSection() {
     if (info.isConnected) seen = true; else if (seen) return false;
     const st = offStats();
     fill(info,
-      h('div', { class: 'kv' }, 'В памяти: ' + plural(st.n, 'трек', 'трека', 'треков') + ', ' + fmtMB(st.size) + (st.pn ? ' (скачано кнопкой: ' + st.pn + ')' : '')),
+      h('div', { class: 'kv' }, 'Музыка: ' + plural(st.n, 'трек', 'трека', 'треков') + ', ' + fmtMB(st.size) + ' из ' + fmtMB(limitMB() * 1048576) + (st.pn ? ' (скачано кнопкой: ' + st.pn + ')' : '')),
       job.active ? h('div', { class: 'kv' }, 'Скачиваю: ' + job.done + ' из ' + job.total + (job.failed ? ', ошибок ' + job.failed : '') + ' ',
         h('button', { class: 'btn', onclick: () => cancelJob() }, 'Стоп')) : null);
     return true;
   };
   const un = onOffline(() => { if (!upd()) un(); });
   upd();
+  const cv = covStats();
+  const total = h('div', { class: 'kv' });
+  try { navigator.storage.estimate().then((e) => fill(total, 'Всего плеер занимает ~' + fmtMB(e.usage || 0))); } catch (e) {}
   return section('Память телефона', info,
-    h('label', { class: 'kv' }, 'Хранить прослушанное: ', lim),
-    h('div', { class: 'sub' }, 'Прослушанные треки остаются на телефоне — повтор без интернета и мгновенно. Альбомы и плейлисты можно скачать кнопкой «Скачать» — они не удаляются сами.'),
+    h('div', { class: 'kv' }, 'Обложки: ' + fmtMB(cv.size) + ' (не больше 100 МБ, давние удаляются сами)'),
+    catalogBytes() ? h('div', { class: 'kv' }, 'Каталог канала: ' + fmtMB(catalogBytes())) : null,
+    total,
+    h('label', { class: 'kv' }, 'Музыка — не больше: ', lim),
+    h('div', { class: 'sub' }, 'В этот лимит входит всё: и прослушанное, и скачанное кнопкой «Скачать». Прослушанное удаляется само, начиная с давнего, когда место кончается. Скачанное кнопкой само не удаляется — если не влезает, плеер предложит поднять лимит.'),
     h('div', { class: 'pbtns' },
+      h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Удалить обложки из памяти? Они скачаются заново, когда понадобятся.')) { await clearCovers(); toast('Обложки удалены'); } } }, 'Очистить обложки'),
       h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Очистить кеш прослушанного? Скачанное кнопкой останется.')) { await clearOffline(false); toast('Очищено'); } } }, 'Очистить кеш'),
       h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Удалить всё, включая скачанные альбомы?')) { await clearOffline(true); toast('Удалено'); } } }, 'Удалить всё')));
 }

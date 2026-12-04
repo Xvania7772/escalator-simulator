@@ -36,6 +36,7 @@ export const db = {
   all: (store) => tx(store, 'readonly', (s) => s.getAll()).catch(() => []),
   clear: (store) => tx(store, 'readwrite', (s) => s.clear()).catch(() => {}),
   del: (store, k) => tx(store, 'readwrite', (s) => s.delete(k)).catch(() => {}),
+  keys: (store) => tx(store, 'readonly', (s) => s.getAllKeys()).catch(() => []),
   // запись, которая сообщает об ошибке (нужно для «нет места»)
   putStrict: (store, k, v) => tx(store, 'readwrite', (s) => s.put(v, k)),
 };
