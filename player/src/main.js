@@ -272,6 +272,7 @@ audio.addEventListener('error', () => log('ошибка аудио: код ' + (
 audio.addEventListener('stalled', () => log('stalled'));
 $('pause').onclick = () => (audio.paused ? audio.play() : audio.pause());
 $('next').onclick = () => playIndex(cur + 1);
+$('end').onclick = () => { if (audio.duration) { audio.currentTime = Math.max(0, audio.duration - 8); log('перемотка: до конца 8 с'); } };
 
 setInterval(() => {
   $('now').textContent = cur >= 0 && results[cur]
