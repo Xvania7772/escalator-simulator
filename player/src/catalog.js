@@ -282,6 +282,7 @@ export function rebuild(background = false) {
 let likeSet = new Set(), unlikeSet = new Set();
 let isOwner = false;
 export function setOwner(v) { if (isOwner !== v) { isOwner = v; emit(); } }
+export const ownerNow = () => isOwner;
 const favT = () => (isOwner ? C.favTopic : null);
 function rebuildLikes() { likeSet = new Set(lib.likes); unlikeSet = new Set(lib.unlikes); }
 onLib(() => { rebuildLikes(); });

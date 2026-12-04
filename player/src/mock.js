@@ -39,6 +39,10 @@ const DATA = build();
 export async function init() { await sleep(200); }
 export async function groupCreatorId() { return 'anon'; }
 export function inviteCode() { return 'TEST-INVITE'; }
+const fam = [{ hash: 1, name: 'Мама', active: Math.floor(Date.now() / 1000) - 3600, current: false }];
+export async function familyLink(name) { await sleep(800); fam.push({ hash: fam.length + 1, name, active: Math.floor(Date.now() / 1000), current: false }); return 'A'.repeat(400); }
+export async function familyList() { await sleep(200); return fam.slice(); }
+export async function familyRevoke(hash) { const i = fam.findIndex((x) => x.hash === hash); if (i >= 0) fam.splice(i, 1); }
 export async function resolve() { return { g: true, c: true }; }
 export function connected() { return true; }
 export async function topics() {

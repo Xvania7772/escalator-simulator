@@ -30,6 +30,9 @@ const backend = {
   topics: async () => { await ready; return impl.topics(); },
   logout: () => impl.logout(),
   inviteCode: () => impl.inviteCode(),
+  familyLink: async (n) => { await ready; return impl.familyLink(n); },
+  familyList: async () => { await ready; return impl.familyList(); },
+  familyRevoke: async (x) => { await ready; return impl.familyRevoke(x); },
 };
 setBackend(backend);
 setPlayerBackend(backend);

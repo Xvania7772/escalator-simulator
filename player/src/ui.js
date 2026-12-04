@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { UNAME } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
-import { C, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync } from './catalog.js';
+import { C, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix } from './mixes.js';
 import { P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
@@ -343,13 +343,7 @@ const VIEWS = {
         h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.'))),
       tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? section('Экран',
         h('label', { class: 'kv' }, fsBox, ' На весь экран')) : null,
-      section('Семья',
-        h('div', { class: 'kv' }, 'Вы вошли как: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты и история — только ваши.'),
-        h('div', { class: 'sub' }, 'Чтобы подключить родственника: отправьте ему бота и этот код. При первом запуске он вставит код и войдёт в общий аккаунт по QR (вы сканируете с телефона, где открыт твинк) или по коду из Telegram твинка.'),
-        h('div', { class: 'pbtns' }, h('button', { class: 'btn', onclick: async () => {
-          try { await navigator.clipboard.writeText(backend.inviteCode()); toast('Код приглашения скопирован'); }
-          catch (e) { prompt('Код приглашения', 'Скопируйте вручную', backend.inviteCode()); }
-        } }, 'Скопировать код приглашения'))),
+      familySection(),
       section('Лог', logEl,
         h('div', { class: 'pbtns' },
           h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
@@ -357,6 +351,61 @@ const VIEWS = {
       h('div', { class: 'note' }, 'версия ' + (window.APP_VER || '?')));
   },
 };
+
+// ---------- семья ----------
+const BOT = 'vinyl_tg_bot';
+function familySection() {
+  const listEl = h('div', { class: 'list' });
+  const refresh = async () => {
+    try {
+      const fam = await backend.familyList();
+      fill(listEl, fam.length ? fam.map((f) => h('div', { class: 'row' },
+        h('div', { class: 'mid' }, h('div', { class: 'tt' }, f.name + (f.current ? ' (это устройство)' : '')),
+          h('div', { class: 'ts' }, 'был(а) ' + new Date(f.active * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))),
+        f.current ? null : h('button', { class: 'btn', onclick: async (e) => {
+          e.stopPropagation();
+          if (!(await confirmBox('Отключить «' + f.name + '»? Музыка у него перестанет работать, пока не пришлёте новую ссылку.'))) return;
+          try { await backend.familyRevoke(f.hash); toast('Отключено'); } catch (er) { toast('Не вышло: ' + (er.errorMessage || er.message)); }
+          refresh();
+        } }, 'Отключить'))) : [h('div', { class: 'sub' }, 'Пока никого')]);
+    } catch (e) { fill(listEl, [h('div', { class: 'sub' }, 'Список не загрузился: ' + (e.errorMessage || e.message))]); }
+  };
+  const owner = ownerNow();
+  if (owner) refresh();
+  return section('Семья',
+    h('div', { class: 'kv' }, 'Вы: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты, история и подборки — только ваши.'),
+    owner ? [
+      h('div', { class: 'sub' }, 'Родственник открывает ссылку в своём Telegram — и сразу слушает. У него будут свои лайки и плейлисты, а база — ваша группа и канал.'),
+      h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: async () => {
+        const name = await prompt('Для кого ссылка?', 'Например: Мама', '');
+        if (!name) return;
+        toast('Создаю вход для «' + name + '»…');
+        try {
+          const code = await backend.familyLink(name.slice(0, 30));
+          showInvite(name, 'https://t.me/' + BOT + '?startapp=' + code, code);
+          refresh();
+        } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
+      } }, 'Пригласить')),
+      h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключены'), listEl,
+    ] : h('div', { class: 'sub' }, 'Музыка идёт из общей базы владельца.'));
+}
+function showInvite(name, link, code) {
+  const copy = async (v, what) => {
+    try { await navigator.clipboard.writeText(v); toast(what + ' скопирован' + (what === 'Ссылка' ? 'а' : '')); }
+    catch (e) { prompt(what, 'Скопируйте вручную', v); }
+  };
+  const text = 'Музыка 🎧 Открой ссылку — плеер сразу заработает. Если откроется просто чат с ботом: нажми кнопку бота внизу и вставь эту ссылку целиком.';
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ссылка для «' + name + '»'),
+    h('div', { class: 'sub' }, 'Отправьте её только этому человеку: по ссылке можно слушать через общий аккаунт. Отключить можно здесь же, в «Семье».'),
+    h('div', { class: 'opts' },
+      h('button', { class: 'btn wide pri', onclick: () => {
+        const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);
+        if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u);
+      } }, 'Отправить в Telegram'),
+      h('button', { class: 'btn wide', onclick: () => copy(link, 'Ссылка') }, 'Скопировать ссылку'),
+      h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
+  $('modal').classList.add('open');
+}
 
 function listRow(title, sub, onclick, glyph, x, round) {
   return h('div', { class: 'row', onclick },

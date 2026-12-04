@@ -8,7 +8,66 @@ const CHANNEL = 'clubfanlossless';
 let client = null;
 const peers = {};
 
-// Код приглашения = api_id и api_hash одной строкой (чтобы родственникам не вводить их руками)
+// ---------- семья ----------
+// Ссылка для родственника = api_id + api_hash + ОТДЕЛЬНЫЙ вход в твинк (своё устройство в списке сессий твинка).
+// Родственник открывает ссылку со своего Telegram — и сразу слушает, без входов и QR.
+const b64u = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+function packFamily(apiId, apiHash, session) {
+  const head = Buffer.alloc(21);
+  head[0] = 2; head.writeUInt32BE(apiId, 1); Buffer.from(apiHash, 'hex').copy(head, 5);
+  return b64u(Buffer.concat([head, Buffer.from(session.slice(1), 'base64')]));
+}
+export function parseFamily(code) {
+  try {
+    const c = (code || '').trim().replace(/^.*startapp=/, '').replace(/[^A-Za-z0-9_-].*$/, '');
+    if (c.length < 300) return null;
+    const b = unb64u(c);
+    if (b[0] !== 2 || b.length < 280) return null;
+    return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64') };
+  } catch (e) { return null; }
+}
+function applyFamily(f) {
+  store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
+}
+// Создать отдельный вход для родственника: новый клиент просит вход по QR, а наш клиент (твинк) сам его подтверждает
+export async function familyLink(name) {
+  const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
+  let c2 = null;
+  try {
+    c2 = new TelegramClient(new StringSession(''), apiId, apiHash, {
+      connectionRetries: 3, useWSS: true, deviceModel: 'Vinyl · ' + name, systemVersion: 'Telegram Mini App', appVersion: '1.0',
+    });
+    c2.setLogLevel('error');
+    await withTimeout(c2.connect(), 20000, 'подключение');
+    const r = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'токен');
+    if (!(r instanceof Api.auth.LoginToken)) throw new Error('ответ ' + r.className);
+    await withTimeout(client.invoke(new Api.auth.AcceptLoginToken({ token: r.token })), 20000, 'подтверждение');
+    let r2 = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'вход');
+    if (r2 instanceof Api.auth.LoginTokenMigrateTo) {
+      await c2._switchDC(r2.dcId);
+      r2 = await withTimeout(c2.invoke(new Api.auth.ImportLoginToken({ token: r2.token })), 20000, 'вход (DC)');
+    }
+    if (!(r2 instanceof Api.auth.LoginTokenSuccess)) throw new Error('вход не подтверждён: ' + r2.className);
+    const s = c2.session.save();
+    if (!s) throw new Error('пустая сессия');
+    log('создан отдельный вход «Vinyl · ' + name + '»');
+    return packFamily(apiId, apiHash, s);
+  } catch (e) {
+    log('отдельный вход не создан: ' + (e.errorMessage || e.message));
+    throw e;
+  } finally { try { if (c2) await c2.disconnect(); } catch (e) {} }
+}
+// Кто подключён из семьи (сессии твинка с именем «Vinyl · …»)
+export async function familyList() {
+  const r = await client.invoke(new Api.account.GetAuthorizations());
+  return (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || '')).map((a) => ({
+    hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
+  }));
+}
+export async function familyRevoke(hash) { await client.invoke(new Api.account.ResetAuthorization({ hash })); }
+
+// Старый формат кода (только api_id/api_hash) — для входа владельца на другом телефоне
 export function inviteCode() {
   const raw = 'v1:' + store.get('api_id') + ':' + store.get('api_hash');
   return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -23,12 +82,17 @@ function parseInvite(code) {
 
 // ui: { ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
 export async function init(ui, startParam) {
+  // ссылка из семьи: применяем, если это новая ссылка (старую не применяем повторно поверх рабочей сессии)
+  const fam = startParam && parseFamily(startParam);
+  if (fam && store.get('fam_link') !== fam.session.slice(-24)) {
+    applyFamily(fam); store.set('fam_link', fam.session.slice(-24)); log('вход по ссылке-приглашению');
+  }
   let apiId = parseInt(store.get('api_id') || '', 10);
   let apiHash = store.get('api_hash') || '';
-  const fromLink = startParam && parseInvite(startParam);
-  if ((!apiId || !apiHash) && fromLink) { apiId = fromLink.apiId; apiHash = fromLink.apiHash; log('код приглашения из ссылки'); }
   while (!apiId || !apiHash) {
-    const v = await ui.ask('Вход', 'Вставьте код приглашения (его можно скопировать в ⚙ у того, кто уже вошёл) — или api_id с my.telegram.org');
+    const v = await ui.ask('Вход', 'Попросите ссылку у владельца (⚙ → Семья) и откройте её. Или вставьте сюда код из неё. Владелец: api_id с my.telegram.org');
+    const f = parseFamily(v);
+    if (f) { applyFamily(f); location.reload(); return new Promise(() => {}); }
     const inv = parseInvite(v);
     if (inv) { apiId = inv.apiId; apiHash = inv.apiHash; break; }
     if (/^\d+$/.test(v)) { apiId = parseInt(v, 10); apiHash = await ui.ask('api_hash', 'Длинная строка с my.telegram.org', true); }
@@ -43,10 +107,18 @@ export async function init(ui, startParam) {
   let method = null;
   await client.start({
     phoneNumber: async () => {
-      if (!method) method = await ui.choose('Вход в общий аккаунт', 'Музыка берётся через общий аккаунт (твинк). Войти один раз на этом телефоне:', [
-        ['qr', 'По QR-коду — отсканировать с телефона, где открыт твинк'],
-        ['phone', 'По номеру — код придёт в Telegram твинка'],
-      ]);
+      while (!method) {
+        method = await ui.choose('Вход', 'Музыка берётся через общий аккаунт. Если вы из семьи — попросите у владельца ссылку (⚙ → Семья).', [
+          ['fam', 'У меня есть ссылка или код от владельца'],
+          ['qr', 'Владелец: по QR-коду с телефона, где открыт твинк'],
+          ['phone', 'Владелец: по номеру твинка'],
+        ]);
+        if (method === 'fam') {
+          const f = parseFamily(await ui.ask('Код от владельца', 'Вставьте ссылку или код целиком'));
+          if (f) { applyFamily(f); location.reload(); await new Promise(() => {}); }
+          method = null;
+        }
+      }
       if (method === 'qr') { const e = new Error('qr'); e.errorMessage = 'RESTART_AUTH_WITH_QR'; throw e; }
       return ui.ask('Номер телефона', 'Номер твинка в формате +7…');
     },
