@@ -302,18 +302,61 @@ export function likedTracks() {
 }
 
 // ---------- поиск ----------
-export function searchLocal(q) {
+// ---------- поиск: точный → латиница/кириллица → с опечатками ----------
+// fold: приводит русское и латиницу к одному «скелету»: «Король и Шут» и «korol i shut» → «korol i sut»
+const RU = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'i', ь: '', э: 'e', ю: 'u', я: 'a' };
+export function fold(s) {
+  let x = '';
+  for (const ch of norm(s)) x += RU[ch] !== undefined ? RU[ch] : ch;
+  return x
+    .replace(/[yj]([aeou])/g, '$1').replace(/i([aou])/g, '$1')
+    .replace(/kh/g, 'h').replace(/ph/g, 'f').replace(/th/g, 't').replace(/gh/g, 'g').replace(/ck/g, 'k')
+    .replace(/dzh|dj/g, 'z').replace(/zh/g, 'z').replace(/sch|shch/g, 's').replace(/ch/g, 'c').replace(/sh/g, 's').replace(/ts|tz/g, 'c')
+    .replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks').replace(/w/g, 'v').replace(/[yj]/g, 'i')
+    .replace(/([a-z])\1+/g, '$1');
+}
+// расстояние Левенштейна с ранним выходом, если больше max
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function fuzzyWord(words, w) {
+  if (w.length < 4) return words.some((hw) => hw.startsWith(w));
+  const max = w.length >= 7 ? 2 : 1;
+  for (const hw of words) {
+    if (hw.startsWith(w)) return true;
+    if (hw.length + max < w.length) continue;
+    if (lev(w, hw.length > w.length + max ? hw.slice(0, w.length) : hw, max) <= max) return true;
+  }
+  return false;
+}
+function matcher(q, mode) {
+  if (mode === 0) { const ws = norm(q).split(' ').filter(Boolean); return (x, str) => ws.every((w) => str.includes(w)); }
+  const ws = fold(q).split(' ').filter(Boolean);
+  if (mode === 1) return (x, str) => { const f = x._f || (x._f = fold(str)); return ws.every((w) => f.includes(w)); };
+  return (x, str) => { const f = x._f || (x._f = fold(str)); const fw = x._fw || (x._fw = f.split(' ')); return ws.every((w) => f.includes(w) || fuzzyWord(fw, w)); };
+}
+function searchMode(q, mode) {
   const qn = norm(q);
-  const words = qn.split(' ').filter(Boolean);
-  if (!words.length) return { artists: [], albums: [], tracks: [] };
-  const match = (s) => words.every((w) => s.includes(w));
-  const artists = [...C.artists.values()].filter((a) => match(a.an))
+  const m = matcher(q, mode);
+  const artists = [...C.artists.values()].filter((a) => m(a, a.an))
     .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
-  const albums = [...C.albums.values()].filter((a) => match(a.an + ' ' + (a.tn || (a.tn = norm(a.title)))))
+  const albums = [...C.albums.values()].filter((a) => m(a, a.an + ' ' + (a.tn || (a.tn = norm(a.title)))))
     .sort((x, y) => (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) || (y.year || 0) - (x.year || 0)).slice(0, 20);
   const scored = [];
   for (const t of C.tracks) {
-    if (!match(t.h)) continue;
+    if (!m(t, t.h)) continue;
     const tn = t.tn;
     let s = 0;
     if (tn === qn) s += 6; else if (tn.startsWith(qn)) s += 3;
@@ -324,6 +367,20 @@ export function searchLocal(q) {
   }
   scored.sort((a, b) => b[0] - a[0]);
   return { artists, albums, tracks: scored.slice(0, 150).map((x) => x[1]) };
+}
+export function searchLocal(q) {
+  if (!norm(q)) return { artists: [], albums: [], tracks: [] };
+  const r = searchMode(q, 0);
+  // мало нашлось — пробуем транслит, потом опечатки; добавляем найденное в конец
+  for (const mode of [1, 2]) {
+    if (r.tracks.length >= 10 || r.artists.length >= 3) break;
+    if (mode === 2 && fold(q).replace(/ /g, '').length < 4) break;
+    const x = searchMode(q, mode);
+    const add = (a, b, n) => { const seen = new Set(a); for (const v of b) if (!seen.has(v) && a.length < n) a.push(v); };
+    add(r.artists, x.artists, 8); add(r.albums, x.albums, 20); add(r.tracks, x.tracks, 150);
+    if (r.tracks.length || r.artists.length) r.approx = r.approx || mode;
+  }
+  return r;
 }
 
 export async function searchServer(q) {

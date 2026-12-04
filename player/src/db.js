@@ -3,12 +3,14 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const r = indexedDB.open('vinyl', 1);
+    const r = indexedDB.open('vinyl', 2);
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('pages')) db.createObjectStore('pages', { autoIncrement: true });
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers');
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');   // ключ трека -> Blob (офлайн)
+      if (!db.objectStoreNames.contains('fmeta')) db.createObjectStore('fmeta');   // ключ трека -> {size, t, pin, mime}
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -33,4 +35,7 @@ export const db = {
   add: (store, v) => tx(store, 'readwrite', (s) => s.add(v)).catch(() => {}),
   all: (store) => tx(store, 'readonly', (s) => s.getAll()).catch(() => []),
   clear: (store) => tx(store, 'readwrite', (s) => s.clear()).catch(() => {}),
+  del: (store, k) => tx(store, 'readwrite', (s) => s.delete(k)).catch(() => {}),
+  // запись, которая сообщает об ошибке (нужно для «нет места»)
+  putStrict: (store, k, v) => tx(store, 'readwrite', (s) => s.put(v, k)),
 };

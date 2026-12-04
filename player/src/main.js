@@ -4,6 +4,7 @@ import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage, setOwner } from './catalog.js';
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
+import { loadOffline } from './offline.js';
 import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
 
 if (tg) {
@@ -41,7 +42,7 @@ log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platf
 
 (async () => {
   startUI(backend);
-  await Promise.all([loadLib(), loadLocal()]);
+  await Promise.all([loadLib(), loadLocal(), loadOffline()]);
   restore();
   setStage('подключаюсь к Telegram…');
   try {

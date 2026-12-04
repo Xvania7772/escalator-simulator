@@ -1,0 +1,132 @@
+// Офлайн: скачанные треки хранятся в памяти телефона (IndexedDB).
+// Обычный кеш — последние прослушанные (старые удаляются, когда кончается лимит);
+// закреплённые — то, что скачали кнопкой «Скачать» (не удаляются сами)
+import { db } from './db.js';
+import { store, log, busy, sleep } from './util.js';
+
+const meta = new Map(); // key -> {key, size, t, pin, mime}
+const listeners = new Set();
+export const offVer = { v: 0 };
+export function onOffline(f) { listeners.add(f); return () => listeners.delete(f); }
+function emit() { offVer.v++; listeners.forEach((f) => { try { f(); } catch (e) {} }); }
+
+export async function loadOffline() {
+  for (const m of await db.all('fmeta')) if (m && m.key) meta.set(m.key, m);
+  emit();
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      const p = await navigator.storage.persist();
+      const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      log('память: ' + (p ? 'постоянная' : 'обычная') + (est ? ', доступно ~' + Math.round((est.quota || 0) / 1048576) + ' МБ' : '') + ', скачано ' + meta.size + ' треков');
+    }
+  } catch (e) {}
+}
+
+export const limitMB = () => parseInt(store.get('cacheMB') || '2000', 10);
+export const isCached = (key) => meta.has(key);
+export const isPinned = (key) => !!(meta.get(key) || {}).pin;
+export function offStats() {
+  let n = 0, size = 0, pn = 0, psize = 0;
+  for (const m of meta.values()) { n++; size += m.size; if (m.pin) { pn++; psize += m.size; } }
+  return { n, size, pn, psize };
+}
+export function cachedKeys() { return [...meta.values()].sort((a, b) => b.t - a.t).map((m) => m.key); }
+
+export async function getBlob(key) {
+  const m = meta.get(key);
+  if (!m) return null;
+  const b = await db.get('files', key);
+  if (!b) { meta.delete(key); db.del('fmeta', key); emit(); return null; }
+  m.t = Date.now(); db.put('fmeta', key, m);
+  return b;
+}
+
+export async function save(key, blob, pin = false) {
+  const old = meta.get(key);
+  if (old) { if (pin && !old.pin) { old.pin = true; await db.put('fmeta', key, old); emit(); } return true; }
+  if (!pin && limitMB() <= 0) return false;
+  await evict(blob.size, false);
+  try {
+    await db.putStrict('files', key, blob);
+  } catch (e) {
+    log('память: не записал (' + ((e && e.name) || e) + ') — освобождаю место');
+    await evict(blob.size, true);
+    try { await db.putStrict('files', key, blob); } catch (e2) { log('память: нет места — ' + ((e2 && e2.name) || e2)); return false; }
+  }
+  const m = { key, size: blob.size, t: Date.now(), pin, mime: blob.type };
+  meta.set(key, m);
+  await db.put('fmeta', key, m);
+  emit();
+  return true;
+}
+
+// Удаляем самые давние незакреплённые: обычно — пока не влезем в лимит, при нехватке места — сколько нужно
+async function evict(need, hard) {
+  const lim = limitMB() * 1048576;
+  let size = offStats().size, freed = 0;
+  const cand = [...meta.values()].filter((m) => !m.pin).sort((a, b) => a.t - b.t);
+  for (const m of cand) {
+    if (hard ? freed >= need * 2 : size + need <= lim) break;
+    await remove(m.key, true);
+    size -= m.size; freed += m.size;
+  }
+  if (freed) emit();
+}
+export async function remove(key, quiet) {
+  meta.delete(key);
+  await db.del('files', key); await db.del('fmeta', key);
+  if (!quiet) emit();
+}
+export async function unpinKeys(keys) {
+  for (const k of keys) { const m = meta.get(k); if (m && m.pin) { m.pin = false; await db.put('fmeta', k, m); } }
+  await evict(0, false);
+  emit();
+}
+export async function clearOffline(withPinned) {
+  for (const m of [...meta.values()]) if (withPinned || !m.pin) await remove(m.key, true);
+  emit();
+}
+
+// ---------- «Скачать альбом/плейлист» ----------
+export const job = { active: false, done: 0, total: 0, failed: 0, cur: '' };
+const todo = [];
+let dl = null;
+export function setDownloader(fn) { dl = fn; } // (t) -> Promise<Blob>
+export function inJob(key) { return todo.some((t) => t.key === key) || job.cur === key; }
+
+export async function downloadTracks(tracks) {
+  let added = 0;
+  for (const t of tracks) {
+    if (isPinned(t.key) || inJob(t.key)) continue;
+    if (isCached(t.key)) { await save(t.key, null, true); continue; } // уже в кеше — просто закрепить
+    todo.push(t); added++;
+  }
+  job.total += added;
+  emit();
+  run();
+  return added;
+}
+export function cancelJob() { todo.length = 0; job.total = job.done + (job.cur ? 1 : 0); emit(); }
+
+async function run() {
+  if (job.active || !dl) return;
+  job.active = true; emit();
+  const t0 = Date.now();
+  while (todo.length) {
+    while (busy.loading) await sleep(500); // сначала — то, что играет сейчас
+    const t = todo.shift();
+    job.cur = t.key; emit();
+    try {
+      const blob = await dl(t);
+      if (await save(t.key, blob, true)) job.done++; else { job.failed++; if (!todo.length) break; }
+    } catch (e) {
+      job.failed++;
+      log('скачать «' + t.t + '»: ' + ((e && (e.errorMessage || e.message)) || e));
+      await sleep(3000);
+    }
+    job.cur = ''; emit();
+  }
+  log('загрузка закончена: ' + job.done + ' из ' + job.total + (job.failed ? ', ошибок ' + job.failed : '') + ' за ' + Math.round((Date.now() - t0) / 1000) + ' с');
+  job.active = false; job.cur = ''; job.done = 0; job.total = 0; job.failed = 0;
+  emit();
+}

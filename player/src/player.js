@@ -3,6 +3,8 @@ import { C, trackByKey, isLiked, likedTracks, coverUrl } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix } from './mixes.js';
+import * as off from './offline.js';
+import * as loud from './loud.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -11,6 +13,7 @@ export const audio = new Audio();
 audio.preload = 'auto';
 audio.setAttribute('playsinline', '');
 document.body.appendChild(audio);
+loud.attach(audio);
 
 // ---------- состояние ----------
 export const P = {
@@ -57,6 +60,7 @@ export function ctxList(desc) {
     case 'artist': { const a = C.artists.get(desc.id); return a ? artistTracks(a) : []; }
     case 'album': { const a = C.albums.get(desc.id); return a ? a.tracks : []; }
     case 'playlist': { const p = lib.playlists.find((z) => z.id === desc.id); return p ? p.tracks.map(trackByKey).filter(Boolean) : []; }
+    case 'offline': return off.cachedKeys().map(trackByKey).filter(Boolean);
     case 'genre': { const g = C.genres.get(desc.id); return g ? g.albums.flatMap((a) => a.tracks) : []; }
     default: return desc.list || [];
   }
@@ -111,13 +115,29 @@ function pickParts(parts) {
   return pick(live.length ? live[0].list : []);
 }
 function ensureAhead() {
-  if (!P.ctx || !P.shuffle) return;
+  if (!P.ctx) return;
+  if (!P.shuffle) { autoContinue(); return; }
   const list = P.ctx.list;
   while (P.queue.length - P.qi - 1 < 4 && list.length) {
     const t = P.ctx.parts ? pickParts(P.ctx.parts) : pick(list);
     if (!t) break;
     P.queue.push({ t, manual: false });
   }
+}
+
+// Альбом/плейлист доигрывает последний трек — заранее ставим в очередь радио по нему,
+// чтобы в машине не было тишины и следующий трек успел скачаться
+export const autoplayOn = () => store.get(ukey('autoplay')) !== '0';
+function autoContinue() {
+  if (P.repeat !== 'off' || !autoplayOn() || !P.queue.length) return;
+  if (P.queue.length - P.qi - 1 > 0) return;
+  const seed = P.queue[P.queue.length - 1].t;
+  const r = resolveMix({ type: 'radio', id: seed.key });
+  if (!r || r.list.length < 2) return;
+  log('дальше — радио по «' + seed.t + '»');
+  P.ctx = { type: 'radio', id: seed.key, title: 'Радио: ' + seed.t, list: r.list, parts: r.parts };
+  P.shuffle = true; // только на этот раз, настройку не меняем
+  ensureAhead();
 }
 
 // Начать играть контекст. start — трек, с которого начать (или null)
@@ -189,9 +209,11 @@ function entry(t, isCurrent) {
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
-  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime) => preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) })));
+  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime) => { loud.learn(t.key, bytes).then(() => loud.refresh(t.key)); preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false };
   ent.p = (async () => {
+    const cb = await off.getBlob(t.key);
+    if (cb) { log('«' + t.t + '» — из памяти телефона'); loud.learn(t.key, cb).then(() => loud.refresh(t.key)); return URL.createObjectURL(cb); }
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
@@ -200,7 +222,10 @@ function entry(t, isCurrent) {
     }, ctl, threads);
     const sec = (performance.now() - t0) / 1000;
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
-    return URL.createObjectURL(new Blob([r.bytes], { type: blobType(r.mime) }));
+    const blob = new Blob([r.bytes], { type: blobType(r.mime) });
+    off.save(t.key, blob).catch(() => {});
+    loud.learn(t.key, r.bytes).then(() => loud.refresh(t.key));
+    return URL.createObjectURL(blob);
   })();
   ent.p.then(() => { ent.done = true; preRes(null); if (current() === t) busy.loading = false; onDownloaded(t); }, (e) => {
     preRes(null);
@@ -214,7 +239,7 @@ function entry(t, isCurrent) {
 let progT = 0;
 function emitProgress() { const n = performance.now(); if (n - progT > 300) { progT = n; emit(); } }
 
-const ahead = () => Math.max(0, Math.min(3, parseInt(store.get('ahead') || '2', 10)));
+const ahead = () => Math.max(0, Math.min(5, parseInt(store.get('ahead') || '2', 10)));
 function cleanup() {
   const keep = new Set();
   const cur = current();
@@ -259,6 +284,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
   setMeta(t);
+  loud.onTrack(t.key, !P.shuffle && P.ctx && P.ctx.type === 'album' ? P.ctx.list.map((x) => x.key) : null);
   emit();
   cleanup();
   const t0 = performance.now();
@@ -334,6 +360,8 @@ export function next(auto = false) {
   if (P.repeat === 'one' && auto) { audio.currentTime = 0; audio.play(); return; }
   if (P.qi + 1 < P.queue.length) return playAt(P.qi + 1);
   if (P.repeat === 'all' && P.queue.length) return playAt(0);
+  autoContinue();
+  if (P.qi + 1 < P.queue.length) return playAt(P.qi + 1);
   if (auto) { log('очередь закончилась'); emit(); }
 }
 export function prev() {
@@ -422,5 +450,10 @@ export function restore() {
   setMeta(current());
   emit();
 }
+// фоновые загрузки «Скачать альбом» — скромно, в 6 потоков
+off.setDownloader(async (t) => {
+  const r = await B.download(t.src, t.id, () => {}, { cancelled: false }, 6);
+  return new Blob([r.bytes], { type: blobType(r.mime) });
+});
 window.__P = P;
-if (location.search.includes("mock=1")) window.__M = { resolveMix, C };
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal, parseTags: loud.parseTags, loudState: loud.loudState }; });

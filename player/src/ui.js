@@ -1,10 +1,12 @@
 import qrcode from 'qrcode-generator';
-import { UNAME } from './util.js';
+import { UNAME, ukey } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
 import { C, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
+import { loudOn, enableNow, loudState } from './loud.js';
+import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix } from './mixes.js';
-import { P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -23,6 +25,7 @@ const I = {
   list: 'M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm15-2v-4l4 3z',
   gear: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6l1.8 1.4-2 3.5-2.2-.8c-.6.5-1.3.9-2 1.2l-.3 2.3h-4l-.4-2.3c-.7-.3-1.4-.7-2-1.2l-2.2.8-2-3.5 1.8-1.4a7 7 0 0 1 0-2.2L3 9.5l2-3.5 2.2.8c.6-.5 1.3-.9 2-1.2L9.6 3.3h4l.4 2.3c.7.3 1.4.7 2 1.2l2.2-.8 2 3.5-1.8 1.4a7 7 0 0 1 0 2.2z',
   plus: 'M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z',
+  dl: 'M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
 function icon(name, size = 24, cls = '') {
@@ -119,10 +122,39 @@ function header(title, sub, right) {
     right || null);
 }
 function section(title, ...kids) { return h('section', null, title ? h('h2', null, title) : null, ...kids); }
+const DL_TYPES = ['album', 'playlist', 'likes', 'topic'];
+const fmtMB = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' ГБ' : Math.round(b / 1048576) + ' МБ');
+function dlButton(list) {
+  const btn = h('button', { class: 'btn', 'aria-label': 'Скачать' });
+  let seen = false;
+  const upd = () => {
+    if (btn.isConnected) seen = true; else if (seen) return false;
+    const n = list.filter((t) => isPinned(t.key)).length;
+    const pending = list.some((t) => inJob(t.key));
+    fill(btn, icon('dl', 20), n === list.length ? 'Скачано' : pending ? n + '/' + list.length : n ? 'Докачать' : 'Скачать');
+    btn.classList.toggle('pri', n === list.length);
+    return true;
+  };
+  btn.onclick = async () => {
+    haptic('light');
+    const n = list.filter((t) => isPinned(t.key)).length;
+    if (n === list.length) {
+      if (await confirmBox('Убрать из скачанного? Треки останутся в кеше, пока не понадобится место.')) unpinKeys(list.map((t) => t.key));
+      return;
+    }
+    const need = list.filter((t) => !isCached(t.key));
+    await downloadTracks(list);
+    toast(need.length ? 'Скачиваю ' + plural(need.length, 'трек', 'трека', 'треков') + ' (~' + fmtMB(need.reduce((a, t) => a + (t.s || 3e7), 0)) + ')' : 'Сохранено в скачанное');
+  };
+  const un = onOffline(() => { if (!upd()) un(); });
+  upd();
+  return btn;
+}
 function playButtons(desc, list) {
   return h('div', { class: 'pbtns' },
     h('button', { class: 'btn pri', onclick: () => { haptic('medium'); playContext(desc, null, { shuffle: false }); } }, icon('play', 20), 'Слушать'),
     h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext(desc, null, { shuffle: true }); } }, icon('shuffle', 20), 'Перемешать'),
+    DL_TYPES.includes(desc.type) && list.length ? dlButton(list) : null,
     h('span', { class: 'sub' }, plural(list.length, 'трек', 'трека', 'треков') + ' · ' + fmtDur(list.reduce((s, t) => s + t.d, 0))));
 }
 
@@ -133,7 +165,7 @@ function trackRow(t, desc, { num, onMore } = {}) {
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),
-      h('div', { class: 'ts' }, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '), t.src === 'c' ? h('span', { class: 'badge' }, 'канал') : null)),
+      h('div', { class: 'ts' }, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '), t.src === 'c' ? h('span', { class: 'badge' }, 'канал') : null)),
     h('div', { class: 'dur' }, fmtDur(t.d)),
     ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'));
 }
@@ -238,6 +270,7 @@ const VIEWS = {
       body.append(
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
+        offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
         ...C.topics.filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }))),
         ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }))));
     } else {
@@ -291,6 +324,7 @@ const VIEWS = {
   coll(desc) {
     let list = [], extra = null, onMore = null;
     if (desc.type === 'likes') list = likedTracks();
+    else if (desc.type === 'offline') list = ctxList(desc);
     else if (desc.type === 'topic') { const x = C.topics.find((z) => String(z.id) === String(desc.id)); list = x ? x.tracks : []; }
     else if (desc.type === 'playlist') {
       const p = lib.playlists.find((z) => z.id === desc.id);
@@ -320,7 +354,7 @@ const VIEWS = {
     pre.checked = store.get('prefetch') !== '0';
     const quick = h('input', { type: 'checkbox', onchange: (e) => store.set('quick', e.target.checked ? '1' : '0') });
     quick.checked = store.get('quick') !== '0';
-    const aheadSel = h('select', { class: 'inp small', onchange: (e) => store.set('ahead', e.target.value) }, ['1', '2', '3'].map((v) => h('option', { value: v }, v)));
+    const aheadSel = h('select', { class: 'inp small', onchange: (e) => store.set('ahead', e.target.value) }, ['1', '2', '3', '4', '5'].map((v) => h('option', { value: v }, v)));
     aheadSel.value = store.get('ahead') || '2';
     const fsBox = h('input', { type: 'checkbox', onchange: (e) => {
       store.set('fullscreen', e.target.checked ? '1' : '0');
@@ -341,6 +375,8 @@ const VIEWS = {
         h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
         h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
         h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.'))),
+      soundSection(),
+      offlineSection(),
       tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? section('Экран',
         h('label', { class: 'kv' }, fsBox, ' На весь экран')) : null,
       familySection(),
@@ -351,6 +387,50 @@ const VIEWS = {
       h('div', { class: 'note' }, 'версия ' + (window.APP_VER || '?')));
   },
 };
+
+// ---------- звук ----------
+function soundSection() {
+  const ap = h('input', { type: 'checkbox', onchange: (e) => store.set(ukey('autoplay'), e.target.checked ? '1' : '0') });
+  ap.checked = autoplayOn();
+  const ld = h('input', { type: 'checkbox', onchange: (e) => {
+    store.set('loud', e.target.checked ? '1' : '0');
+    if (e.target.checked) { enableNow(); toast('Включено. Проверьте: заблокируйте экран — музыка должна играть'); }
+    else toast('Выключено' + (loudState().connected ? ' (полностью — после перезапуска)' : ''));
+  } });
+  ld.checked = loudOn();
+  const ls = loudState();
+  return section('Звук',
+    h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'),
+    h('label', { class: 'kv' }, ld, ' Выравнивать громкость (эксперимент)'),
+    h('div', { class: 'sub' }, 'Тихие и громкие треки звучат одинаково, альбом по порядку — одним уровнем. Работает через Web Audio: если после блокировки экрана или в CarPlay звук пропадёт — выключите.' +
+      (ls.connected ? ' Сейчас: ' + ls.state + ', известно уровней: ' + ls.known + '.' : '')));
+}
+
+// ---------- память телефона ----------
+function offlineSection() {
+  const info = h('div');
+  const lim = h('select', { class: 'inp', style: { width: 'auto' }, onchange: (e) => { store.set('cacheMB', e.target.value); toast('Сохранено'); } },
+    [['0', 'не хранить'], ['1000', '1 ГБ'], ['2000', '2 ГБ'], ['5000', '5 ГБ'], ['10000', '10 ГБ']].map(([v, n]) => h('option', { value: v }, n)));
+  lim.value = String(limitMB());
+  let seen = false;
+  const upd = () => {
+    if (info.isConnected) seen = true; else if (seen) return false;
+    const st = offStats();
+    fill(info,
+      h('div', { class: 'kv' }, 'В памяти: ' + plural(st.n, 'трек', 'трека', 'треков') + ', ' + fmtMB(st.size) + (st.pn ? ' (скачано кнопкой: ' + st.pn + ')' : '')),
+      job.active ? h('div', { class: 'kv' }, 'Скачиваю: ' + job.done + ' из ' + job.total + (job.failed ? ', ошибок ' + job.failed : '') + ' ',
+        h('button', { class: 'btn', onclick: () => cancelJob() }, 'Стоп')) : null);
+    return true;
+  };
+  const un = onOffline(() => { if (!upd()) un(); });
+  upd();
+  return section('Память телефона', info,
+    h('label', { class: 'kv' }, 'Хранить прослушанное: ', lim),
+    h('div', { class: 'sub' }, 'Прослушанные треки остаются на телефоне — повтор без интернета и мгновенно. Альбомы и плейлисты можно скачать кнопкой «Скачать» — они не удаляются сами.'),
+    h('div', { class: 'pbtns' },
+      h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Очистить кеш прослушанного? Скачанное кнопкой останется.')) { await clearOffline(false); toast('Очищено'); } } }, 'Очистить кеш'),
+      h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Удалить всё, включая скачанные альбомы?')) { await clearOffline(true); toast('Удалено'); } } }, 'Удалить всё')));
+}
 
 // ---------- семья ----------
 const BOT = 'vinyl_tg_bot';
