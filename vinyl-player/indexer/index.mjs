@@ -20,7 +20,10 @@ import fs from 'node:fs';
 
 const CHANNEL = 'clubfanlossless';
 const SVC_TITLE = 'Vinyl · каталог';
-const FORMAT = 1;
+// Формат 2: gzip из строк. Первая строка — {заголовок}, дальше по строке на запись:
+// трек — массив из 7 значений, фото — из 2. Телефон читает файл потоком, не держа его целиком в памяти.
+// Формат 1 (один большой JSON) читаем для совместимости и переводим в формат 2.
+const FORMAT = 2;
 const T0 = Date.now();
 const BUDGET_MS = (parseInt(process.env.MAX_MINUTES || '320', 10)) * 60000; // GitHub даёт 6 ч на задачу
 const CHECKPOINT_MS = 25 * 60000;
@@ -115,18 +118,33 @@ async function listFiles() {
   for (const m of await client.getMessages(svc, { limit: 50 })) {
     if (!m || !m.media || !m.message) continue;
     let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
-    if (!meta.kind || meta.v !== FORMAT) continue;
+    if (!meta.kind || (meta.v !== 1 && meta.v !== 2)) continue;
     (out[meta.kind] = out[meta.kind] || []).push({ msg: m, meta });
   }
   for (const k of Object.keys(out)) out[k].sort((a, b) => b.msg.id - a.msg.id);
   return out;
 }
+export function encode(idx) {
+  const head = { v: FORMAT, src: idx.src, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, built: idx.built, nA: idx.A.length, nP: idx.P.length };
+  const parts = [JSON.stringify(head)];
+  for (const r of idx.A) parts.push(JSON.stringify(r));
+  for (const r of idx.P) parts.push(JSON.stringify(r));
+  return zlib.gzipSync(Buffer.from(parts.join('\n')), { level: 9 });
+}
+export function decode(buf) {
+  const text = zlib.gunzipSync(buf).toString('utf8');
+  if (text[0] === '{' && !text.startsWith('{"v":2')) { const o = JSON.parse(text); return { ...emptyIndex(), ...o, v: FORMAT }; } // формат 1
+  const lines = text.split('\n');
+  const head = JSON.parse(lines[0]);
+  const idx = { ...emptyIndex(), ...head, v: FORMAT, A: [], P: [] };
+  for (let i = 1; i < lines.length; i++) { if (!lines[i]) continue; const r = JSON.parse(lines[i]); (r.length === 2 ? idx.P : idx.A).push(r); }
+  return idx;
+}
 async function load(f) {
-  const buf = await client.downloadMedia(f.msg, {});
-  return JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
+  return decode(await client.downloadMedia(f.msg, {}));
 }
 async function put(kind, idx) {
-  const buf = zlib.gzipSync(Buffer.from(JSON.stringify(idx)), { level: 9 });
+  const buf = encode(idx);
   const meta = { kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
   const m = await client.sendFile(svc, { file: new CustomFile(kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
   say(kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
@@ -224,6 +242,11 @@ async function main() {
   chan = await client.getInputEntity(CHANNEL);
   svc = await findOrCreateSvc();
   const files = await listFiles();
+  // файлы старого формата — перекладываем в новый
+  for (const k of ['base', 'delta']) {
+    const f = files[k] && files[k][0];
+    if (f && f.meta.v !== FORMAT) { const idx = await load(f); const m = await put(k, idx); await drop(files[k]); files[k] = [{ msg: m, meta: { ...f.meta, v: FORMAT } }]; say(k + ': переведён в новый формат'); }
+  }
   if (files.base && files.base.length) await update(files);
   else await fullPass(files);
 }
