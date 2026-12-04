@@ -1,5 +1,5 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
-import { C, likedTracks, artistByKey } from './catalog.js';
+import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
 import { lib } from './cloud.js';
 import { hash } from './util.js';
 import { plays, lastPlayed, hist, statsVer } from './stats.js';
@@ -12,12 +12,14 @@ function inc(m, a, b, w = 1) {
   x.set(b, (x.get(b) || 0) + w);
 }
 function profile() {
-  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v;
+  const own = ownerNow();
+  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own;
   if (prof && key === profKey) return prof;
-  // вес артиста для вас: своя музыка + лайки + дослушанное
+  // вес артиста для вас: лайки + дослушанное; у владельца ещё и его группа.
+  // У родственника группа — не его вкус, поэтому его миксы строятся только по тому, что слушает он сам
   const aw = new Map();
   const add = (t, w) => { for (const a of t.ars) aw.set(a, (aw.get(a) || 0) + w); };
-  for (const t of C.tracks) if (t.src === 'g') add(t, 1);
+  if (own) for (const t of C.tracks) if (t.src === 'g') add(t, 1);
   for (const t of likedTracks()) add(t, 3);
   for (const [k, n] of Object.entries(plays)) { const t = C.byKey.get(k); if (t) add(t, 2 * Math.min(n, 10)); }
   // жанры артистов — из подписей альбомов канала
@@ -97,6 +99,24 @@ export function topGenres(n = 6) {
   const p = profile();
   return [...p.gw.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).filter((g) => C.genres.has(g)).slice(0, n);
 }
+// самые большие жанры канала — для того, кто ещё ничего не слушал
+export function popularGenres(n = 6) {
+  return [...C.genres.entries()].sort((a, b) => b[1].albums.length - a[1].albums.length).map((x) => x[0]).slice(0, n);
+}
+// своё: лайки и дослушанное этим человеком
+function personalTracks() {
+  const out = new Set(likedTracks());
+  for (const k of Object.keys(plays)) { const t = C.byKey.get(k); if (t) out.add(t); }
+  return [...out];
+}
+// артисты, которых человек реально слушает (у владельца — ещё и из его группы)
+export function myTopArtists(n = 15) {
+  const p = profile();
+  const own = ownerNow();
+  return [...p.aw.entries()]
+    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.main && (own ? a.mine : w >= 4); })
+    .sort((a, b) => b[1] - a[1]).slice(0, n).map(([an]) => C.artists.get(an));
+}
 
 // ---------- пулы для плеера ----------
 // Возвращает {list, parts}. parts — доли: из какой части брать следующий трек
@@ -104,14 +124,28 @@ export function resolveMix(desc) {
   const p = profile();
   switch (desc.type) {
     case 'wave': {
-      const library = C.tracks.filter((t) => t.src === 'g');
+      const own = ownerNow();
       const liked = likedTracks();
-      const myArtists = new Set([...p.aw.keys()].filter((a) => (C.artists.get(a) || {}).mine));
-      const disc = [];
-      for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!myArtists.has(t.pa)) disc.push(t);
-      const discovery = uniq(disc);
-      const parts = [{ list: library, p: 0.62 }, { list: liked, p: 0.25 }, { list: discovery, p: 0.13 }].filter((x) => x.list.length);
-      return { list: uniq(library.concat(liked, discovery)), parts };
+      if (own) {
+        const library = C.tracks.filter((t) => t.src === 'g');
+        const myArtists = new Set([...p.aw.keys()].filter((a) => (C.artists.get(a) || {}).mine));
+        const disc = [];
+        for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!myArtists.has(t.pa)) disc.push(t);
+        const discovery = uniq(disc);
+        const parts = [{ list: library, p: 0.62 }, { list: liked, p: 0.25 }, { list: discovery, p: 0.13 }].filter((x) => x.list.length);
+        return { list: uniq(library.concat(liked, discovery)), parts };
+      }
+      // родственник: своё + похожее на своё; пока своего нет — популярные жанры канала и немного из группы
+      const mineL = personalTracks();
+      const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => related(an, 4)).flatMap((r) => artistPool(r, 30)));
+      const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
+      const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
+      const family = C.tracks.filter((t) => t.src === 'g');
+      const parts = mineL.length >= 15
+        ? [{ list: mineL, p: 0.5 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
+        : [{ list: mineL, p: 0.3 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
+      const ps = parts.filter((x) => x.list.length);
+      return { list: uniq(ps.flatMap((x) => x.list)), parts: ps };
     }
     case 'amix': {
       const rel = related(desc.id, 6);
@@ -155,8 +189,9 @@ export function forgotten() {
 // ---------- что показать на главной ----------
 export function homeMixes() {
   const p = profile();
+  const own = ownerNow();
   const artists = [...p.aw.entries()]
-    .filter(([an]) => { const a = C.artists.get(an); return a && a.tracks.length >= 5 && a.mine; })
+    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.tracks.length >= 5 && (own ? a.mine : w >= 4); })
     .sort((a, b) => b[1] - a[1]).map((x) => x[0]);
   const chosen = [], covered = new Set();
   for (const an of artists) {
@@ -174,7 +209,8 @@ export function homeMixes() {
   }));
 }
 export function genreMixes() {
-  return topGenres(6).map((gk) => ({
+  const gs = topGenres(6);
+  return (gs.length ? gs : popularGenres(6)).map((gk) => ({
     desc: { type: 'gmix', id: gk, title: '#' + C.genres.get(gk).name + ' микс' },
     title: C.genres.get(gk).name, sub: 'жанровый микс', coverOf: C.genres.get(gk).albums[0], gk,
   }));

@@ -5,7 +5,7 @@ import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer,
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { loudOn, enableNow, loudState } from './loud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB } from './offline.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
@@ -222,19 +222,23 @@ const VIEWS = {
     const liked = likedTracks();
     const moods = C.topics.filter((x) => x !== C.favTopic && x.id !== 1);
     const rec = recent(15);
-    const mixes = mine.length ? homeMixes() : [];
-    const gmixes = mine.length ? genreMixes() : [];
+    // у владельца всё строится и по его группе; у родственника — только по тому, что слушает он сам
+    const own = ownerNow();
+    const ready = mine.length || C.tracks.length;
+    const mixes = ready ? homeMixes() : [];
+    const gmixes = ready ? genreMixes() : [];
     const fresh = newAlbums(20);
-    const forgot = mine.length ? forgotten() : [];
-    const myArtists = [...C.artists.values()].filter((a) => a.mine && a.main).sort((a, b) => b.mine - a.mine).slice(0, 15);
+    const forgot = ready ? forgotten() : [];
+    const myArtists = ready ? myTopArtists(15) : [];
     return h('div', { class: 'view' },
       header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
       h('div', { class: 'cards' },
-        card('Моя волна', 'ваше + немного нового · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
-        card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
+        card('Моя волна', own ? 'ваше + немного нового · бесконечно' : 'под ваш вкус · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
+        card(own ? 'Моя музыка' : 'Музыка семьи', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: own ? 'Моя музыка' : 'Музыка семьи' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
-      mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m)))) : null,
-      moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
+      mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
+        : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
+      moods.length ? section(own ? 'Ваши подборки' : 'Подборки семьи', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
       gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
@@ -382,8 +386,9 @@ const VIEWS = {
         h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.'))),
       soundSection(),
       offlineSection(),
-      tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? section('Экран',
-        h('label', { class: 'kv' }, fsBox, ' На весь экран')) : null,
+      section('Экран',
+        tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
+        h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
       familySection(),
       section('Лог', logEl,
         h('div', { class: 'pbtns' },
@@ -437,6 +442,12 @@ function offlineSection() {
       h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Удалить всё, включая скачанные альбомы?')) { await clearOffline(true); toast('Удалено'); } } }, 'Удалить всё')));
 }
 
+function themeBox() {
+  const b = h('input', { type: 'checkbox' });
+  b.checked = store.get('theme') === 'tg';
+  b.addEventListener('change', () => { store.set('theme', b.checked ? 'tg' : 'dark'); location.reload(); });
+  return b;
+}
 // ---------- семья ----------
 const BOT = 'vinyl_tg_bot';
 function familySection() {
@@ -466,7 +477,7 @@ function familySection() {
         if (!name) return;
         toast('Создаю вход для «' + name + '»…');
         try {
-          const r = await backend.familyLink(name.slice(0, 30));
+          const r = await backend.familyLink(name.slice(0, 30), () => prompt('Облачный пароль твинка', 'Telegram просит его для нового входа. Нужен один раз, приложение его не сохраняет.', '', true));
           showInvite(name, 'https://t.me/' + BOT + '?startapp=' + r.code, r.shared);
           refresh();
         } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }

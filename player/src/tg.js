@@ -1,6 +1,7 @@
 // Реальный бэкенд: MTProto через GramJS, вход под твинком
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
+import { computeCheck } from 'telegram/Password';
 import { store, log, sleep, withTimeout, UNAME } from './util.js';
 
 const GROUP_ID = '-1004332714902';
@@ -32,12 +33,24 @@ function applyFamily(f) {
   store.set('fam_pending', f.shared ? 'shared' : 'own');
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
 }
-// Новый вход в твинк: новый клиент просит вход по QR, а acceptor (уже вошедший клиент) сам его подтверждает
-async function newLoginVia(acceptor, name) {
+// Новый вход в твинк: новый клиент просит вход по QR, а acceptor (уже вошедший клиент) сам его подтверждает.
+// Если на твинке облачный пароль (2FA), Telegram требует его и для такого входа: askPassword() спрашивает его
+// один раз (нигде не сохраняется). Нет пароля — вход не создаётся, а зависшую попытку сразу убираем.
+const is2fa = (e) => /SESSION_PASSWORD_NEEDED/.test((e && (e.errorMessage || e.message)) || '');
+async function dropPending(acceptor, deviceModel) {
+  try {
+    const r = await acceptor.invoke(new Api.account.GetAuthorizations());
+    for (const a of r.authorizations || []) {
+      if ((a.passwordPending || a.unconfirmed) && a.deviceModel === deviceModel) await acceptor.invoke(new Api.account.ResetAuthorization({ hash: a.hash }));
+    }
+  } catch (e) {}
+}
+async function newLoginVia(acceptor, name, askPassword) {
   const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
+  const dm = 'Vinyl · ' + name;
   const c2 = new TelegramClient(new StringSession(''), apiId, apiHash, {
     connectionRetries: 5, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
-    deviceModel: 'Vinyl · ' + name, systemVersion: 'Telegram Mini App', appVersion: '1.0',
+    deviceModel: dm, systemVersion: 'Telegram Mini App', appVersion: '1.0',
   });
   c2.setLogLevel('error');
   try {
@@ -45,43 +58,70 @@ async function newLoginVia(acceptor, name) {
     const r = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'токен');
     if (!(r instanceof Api.auth.LoginToken)) throw new Error('ответ ' + r.className);
     await withTimeout(acceptor.invoke(new Api.auth.AcceptLoginToken({ token: r.token })), 20000, 'подтверждение');
-    let r2 = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'вход');
-    if (r2 instanceof Api.auth.LoginTokenMigrateTo) {
-      await c2._switchDC(r2.dcId);
-      r2 = await withTimeout(c2.invoke(new Api.auth.ImportLoginToken({ token: r2.token })), 20000, 'вход (DC)');
+    let r2;
+    try {
+      r2 = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'вход');
+      if (r2 instanceof Api.auth.LoginTokenMigrateTo) {
+        await c2._switchDC(r2.dcId);
+        r2 = await withTimeout(c2.invoke(new Api.auth.ImportLoginToken({ token: r2.token })), 20000, 'вход (DC)');
+      }
+    } catch (e) {
+      if (!is2fa(e)) throw e;
+      const pwd = askPassword ? await askPassword() : null;
+      if (!pwd) { const er = new Error('у твинка облачный пароль'); er.code = '2FA'; throw er; }
+      const info = await c2.invoke(new Api.account.GetPassword());
+      r2 = await withTimeout(c2.invoke(new Api.auth.CheckPassword({ password: await computeCheck(info, pwd) })), 20000, 'пароль');
+      if (r2 instanceof Api.auth.Authorization) r2 = new Api.auth.LoginTokenSuccess({ authorization: r2 });
     }
     if (!(r2 instanceof Api.auth.LoginTokenSuccess)) throw new Error('вход не подтверждён: ' + r2.className);
     if (!c2.session.save()) throw new Error('пустая сессия');
     return c2;
-  } catch (e) { try { await c2.disconnect(); } catch (er) {} throw e; }
+  } catch (e) {
+    try { await c2.disconnect(); } catch (er) {}
+    await dropPending(acceptor, dm); // не оставляем «незавершённую попытку входа»
+    if (is2fa(e)) e.code = '2FA';
+    throw e;
+  }
 }
-// Ссылка для родственника. Обычно — отдельный вход «Vinyl · имя», одноразовый.
-// Если Telegram не разрешил — ссылка с общим входом этого телефона (её одноразовой сделать нельзя)
-export async function familyLink(name) {
+// Ссылка для родственника — отдельный вход «Vinyl · имя», его можно отключить отдельно.
+// Если отдельный вход не вышел — ссылка с общим входом этого телефона (её не отключить отдельно)
+export async function familyLink(name, askPassword) {
   const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
   try {
-    const c2 = await newLoginVia(client, name + ' (ссылка)');
+    const c2 = await newLoginVia(client, name, askPassword);
     const s = c2.session.save();
     try { await c2.disconnect(); } catch (e) {}
-    log('создан вход для ссылки «' + name + '»');
+    log('создан вход для «' + name + '»');
     return { code: packFamily(apiId, apiHash, s), shared: false };
   } catch (e) {
+    if (e.code === '2FA' && !e.errorMessage) throw new Error('нужен облачный пароль твинка'); // отменили ввод пароля
     log('отдельный вход не создан (' + (e.errorMessage || e.message) + ') — ссылка с общим входом');
     return { code: packFamily(apiId, apiHash, store.get('tg_session'), true), shared: true };
   }
 }
-// Первое открытие ссылки: заводим этому телефону собственный вход, а вход из ссылки закрываем — ссылка больше не работает
+// Первое открытие ссылки: если можно — заводим этому телефону собственный вход, а вход из ссылки закрываем.
+// С облачным паролем на твинке так нельзя (пароля у родственника нет) — тогда просто работаем по входу из ссылки:
+// он и так отдельный для этого человека, и владелец может его отключить
 async function makeLinkOneTime(shared) {
   try {
-    const mine = await newLoginVia(client, UNAME || 'семья');
+    if (shared) { store.del('fam_pending'); return; }
+    let name = UNAME || 'семья';
+    try {
+      const r = await client.invoke(new Api.account.GetAuthorizations());
+      const cur = (r.authorizations || []).find((a) => a.current);
+      if (cur && /^Vinyl · /.test(cur.deviceModel)) name = cur.deviceModel.replace(/^Vinyl · /, '').replace(/ \(ссылка\)$/, '');
+      if (cur && !/ \(ссылка\)$/.test(cur.deviceModel)) { store.del('fam_pending'); log('вход по ссылке: «' + name + '»'); return; }
+    } catch (e) {}
+    const mine = await newLoginVia(client, name, null);
     const old = client;
     client = mine;
     store.set('tg_session', mine.session.save());
     store.del('fam_pending');
-    if (!shared) { try { await old.invoke(new Api.auth.LogOut()); log('ссылка погашена — повторно не откроется'); } catch (e) { log('погасить ссылку: ' + (e.errorMessage || e.message)); } }
+    try { await old.invoke(new Api.auth.LogOut()); log('ссылка погашена — повторно не откроется'); } catch (e) { log('погасить ссылку: ' + (e.errorMessage || e.message)); }
     try { await old.disconnect(); } catch (e) {}
     log('свой вход на этом телефоне создан');
   } catch (e) {
+    if (e.code === '2FA') { store.del('fam_pending'); log('у твинка облачный пароль — работаю по входу из ссылки'); return; }
     log('свой вход не создан (' + (e.errorMessage || e.message) + ') — работаю по ссылке, попробую при следующем запуске');
   }
 }
@@ -89,7 +129,10 @@ async function makeLinkOneTime(shared) {
 // Кто подключён из семьи (сессии твинка с именем «Vinyl · …»)
 export async function familyList() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
-  return (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || '')).map((a) => ({
+  const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
+  // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем
+  for (const a of all) if (a.passwordPending || a.unconfirmed) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  return all.filter((a) => !a.passwordPending && !a.unconfirmed).map((a) => ({
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
   }));
 }

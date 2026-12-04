@@ -12,7 +12,11 @@ if (tg) {
   try { if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes(); } catch (e) {}
   // на весь экран (Bot API 8.0+); выключается в настройках
   try { if (tg.isVersionAtLeast('8.0') && store.get('fullscreen') !== '0' && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
-  try { if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor('bg_color'); tg.setBackgroundColor('bg_color'); } } catch (e) {}
+  try {
+    const dark = store.get('theme') !== 'tg';
+    if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor(dark ? '#000000' : 'bg_color'); tg.setBackgroundColor(dark ? '#000000' : 'bg_color'); }
+    if (dark && tg.isVersionAtLeast('7.10')) tg.setBottomBarColor('#000000');
+  } catch (e) {}
 }
 window.addEventListener('error', (e) => log('JS-ошибка: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => log('Promise-ошибка: ' + ((e.reason && (e.reason.errorMessage || e.reason.message)) || e.reason)));
@@ -31,7 +35,7 @@ const backend = {
   topics: async () => { await ready; return impl.topics(); },
   logout: () => impl.logout(),
   inviteCode: () => impl.inviteCode(),
-  familyLink: async (n) => { await ready; return impl.familyLink(n); },
+  familyLink: async (n, ask) => { await ready; return impl.familyLink(n, ask); },
   familyList: async () => { await ready; return impl.familyList(); },
   familyRevoke: async (x) => { await ready; return impl.familyRevoke(x); },
 };

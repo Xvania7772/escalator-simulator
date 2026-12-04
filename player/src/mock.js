@@ -37,8 +37,9 @@ function build() {
 const DATA = build();
 
 export async function init() { await sleep(200); }
-export async function groupCreatorId() { return 'anon'; }
-export const viaFamily = () => false;
+// window.__mockRelative = true — проверить, как видит приложение родственник
+export async function groupCreatorId() { return window.__mockRelative ? 'someone' : 'anon'; }
+export const viaFamily = () => !!window.__mockRelative;
 export function inviteCode() { return 'TEST-INVITE'; }
 const fam = [{ hash: 1, name: 'Мама', active: Math.floor(Date.now() / 1000) - 3600, current: false }];
 export async function familyLink(name) { await sleep(800); fam.push({ hash: fam.length + 1, name, active: Math.floor(Date.now() / 1000), current: false }); return { code: 'A'.repeat(400), shared: false }; }
