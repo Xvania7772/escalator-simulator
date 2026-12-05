@@ -53,6 +53,8 @@ setPlayerBackend(backend);
 log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platform : 'нет') + (isMock ? ' [ТЕСТОВЫЕ ДАННЫЕ]' : ''));
 
 (async () => {
+  // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
+  if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
   await Promise.all([loadLib(), loadLocal(), loadOffline()]);
   setTimeout(covCheck, 8000);
