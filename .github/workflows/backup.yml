@@ -1,6 +1,7 @@
 # Копия каналов (clubfanlossless, musicbox161, чат обсуждений) в закрытый канал «Vinyl · копия»: пересылка без имени автора.
 # Пересылает твинк (ключ TG_INDEXER), осторожно: паузы, при долгом FLOOD_WAIT — до следующего запуска.
-# Запуск — изменение vinyl-player/backup/run.txt или вручную. В лог — только числа.
+# Запуск — изменение vinyl-player/backup/run.txt или вручную. Обычно копию досылает индексатор после каждого прохода
+# (vinyl-player/indexer/index.mjs → backup.mjs); этот запуск — для пилота и разовых добивок. В лог — только числа.
 # Группа та же, что у индексатора: один ключ твинка нельзя использовать из двух мест сразу.
 name: backup
 on:
@@ -34,5 +35,4 @@ jobs:
         if: ${{ env.TG_INDEXER != '' }}
         run: |
           npm ci --no-audit --no-fund
-          cp ../backup/backup.mjs .
           node backup.mjs

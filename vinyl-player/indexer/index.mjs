@@ -29,6 +29,7 @@ import { StringSession } from 'telegram/sessions/index.js';
 import { CustomFile } from 'telegram/client/uploads.js';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
+import { runBackup } from './backup.mjs';
 
 // src — буква источника в плеере (ключи треков 'c123', 'm123'), pre — приставка вида файла.
 // Маленький канал идёт первым: большой может съесть весь лимит времени.
@@ -492,6 +493,14 @@ async function main() {
     say('— ' + srcName(s));
     try { await runSource(await listAll()); }
     catch (e) { failed++; console.log('::error::' + srcName(s) + ': ' + (e.errorMessage || e.message)); }
+  }
+  // копия каналов: новые посты и следующая часть старых — в оставшееся время, но не больше BK_MINUTES (запуски идут раз в 3 часа)
+  const left = Math.floor((BUDGET_MS - (Date.now() - T0)) / 60000) - 10;
+  const bkMin = Math.min(parseInt(process.env.BK_MINUTES || '130', 10), left);
+  if (bkMin > 5 && process.env.BK_AFTER !== '0') {
+    say('— копия');
+    try { await runBackup(client, { minutes: bkMin, limit: 0 }); }
+    catch (e) { console.log('::warning::копия: ' + (e.errorMessage || e.message)); }
   }
   if (failed) throw new Error('не обработано каналов: ' + failed);
 }

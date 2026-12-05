@@ -8,6 +8,10 @@
 //
 // Осторожно с аккаунтом семьи: пауза между запросами, при долгом FLOOD_WAIT запуск заканчивается,
 // при PEER_FLOOD (ограничение за спам) — останавливается сразу. Продолжает со следующего запуска.
+// Запускается двумя путями: сам (node backup.mjs, .github/workflows/backup.yml) и из индексатора после каждого прохода
+// (runBackup: новые посты и следующая часть старых, пока не перешлётся всё).
+// Если Telegram ограничил аккаунт (PEER_FLOOD и т. п.), в каталог кладётся метка bk:stop — дальше никто не пересылает,
+// пока её не удалят вручную.
 // В публичный лог — только числа.
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
@@ -17,15 +21,15 @@ import zlib from 'node:zlib';
 import fs from 'node:fs';
 import { parseKey, decode, filesOf, SOURCES } from './index.mjs';
 
-const LIMIT = parseInt(process.env.BK_LIMIT || '0', 10) || Infinity;   // сообщений за запуск (0 — без предела)
-const BUDGET = parseInt(process.env.BK_MINUTES || '300', 10) * 60000;
+let LIMIT = parseInt(process.env.BK_LIMIT || '0', 10) || Infinity;     // сообщений за запуск (0 — без предела)
+let BUDGET = parseInt(process.env.BK_MINUTES || '300', 10) * 60000;
 let PAUSE = parseInt(process.env.BK_PAUSE || '2000', 10);              // мс между запросами
 const MAX_WAIT = 300;                                                    // FLOOD_WAIT длиннее — заканчиваем запуск
 const SAVE_MS = 15 * 60000;
 const TITLE = 'Vinyl · копия', SVC_TITLE = 'Vinyl · каталог';
 const ORDER = ['m', 'h', 'c'];                                           // маленькие первыми
 const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
-const T0 = Date.now();
+let T0 = Date.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const summary = (m) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); };
@@ -58,7 +62,8 @@ async function connect() {
   await tw.connect();
   if (!(await tw.checkAuthorization())) throw new Error('ключ не работает');
 }
-async function channels() {
+async function channels(create) {
+  svc = copy = null;
   for await (const d of tw.iterDialogs({})) {
     if (!d.isChannel) continue;
     if (d.title === SVC_TITLE) svc = d.entity;
@@ -66,10 +71,12 @@ async function channels() {
   }
   if (!svc) throw new Error('нет канала каталога');
   if (!copy) {
+    if (!create) return false;
     const r = await tw.invoke(new Api.channels.CreateChannel({ broadcast: true, title: TITLE, about: 'Копия каналов для плеера. Не удалять.' }));
     copy = r.chats[0];
     say('канал копии создан');
   }
+  return true;
 }
 async function listSvc() {
   const out = {};
@@ -180,10 +187,21 @@ async function runSource(s, all) {
   say(line); summary(line);
 }
 
-async function main() {
-  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER'); return; }
-  await connect();
-  await channels();
+const STOP_KIND = 'bk:stop';
+// tw — уже подключённый клиент твинка. create — создать канал копии, если его нет (только отдельный запуск).
+export async function runBackup(client, { minutes, limit, create = false } = {}) {
+  tw = client; T0 = Date.now(); stopAll = '';
+  // клиент индексатора сам спит на FLOOD_WAIT до 15 мин — здесь ожидание решаем сами
+  const fst = tw.floodSleepThreshold;
+  tw.floodSleepThreshold = 0;
+  try { await backupAll(create, minutes, limit); } finally { tw.floodSleepThreshold = fst; }
+}
+async function backupAll(create, minutes, limit) {
+  if (minutes != null) BUDGET = minutes * 60000;
+  if (limit != null) LIMIT = limit || Infinity;
+  Object.assign(N, { sent: 0, calls: 0, gone: 0, flood: 0, floodSec: 0, maxWait: 0 });
+  if (!(await channels(create))) { say('копия: канала ещё нет — пропускаю'); return; }
+  if ((await listSvc())[STOP_KIND]) { console.log('::warning::Копия остановлена: Telegram ограничивал аккаунт (метка bk:stop в «Vinyl · каталог»)'); return; }
   for (const src of ORDER) {
     if (stopAll || N.sent >= LIMIT || Date.now() - T0 > BUDGET) break;
     const s = SOURCES.find((x) => x.src === src);
@@ -191,10 +209,22 @@ async function main() {
     catch (e) { console.log('::warning::' + src + ': ' + errOf(e)); }
   }
   const min = Math.round((Date.now() - T0) / 60000);
-  const line = 'Итог: переслано ' + N.sent + ' за ' + N.calls + ' запросов, ' + min + ' мин (' + Math.round(N.sent / Math.max(1, min)) + '/мин); FLOOD ' + N.flood + ' раз, ждали ' + N.floodSec + ' с, самый долгий ' + N.maxWait + ' с; пауза в конце ' + PAUSE + ' мс' + (stopAll ? '; ОСТАНОВЛЕНО: ' + stopAll.replace(/[^A-Z_0-9 с]/g, '') : '');
+  const line = 'Копия: переслано ' + N.sent + ' за ' + N.calls + ' запросов, ' + min + ' мин (' + Math.round(N.sent / Math.max(1, min)) + '/мин); FLOOD ' + N.flood + ' раз, ждали ' + N.floodSec + ' с, самый долгий ' + N.maxWait + ' с; пауза в конце ' + PAUSE + ' мс' + (stopAll ? '; ОСТАНОВЛЕНО: ' + stopAll.replace(/[^A-Z_0-9 с]/g, '') : '');
   say(line); summary(line);
-  if (/PEER_FLOOD|RESTRICTED|BANNED/.test(stopAll)) console.log('::warning::Telegram ограничил пересылку — дальше не продолжать без проверки');
+  if (/PEER_FLOOD|RESTRICTED|BANNED/.test(stopAll)) {
+    console.log('::warning::Telegram ограничил пересылку — копия остановлена до ручной проверки');
+    const buf = Buffer.from('stop');
+    await tw.sendFile(svc, { file: new CustomFile('bk-stop.txt', buf.length, '', buf), caption: JSON.stringify({ kind: STOP_KIND, v: 1, at: Math.floor(Date.now() / 1000) }), forceDocument: true, silent: true });
+  }
 }
 
-main().then(async () => { try { await tw?.disconnect(); } catch (e) {} process.exit(0); })
-  .catch((e) => { console.log('::error::' + errOf(e)); process.exit(1); });
+async function main() {
+  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER'); return; }
+  await connect();
+  await runBackup(tw, { create: true });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+  main().then(async () => { try { await tw?.disconnect(); } catch (e) {} process.exit(0); })
+    .catch((e) => { console.log('::error::' + errOf(e)); process.exit(1); });
+}
