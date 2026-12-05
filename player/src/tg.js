@@ -416,13 +416,17 @@ async function findSvc() {
       if (!peers.k) log('каталог канала: поиск нашёл ' + (r.chats || []).map((c) => '«' + c.title + '»').join(', '));
     } catch (e) { log('каталог канала: поиск — ' + (e.errorMessage || e.message)); }
   }
+  savePeer('k', peers.k);
   log('каталог канала: «' + SVC_TITLE + '» ' + (peers.k ? 'найден' : 'НЕ найден'));
 }
 export async function catalogFiles() {
   if (!peers.k) await findSvc();
   if (!peers.k) return null;
   const out = [];
-  for (const m of await withTimeout(client.getMessages(peers.k, { limit: 50 }), 20000, 'каталог')) {
+  let list;
+  try { list = await withTimeout(client.getMessages(peers.k, { limit: 50 }), 20000, 'каталог'); }
+  catch (e) { if (!badPeer(e)) throw e; await reresolve('каталог'); if (!peers.k) await findSvc(); if (!peers.k) return null; list = await withTimeout(client.getMessages(peers.k, { limit: 50 }), 20000, 'каталог'); }
+  for (const m of list) {
     if (!m || !m.media || !m.message) continue;
     let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
     if (meta && meta.kind) out.push({ ...meta, id: m.id });
@@ -434,15 +438,47 @@ export async function catalogDownload(id, onProgress) {
   return (await download('k', id, onProgress, { cancelled: false }, 8)).bytes;
 }
 
-export async function resolve() {
-  try { peers.c = await client.getEntity(CHANNEL); } catch (e) { log('канал не найден: ' + e.message); }
+// Канал, группа и служебный канал запоминаются (id и ключ доступа — строка в localStorage на каждый):
+// перебор 300 диалогов при каждом запуске — секунды работы телефона, и он тормозил сборку каталога.
+// Ключ не подошёл (Telegram ответил CHANNEL_INVALID и т. п.) — забываем и узнаём заново.
+const SAVED = ['c', 'g', 'k'];
+function savePeer(src, e) {
+  if (!e) return;
+  const id = e.className === 'InputPeerChannel' ? e.channelId : e.className === 'Channel' ? e.id : null;
+  if (id != null && e.accessHash != null) store.set('peer_' + src, String(id) + ':' + String(e.accessHash));
+}
+function savedPeer(src) {
+  const m = /^(\d+):(-?\d+)$/.exec(store.get('peer_' + src) || '');
+  return m ? new Api.InputPeerChannel({ channelId: BigInt(m[1]), accessHash: BigInt(m[2]) }) : null;
+}
+export const badPeer = (e) => /CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/.test((e && (e.errorMessage || e.message)) || '');
+let reresolving = null;
+// запомненное не подошло — узнаём всё заново (один раз на всех, кто наткнулся)
+function reresolve(why) {
+  if (!reresolving) {
+    log('запомненный канал/группа не подошли (' + why + ') — узнаю заново');
+    SAVED.forEach((k) => { store.del('peer_' + k); peers[k] = null; });
+    svcTried = false;
+    reresolving = resolveFull().finally(() => { reresolving = null; });
+  }
+  return reresolving;
+}
+async function resolveFull() {
+  try { peers.c = await client.getEntity(CHANNEL); savePeer('c', peers.c); } catch (e) { log('канал не найден: ' + e.message); }
   try {
     for (const d of await client.getDialogs({ limit: 300 })) {
-      if (String(d.id) === GROUP_ID) peers.g = d.entity;
-      else if (d.isChannel && d.title === SVC_TITLE) peers.k = d.entity;
+      if (String(d.id) === GROUP_ID) { peers.g = d.entity; savePeer('g', d.entity); }
+      else if (d.isChannel && d.title === SVC_TITLE) { peers.k = d.entity; savePeer('k', d.entity); }
     }
   } catch (e) { log('диалоги: ' + e.message); }
   log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ') + ', каталог: ' + (peers.k ? 'есть' : 'нет в первых диалогах'));
+}
+export async function resolve() {
+  const c = savedPeer('c'), g = savedPeer('g');
+  if (c && g) {
+    peers.c = c; peers.g = g; peers.k = savedPeer('k');
+    log('канал и группа — из памяти' + (peers.k ? ', каталог тоже' : ''));
+  } else await resolveFull();
   return { g: !!peers.g, c: !!peers.c };
 }
 
@@ -490,15 +526,21 @@ function photoRec(m) {
   return { id: m.id, cap: m.message, tp: topicOf(m) };
 }
 
+// запрос к каналу/группе; запомненный ключ не подошёл — узнаём заново и повторяем один раз
+async function retryPeer(src, fn) {
+  try { return await fn(peers[src]); }
+  catch (e) { if (!badPeer(e)) throw e; await reresolve(src); if (!peers[src]) throw e; return fn(peers[src]); }
+}
+
 // Одна страница поиска. kind: 'audio' | 'photo'. Возвращает {recs, ids, count}
 export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, limit = 100 } = {}) {
   const peer = peers[src];
   if (!peer) return { recs: [], ids: [], count: 0 };
-  const res = await client.invoke(new Api.messages.Search({
+  const res = await retryPeer(src, (peer) => client.invoke(new Api.messages.Search({
     peer, q,
     filter: kind === 'audio' ? new Api.InputMessagesFilterMusic() : new Api.InputMessagesFilterPhotos(),
     minDate: 0, maxDate: 0, offsetId, addOffset: 0, limit, maxId: 0, minId, hash: BigInt(0),
-  }));
+  })));
   const msgs = res.messages || [];
   const conv = kind === 'audio' ? audioRec : photoRec;
   return {
@@ -512,9 +554,9 @@ export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, l
 export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } = {}) {
   const peer = peers[src];
   if (!peer) return { audio: [], photo: [], ids: [], count: 0 };
-  const res = await client.invoke(new Api.messages.GetHistory({
+  const res = await retryPeer(src, (peer) => client.invoke(new Api.messages.GetHistory({
     peer, offsetId, offsetDate: 0, addOffset: 0, limit, maxId: 0, minId, hash: BigInt(0),
-  }));
+  })));
   const msgs = (res.messages || []).filter((m) => m.className === 'Message');
   const audio = [], photo = [];
   for (const m of msgs) {
@@ -547,7 +589,10 @@ async function flush() {
       ids.forEach((i) => m.delete(i));
       try {
         let r;
-        if (!LAZY[src]) r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения');
+        if (!LAZY[src]) {
+          try { r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения'); }
+          catch (e) { if (!badPeer(e)) throw e; await reresolve('сообщения'); if (src === 'k' && !peers.k) await findSvc(); r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения'); }
+        }
         else {
           try { r = await withTimeout(client.getMessages(await lazyPeer(src), { ids }), 15000, 'сообщения'); }
           catch (e) {
@@ -721,6 +766,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
