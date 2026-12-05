@@ -236,6 +236,12 @@ function card(title, sub, onclick, cls, x, glyph) {
 }
 
 const coll = new Intl.Collator('ru', { sensitivity: 'base' });
+// по алфавиту, а имена на цифры и знаки — в конце (как «#» в Spotify)
+function byName(list) {
+  const rows = list.map((a) => [/^\p{L}/u.test(a.name) ? 0 : 1, a]);
+  rows.sort((x, y) => x[0] - y[0] || coll.compare(x[1].name, y[1].name));
+  return rows.map((r) => r[1]);
+}
 const sortedMemo = new Map();
 function memo(key, fn) {
   const k = key + '@' + C.version;
@@ -322,12 +328,15 @@ const VIEWS = {
         let items;
         if (seg === 'ar') {
           // гости фитов (1–2 совместных трека) не засоряют список: они под отдельной кнопкой и находятся фильтром
-          const all = mineLib ? mineLib.artists.sort((a, b) => coll.compare(a.name, b.name)) : memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name)));
+          const all = mineLib ? byName(mineLib.artists) : memo('ar' + scope, () => byName([...C.artists.values()].filter((a) => scope === 'all' || a.mine)));
           const ff = f ? fold(f) : '';
-          items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => a.main || s.guests || mineLib);
+          // во «Всём» (каналы — это ~80 тыс. имён) сразу видны артисты с альбомом или хотя бы 3 треками;
+          // одиночные треки и гости фитов — под кнопкой и через фильтр
+          const shown = (a) => a.main && (scope !== 'all' || a.mine || a.albums.length || a.tracks.length >= 3);
+          items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => shown(a) || s.guests || mineLib);
           const nGuests = f || s.guests ? 0 : all.length - items.length;
           out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : '') + (a.main ? '' : ' · гость'), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)),
-            nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fillList(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + ' из совместных треков') : '');
+            nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fillList(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + (scope === 'all' ? ' с 1–2 треками и из совместных' : ' из совместных треков')) : '');
         } else {
           const byArtist = (a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0);
           items = (mineLib ? mineLib.albums.sort(byArtist) : memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort(byArtist))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));

@@ -325,12 +325,22 @@ function parseCaption(src, cap) {
 //  — всё, что зависит только от исполнителя (нормализованное имя, список соавторов), — одна общая копия
 //    на исполнителя (artInfo), а не своя у каждого трека.
 const AI = new Map();
-// номер трека, попавший в исполнителя: «01. Britney Spears», «3) Кино», «07 - Pink Floyd» («3 Doors Down» не трогаем)
-const NUM_PFX = /^\s*\d{1,3}\s*(?:[.)]|\s-)\s+(?=\S)/;
+// Мусор в теге исполнителя: номер трека — «01. Britney Spears», «01 The Prodigy», «01.Intro», «(01) Fortadelis»,
+// «02 -Natasha Marsh», «3) Кино»; кавычки и скобки вокруг имени — «Трио Линник», «(Echo)».
+// «3 Doors Down», «12 Stones», «50 Cent» не трогаем: номер без ноль-префикса и без знака после — часть имени
+export function cleanArtist(raw) {
+  let s = raw.trim();
+  s = s.replace(/^[([]\s*\d{1,3}\s*[)\]]\s*(?=\S)/, '')
+    .replace(/^\d{1,3}\s*[.)_:]\s*(?=\D)/, '')
+    .replace(/^\d{1,3}\s*[-–—]\s*(?=\D)/, '')
+    .replace(/^0\d{1,2}\s+(?=\D)/, '');
+  for (let i = 0; i < 2; i++) { const m = /^[«"“„'(\[]\s*(.+?)\s*[»"”'’)\]]$/.exec(s); if (m) s = m[1]; }
+  return s.trim() || raw;
+}
 function artInfo(raw) {
   let x = AI.get(raw);
   if (!x) {
-    const a = raw.replace(NUM_PFX, '') || raw;
+    const a = cleanArtist(raw);
     const arn = splitArtists(a);
     x = { a, an: norm(a), arn, ars: arn.map(norm), a1: undefined, f: undefined };
     AI.set(raw, x);
@@ -545,7 +555,7 @@ async function rebuildOnce(background) {
   const cnt = new Map();
   const knOf = (names) => {
     const ks = [], ns = [];
-    for (const n of names) { const k = norm(n); if (!k || NOT_ARTIST.test(k) || ks.includes(k)) continue; ks.push(k); ns.push(n); }
+    for (const n of names) { const k = norm(n); if (!k || NOT_ARTIST.test(k) || !/\p{L}/u.test(k) || ks.includes(k)) continue; ks.push(k); ns.push(n); }
     return { ks, ns };
   };
   const knCache = new Map(); // исполнитель -> {ks, ns}: у треков без гостей в названии — общий
@@ -674,7 +684,7 @@ function artistReport() {
   L.push('альбомов каналов ' + als.length + '; подпись не «Артист - Альбом» у ' + noCapArt.length + (noCapArt.length ? ': ' + ex(noCapArt.map(capOf), 10) : ''));
   const noArk = als.filter((a) => !C.artists.has(a.ark));
   L.push('альбом без артиста: ' + noArk.length + (noArk.length ? ': ' + ex(noArk.map(capOf), 6) : ''));
-  const misArk = als.filter((a) => C.artists.has(a.ark) && a.an && !a.an.includes(a.ark) && !a.ark.includes(a.an.split(' ')[0]));
+  const misArk = als.filter((a) => !a.loose && C.artists.has(a.ark) && a.an && !a.an.includes(a.ark) && !a.ark.includes(a.an.split(' ')[0]));
   L.push('альбом приписан другому артисту: ' + misArk.length + (misArk.length ? ': ' + ex(misArk.map((a) => capOf(a) + ' → ' + C.artists.get(a.ark).name), 8) : ''));
   const one = als.filter((a) => a.tracks.length === 1 && a.max !== 1).length;
   L.push('альбомов из 1 трека: ' + one + '; где «Треков: N» не совпало: ' + als.filter((a) => a.max && a.tracks.length !== a.max).length);
@@ -684,7 +694,7 @@ function artistReport() {
   L.push('крупнейшие: ' + big.slice(0, 15).map((a) => a.name + ' ' + a.tracks.length + '/' + a.albums.length + 'ал').join(', '));
   const noAlb = big.filter((a) => a.tracks.length >= 20 && !a.albums.length);
   L.push('20+ треков, но без альбомов: ' + noAlb.length + (noAlb.length ? ': ' + ex(noAlb.map((a) => a.name + ' ' + a.tracks.length), 8) : ''));
-  const odd = arts.filter((a) => a.name.length > 45 || /\s[-–—]\s|\.(flac|wav|mp3)\b|^\d{1,2}[\s.]|\(\d{4}\)|[([]\s*(feat|ft)/i.test(a.name));
+  const odd = arts.filter((a) => a.name.length > 45 || /\s[-–—]\s|\.(flac|wav|mp3)\b|^0\d|^\d+\s*[.)\-–—]|^[«"(\[]|\(\d{4}\)|[([]\s*(feat|ft)/i.test(a.name));
   L.push('странные имена: ' + odd.length + (odd.length ? ': ' + ex(odd.map((a) => a.name), 12) : ''));
   // одно и то же имя разными написаниями (без пробелов, знаков, «the»)
   const fk = new Map();
