@@ -161,7 +161,7 @@ async function shortInvite(code) {
         log('короткая ссылка готова');
         return s;
       }
-      if (ms.some((x) => !x.out && /^✗/.test(x.message || ''))) break;
+      if (ms.some((x) => !x.out)) break; // бот ответил что-то другое (старая версия бота или код занят)
     }
     try { await client.deleteMessages(bot, [sent.id], { revoke: true }); } catch (e) {}
     log('бот не ответил — ссылка будет длинной');
