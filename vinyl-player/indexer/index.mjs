@@ -36,9 +36,11 @@ const PAUSE_MS = 300;
 const DELTA_MAX = 15000;              // столько треков в добавке — пора пересобрать base
 const BASE_MAX_AGE = 30 * 86400;      // и раз в месяц — тоже
 const GONE_MAX = 20000;               // столько удалённых в добавке — тоже пересобрать base
-const SWEEP_MS = (parseInt(process.env.SWEEP_MINUTES || '25', 10)) * 60000; // проверка удалённых за запуск
-const SWEEP_RECENT = 20000;           // самые свежие записи проверяем каждый раз: перезаливают чаще всего их
-const SWEEP_PAUSE_MS = 150;
+// Проверка удалённых идёт от того же аккаунта, что слушают родные, — поэтому медленно (2 запроса в секунду
+// давали FLOOD плееру): ~1 запрос в 2 с, 15 мин за запуск; при первом же FLOOD проверка останавливается до следующего раза.
+const SWEEP_MS = (parseInt(process.env.SWEEP_MINUTES || '15', 10)) * 60000;
+const SWEEP_RECENT = 5000;            // самые свежие записи проверяем каждый раз: перезаливают чаще всего их
+const SWEEP_PAUSE_MS = 2000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const notice = (m) => { console.log('::notice::' + m); summary(m); };
@@ -94,12 +96,14 @@ export function dropGone(idx, gone) {
 // Сначала самые свежие, потом дальше по кругу с места, где остановились (cursor: следующий id < cursor; 0 — с начала).
 export async function sweep(ids, cursor, check, { budgetMs = SWEEP_MS, recent = SWEEP_RECENT, batch = 100, pause = SWEEP_PAUSE_MS, now = () => Date.now() } = {}) {
   const t0 = now(), gone = new Set();
-  let checked = 0, wrapped = false;
+  let checked = 0, wrapped = false, stopped = false;
   const run = async (list) => {
     for (let i = 0; i < list.length; i += batch) {
       if (now() - t0 > budgetMs) return false;
       const part = list.slice(i, i + batch);
-      for (const id of await check(part)) gone.add(id);
+      const res = await check(part);
+      if (!res) { stopped = true; return false; } // Telegram просит притормозить — уступаем плееру
+      for (const id of res) gone.add(id);
       checked += part.length;
       if (pause) await sleep(pause);
     }
@@ -107,20 +111,21 @@ export async function sweep(ids, cursor, check, { budgetMs = SWEEP_MS, recent = 
   };
   const head = ids.slice(0, recent);
   await run(head);
+  if (stopped) return { gone, checked, cursor, wrapped: false, stopped };
   let rest = ids.slice(recent);
   let start = cursor ? rest.findIndex((id) => id < cursor) : 0;
   if (start < 0) start = 0;
   rest = rest.slice(start);
   let next = cursor;
   for (let i = 0; i < rest.length; i += batch) {
-    if (now() - t0 > budgetMs) break;
+    if (stopped || now() - t0 > budgetMs) break;
     const part = rest.slice(i, i + batch);
     if (!(await run(part))) break;
     next = part[part.length - 1];
     if (i + batch >= rest.length) { next = 0; wrapped = true; }
   }
-  if (!rest.length) { next = 0; wrapped = true; }
-  return { gone, checked, cursor: next, wrapped };
+  if (!rest.length && !stopped) { next = 0; wrapped = true; }
+  return { gone, checked, cursor: next, wrapped, stopped };
 }
 // склеить: новые записи поверх старых, без повторов, от новых к старым
 export function merge(base, add) {
@@ -273,8 +278,8 @@ async function checkGone(ids) {
     } catch (e) {
       const m = e.errorMessage || e.message || String(e);
       const fw = /FLOOD_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
-      if (fw) { say('Telegram просит подождать ' + fw[1] + ' с'); await sleep((parseInt(fw[1], 10) + 1) * 1000); continue; }
-      if (attempt >= 5) throw e;
+      if (fw || /FLOOD/.test(m)) { say('проверка: Telegram просит притормозить (' + m + ') — продолжу в следующий запуск'); return null; }
+      if (attempt >= 3) { say('проверка: ошибка (' + m + ') — продолжу в следующий запуск'); return null; }
       say('ошибка проверки (' + m + '), повтор ' + attempt); await sleep(3000 * attempt);
     }
   }
@@ -304,7 +309,7 @@ async function update(files) {
   const stF = files.sweep && files.sweep[0];
   const cursor0 = stF ? (stF.meta.cursor || 0) : 0;
   const sw = await sweep(ids, cursor0, checkGone);
-  say('проверено постов: ' + sw.checked + ' из ' + ids.length + ', удалены: ' + sw.gone.size + (sw.wrapped ? ' (круг пройден)' : ''));
+  say('проверено постов: ' + sw.checked + ' из ' + ids.length + ', удалены: ' + sw.gone.size + (sw.wrapped ? ' (круг пройден)' : '') + (sw.stopped ? ' (остановлено: FLOOD)' : ''));
   if (sw.checked >= 1000 && sw.gone.size > sw.checked * 0.3) {
     console.log('::warning::Подозрительно много удалённых (' + sw.gone.size + ' из ' + sw.checked + ') — не применяю, проверю в следующий раз');
     sw.gone.clear();
