@@ -533,6 +533,7 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   const parts = Math.ceil(size / CHUNK);
   let next = 0, bytes = 0, contig = 0, prefixSent = false;
   const got = new Uint8Array(parts);
+  const tw = performance.now();
   async function worker() {
     while (!ctl.cancelled) {
       const i = next++;
@@ -547,7 +548,10 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       // начало файла скачано подряд — можно начинать играть, не дожидаясь конца
       if (ctl.onPrefix && !prefixSent && contig < parts && contig * CHUNK >= (ctl.prefixBytes || 2097152)) {
         prefixSent = true;
-        ctl.onPrefix(out.slice(0, contig * CHUNK), doc.mimeType || 'audio/flac');
+        // сколько ещё качать до конца при текущей скорости — плеер решит, стоит ли ждать полный файл
+        const el = (performance.now() - tw) / 1000;
+        const eta = el > 0 ? (size - bytes) / (bytes / el) : 99;
+        ctl.onPrefix(out.slice(0, contig * CHUNK), doc.mimeType || 'audio/flac', eta);
       }
     }
   }

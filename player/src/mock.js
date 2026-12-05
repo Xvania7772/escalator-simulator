@@ -74,7 +74,7 @@ export async function download(src, id, onProgress, ctl) {
     if (ctl.cancelled) throw new Error('отменено');
     await sleep(window.__mockSlow || 150);
     onProgress((b.length * i) / 4, b.length);
-    if (i === 2 && ctl.onPrefix) ctl.onPrefix(b.slice(0, b.length / 2), 'audio/flac');
+    if (i === 2 && ctl.onPrefix) ctl.onPrefix(b.slice(0, b.length / 2), 'audio/flac', window.__mockEta);
   }
   return { bytes: b, mime: 'audio/flac' };
 }
