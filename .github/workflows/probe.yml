@@ -1,0 +1,34 @@
+# Разведка источника-кандидата (сейчас — чат обсуждений clubfanlossless): в лог — только числа. Запускается при изменении скрипта.
+name: probe
+on:
+  push:
+    paths:
+      - 'vinyl-player/probe/**'
+      - '.github/workflows/probe.yml'
+concurrency:
+  group: indexer
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      TG_INDEXER: ${{ secrets.TG_INDEXER }}
+    defaults:
+      run:
+        working-directory: vinyl-player/indexer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Разведка
+        run: |
+          sudo apt-get update -qq >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq unrar p7zip-full flac >/dev/null 2>&1 || sudo apt-get install -y -qq unrar-free p7zip-full flac >/dev/null 2>&1 || true
+          for t in unrar 7z metaflac; do command -v $t >/dev/null && echo "есть $t" || echo "НЕТ $t"; done
+          npm ci --no-audit --no-fund
+          cp ../probe/probe.mjs .
+          node probe.mjs
