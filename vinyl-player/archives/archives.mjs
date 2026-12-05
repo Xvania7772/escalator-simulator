@@ -1,0 +1,322 @@
+// Архивы из чата обсуждений clubfanlossless → треки в закрытом канале «Vinyl · архивы».
+// Твинк (ключ TG_INDEXER) только читает чат и скачивает архивы. Заливает отдельный бот (ARCH_BOT):
+// если Telegram его ограничит, плеер семьи не пострадает.
+// Канал создаёт твинк — все входы плеера (это один аккаунт) видят его сами.
+// Формат постов как у канала: фото-обложка с подписью «Исполнитель - Альбом (год)» и жанрами, за ним треки.
+// Уже залитые архивы узнаём по строке «src:<id сообщения в чате>» в подписи обложки.
+// В публичный лог — только числа.
+import { TelegramClient, Api } from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseKey } from './index.mjs';
+
+const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
+const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
+const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '2500', 10);   // больше — пропускаем (место на диске)
+const TITLE = 'Vinyl · архивы';
+const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
+const WORK = process.env.ARCH_DIR || '/mnt/arch';
+const T0 = Date.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
+const MB = (b) => Math.round(b / 1048576);
+const summary = (m) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); };
+const run = (cmd, args, opt = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20, ...opt }).toString();
+const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (e) { return null; } };
+
+// счётчики для лога (только числа)
+const N = { arch: 0, archMB: 0, dlSec: 0, upMB: 0, upSec: 0, albums: 0, tracks: 0, conv: 0, cue: 0, mp3: 0, flood: 0, floodSec: 0, fail: {} };
+const failed = (why) => { N.fail[why] = (N.fail[why] || 0) + 1; };
+
+// ---------- подключение ----------
+const key = parseKey(process.env.TG_INDEXER);
+const ss = new StringSession(key.session);
+ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
+const tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 120, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
+tw.setLogLevel('error');
+await tw.connect();
+const bot = new TelegramClient(new StringSession(''), key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0 });
+bot.setLogLevel('error');
+await bot.start({ botAuthToken: process.env.ARCH_BOT });
+const botMe = await bot.getMe();
+say('бот вошёл');
+
+// ---------- канал ----------
+let chan = null;
+for await (const d of tw.iterDialogs({})) if (d.isChannel && d.title === TITLE) { chan = d.entity; break; }
+if (!chan) {
+  const r = await tw.invoke(new Api.channels.CreateChannel({ broadcast: true, title: TITLE, about: 'Распакованные архивы для плеера' }));
+  chan = r.chats[0];
+  say('канал создан');
+}
+try {
+  await tw.invoke(new Api.channels.EditAdmin({ channel: chan, userId: await tw.getInputEntity(botMe.username), rank: '',
+    adminRights: new Api.ChatAdminRights({ postMessages: true, editMessages: true, deleteMessages: true }) }));
+} catch (e) { const m = e.errorMessage || e.message; if (!/NOT_MODIFIED/.test(m)) say('права бота: ' + m); }
+// бот видит канал по id (боту можно без ключа доступа)
+const bChan = (await bot.invoke(new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: chan.id, accessHash: BigInt(0) })] }))).chats[0];
+say('бот видит канал: ' + (bChan ? 'да' : 'нет'));
+
+// что уже залито
+const done = new Set();
+let posts = 0;
+for await (const m of tw.iterMessages(chan, {})) {
+  posts++;
+  const s = /(?:^|\n)src:(\d+)/.exec(m.message || '');
+  if (s) done.add(+s[1]);
+}
+say('в канале постов ' + posts + ', архивов уже залито ' + done.size);
+
+// ---------- чат: свежие архивы от админов ----------
+const chanE = await tw.getEntity('clubfanlossless');
+const full = await tw.invoke(new Api.channels.GetFullChannel({ channel: chanE }));
+const chat = (full.chats || []).find((c) => String(c.id) === String(full.fullChat.linkedChatId));
+let admins = new Set();
+try {
+  const r = await tw.invoke(new Api.channels.GetParticipants({ channel: chat, filter: new Api.ChannelParticipantsAdmins(), offset: 0, limit: 100, hash: BigInt(0) }));
+  admins = new Set((r.participants || []).map((p) => String(p.userId)));
+} catch (e) { say('админы: ' + (e.errorMessage || e.message)); }
+const fileName = (doc) => ((doc.attributes || []).find((a) => a.className === 'DocumentAttributeFilename') || {}).fileName || '';
+const todo = [];
+let off = 0, pages = 0, skBig = 0, skPart = 0;
+while (todo.length < LIMIT && pages < 600) {
+  let r;
+  try { r = await tw.invoke(new Api.messages.GetHistory({ peer: chat, offsetId: off, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: BigInt(0) })); }
+  catch (e) { const m = e.errorMessage || e.message; const fw = /FLOOD_WAIT_(\d+)/.exec(m); if (fw) { await sleep((+fw[1] + 1) * 1000); continue; } say('история: ' + m); break; }
+  if (!r.messages || !r.messages.length) break;
+  off = Math.min(...r.messages.map((m) => m.id));
+  pages++;
+  for (const m of r.messages) {
+    const doc = m.media && m.media.document;
+    if (!doc) continue;
+    const fn = fileName(doc), ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
+    if (!ext || done.has(m.id)) continue;
+    const from = m.fromId && m.fromId.userId ? String(m.fromId.userId) : '';
+    if (!admins.has(from)) continue;
+    if (/\.part\d+\.rar$|\.r\d\d$|\.z\d\d$|\.\d{3}$/i.test(fn)) { skPart++; continue; }
+    if (Number(doc.size) > MAX_MB * 1048576) { skBig++; continue; }
+    if (todo.length < LIMIT) todo.push({ m, doc, ext });
+  }
+  await sleep(1000); // аккаунт общий с плеером семьи
+}
+say('к заливке ' + todo.length + ' архивов (просмотрено страниц ' + pages + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ', многотомных частей ' + skPart + ')');
+
+// ---------- скачивание: 1 МБ кусками в несколько потоков, прямо на диск ----------
+async function download(doc, file) {
+  const size = Number(doc.size), CH = 1048576, parts = Math.ceil(size / CH);
+  const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+  const fd = fs.openSync(file, 'w');
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= parts) return;
+      for (let a = 1; ; a++) {
+        try {
+          const r = await tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId);
+          fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
+          break;
+        } catch (e) {
+          const m = e.errorMessage || e.message || '';
+          const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
+          if (fw) { N.flood++; N.floodSec += +fw[1]; }
+          if (a >= 8) throw e;
+          await sleep(fw ? (+fw[1] + 1) * 1000 : 1000 * a);
+        }
+      }
+    }
+  };
+  try { await Promise.all(Array.from({ length: 6 }, worker)); } finally { fs.closeSync(fd); }
+}
+
+// ---------- разбор распакованного ----------
+const AUDIO = /\.(flac|wav|aiff?|ape|wv|m4a|mp3|dsf|dff)$/i;
+const probe = (f) => { const j = tryRun('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', f]); return j ? JSON.parse(j) : null; };
+const tagOf = (p, ...names) => {
+  const t = Object.assign({}, (p.streams && p.streams[0] && p.streams[0].tags) || {}, (p.format && p.format.tags) || {});
+  for (const n of names) for (const k of Object.keys(t)) if (k.toLowerCase() === n) return String(t[k]).trim();
+  return '';
+};
+const num = (s) => parseInt(String(s || '').split('/')[0], 10) || 0;
+function walk(d) { const out = []; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) out.push(...walk(p)); else out.push(p); } return out; }
+function readText(f) {
+  const b = fs.readFileSync(f);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^﻿/, ''); } catch (e) { return new TextDecoder('windows-1251').decode(b); }
+}
+// CUE: образ альбома одним файлом → треки
+function parseCue(txt) {
+  const r = { performer: '', title: '', date: '', genre: '', file: '', tracks: [] };
+  let cur = null;
+  for (const raw of txt.split(/\r?\n/)) {
+    const l = raw.trim();
+    const q = (s) => s.replace(/^"(.*)"$/, '$1');
+    let m;
+    if ((m = /^FILE\s+(.+?)\s+\w+$/.exec(l))) r.file = r.file || q(m[1]);
+    else if ((m = /^TRACK\s+(\d+)\s+AUDIO/i.exec(l))) { cur = { n: +m[1], title: '', performer: '', start: null }; r.tracks.push(cur); }
+    else if ((m = /^TITLE\s+(.+)$/.exec(l))) { if (cur) cur.title = q(m[1]); else r.title = q(m[1]); }
+    else if ((m = /^PERFORMER\s+(.+)$/.exec(l))) { if (cur) cur.performer = q(m[1]); else r.performer = q(m[1]); }
+    else if ((m = /^REM DATE\s+(.+)$/.exec(l))) r.date = q(m[1]);
+    else if ((m = /^REM GENRE\s+(.+)$/.exec(l))) r.genre = q(m[1]);
+    else if ((m = /^INDEX 01\s+(\d+):(\d+):(\d+)$/.exec(l)) && cur) cur.start = +m[1] * 60 + +m[2] + +m[3] / 75;
+  }
+  r.tracks = r.tracks.filter((t) => t.start !== null);
+  return r;
+}
+const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'track';
+
+// архив → альбомы [{artist, album, year, genres, cover, tracks:[{file, artist, title, dur, disc, n}]}]
+function albumsOf(dir) {
+  const files = walk(dir);
+  const out = new Map();
+  const add = (k, info, t) => { if (!out.has(k)) out.set(k, { ...info, tracks: [] }); out.get(k).tracks.push(t); };
+  const usedImages = new Set();
+  // образы с CUE
+  for (const cf of files.filter((f) => /\.cue$/i.test(f))) {
+    const cue = parseCue(readText(cf));
+    const d = path.dirname(cf);
+    let img = cue.file && files.find((f) => path.dirname(f) === d && path.basename(f).toLowerCase() === cue.file.toLowerCase());
+    if (!img) img = files.find((f) => path.dirname(f) === d && AUDIO.test(f) && path.basename(f, path.extname(f)) === path.basename(cf, '.cue'));
+    if (!img || cue.tracks.length < 2) continue;
+    const p = probe(img);
+    if (!p) continue;
+    const total = parseFloat(p.format.duration) || 0;
+    if (total && cue.tracks[cue.tracks.length - 1].start > total) continue;
+    usedImages.add(img);
+    N.cue++;
+    for (const [i, t] of cue.tracks.entries()) {
+      const end = i + 1 < cue.tracks.length ? cue.tracks[i + 1].start : total;
+      const of = path.join(d, '__cue_' + String(t.n).padStart(2, '0') + ' ' + safe(t.title || 'Track ' + t.n) + '.flac');
+      run('ffmpeg', ['-v', 'error', '-y', '-i', img, '-ss', String(t.start), ...(end ? ['-to', String(end)] : []), '-map', '0:a', '-c:a', 'flac', of]);
+      add(d, { artist: cue.performer, album: cue.title, year: (cue.date.match(/\d{4}/) || [''])[0], genres: cue.genre ? [cue.genre] : [], dir: d },
+        { file: of, artist: t.performer || cue.performer, title: t.title || 'Track ' + t.n, dur: Math.max(1, Math.round(end - t.start)), disc: 1, n: t.n });
+    }
+  }
+  // отдельные треки
+  for (const f of files.filter((x) => AUDIO.test(x) && !usedImages.has(x) && !/__cue_/.test(x))) {
+    let file = f;
+    const ext = path.extname(f).toLowerCase();
+    if (ext === '.dsf' || ext === '.dff') { failed('DSD'); continue; }
+    let p = probe(f);
+    if (!p) { failed('не читается'); continue; }
+    const codec = (p.streams.find((s) => s.codec_type === 'audio') || {}).codec_name || '';
+    if (ext === '.mp3') N.mp3++;
+    else if (codec !== 'flac') {
+      // WAV, AIFF, APE, WavPack, ALAC → FLAC (без потерь); теги переносятся
+      const to = f.replace(/\.[^.]+$/, '') + '.conv.flac';
+      if (/^(aac|mp3|vorbis|opus)$/.test(codec)) { failed('m4a с потерями'); continue; }
+      run('ffmpeg', ['-v', 'error', '-y', '-i', f, '-map', '0:a', '-map_metadata', '0', '-c:a', 'flac', to]);
+      file = to; N.conv++;
+    }
+    const d = path.dirname(f);
+    const artist = tagOf(p, 'album_artist', 'albumartist', 'album artist') || tagOf(p, 'artist');
+    const album = tagOf(p, 'album');
+    // диски одного альбома в папках CD1/CD2 — один альбом
+    const k = album ? (artist + '|' + album).toLowerCase() : d;
+    add(k, { artist, album, year: (tagOf(p, 'date', 'year').match(/\d{4}/) || [''])[0], genres: tagOf(p, 'genre').split(/[;,/]/).map((s) => s.trim()).filter(Boolean), dir: /^(cd|disc|disk)\s*\d+$/i.test(path.basename(d)) ? path.dirname(d) : d },
+      { file, artist: tagOf(p, 'artist') || artist, title: tagOf(p, 'title') || path.basename(f).replace(/\.[^.]+$/, '').replace(/^\d+\s*[-.]\s*/, ''), dur: Math.round(parseFloat(p.format.duration) || 0), disc: num(tagOf(p, 'disc', 'discnumber')) || 1, n: num(tagOf(p, 'track', 'tracknumber')) || num((/^(\d{1,3})\D/.exec(path.basename(f)) || [])[1]) });
+  }
+  const albums = [...out.values()];
+  for (const a of albums) {
+    a.tracks.sort((x, y) => x.disc - y.disc || x.n - y.n || x.file.localeCompare(y.file));
+    // имя альбома из папки, если в тегах пусто: «Исполнитель - Альбом (год)»
+    if (!a.album || !a.artist) {
+      const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(path.basename(a.dir));
+      if (m) { a.artist = a.artist || m[1].trim(); a.album = a.album || m[2].replace(/\s*[([]\d{4}[)\]]\s*$/, '').trim(); }
+      else a.album = a.album || path.basename(a.dir);
+    }
+    if (!a.year) a.year = (/[([]((?:19|20)\d\d)[)\]]/.exec(path.basename(a.dir)) || [, ''])[1];
+    if (!a.artist) a.artist = a.tracks[0].artist || 'Неизвестный исполнитель';
+    for (const t of a.tracks) t.artist = t.artist || a.artist;
+    a.cover = coverOf(a, files);
+  }
+  return albums;
+}
+function coverOf(a, files) {
+  const imgs = files.filter((f) => /\.(jpe?g|png)$/i.test(f) && (path.dirname(f) === a.dir || path.dirname(f).startsWith(a.dir + path.sep)));
+  const pick = imgs.find((f) => /(^|[^a-z])(cover|folder|front)[^/]*$/i.test(path.basename(f))) || imgs.sort((x, y) => fs.statSync(y).size - fs.statSync(x).size)[0];
+  const out = path.join(a.dir, '__cover.jpg'), th = path.join(a.dir, '__thumb.jpg');
+  const src = pick || a.tracks[0].file;
+  let ok = tryRun('ffmpeg', ['-v', 'error', '-y', '-i', src, '-an', '-frames:v', '1', '-vf', "scale='min(1280,iw)':-2", '-q:v', '3', out]) !== null && fs.existsSync(out) && fs.statSync(out).size > 1000;
+  // обложки нет совсем — однотонная заглушка: без фото-поста индексатор не соберёт альбом
+  if (!ok) { N.noCover = (N.noCover || 0) + 1; ok = tryRun('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x2a2a35:s=600x600', '-frames:v', '1', out]) !== null; }
+  if (!ok) return null;
+  tryRun('ffmpeg', ['-v', 'error', '-y', '-i', out, '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '5', th]);
+  return { photo: out, thumb: fs.existsSync(th) ? th : null };
+}
+
+// ---------- заливка ботом ----------
+async function send(fn) {
+  for (let a = 1; ; a++) {
+    try { return await fn(); } catch (e) {
+      const m = e.errorMessage || e.message || '';
+      const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
+      if (fw && a <= 6) { N.flood++; N.floodSec += +fw[1]; await sleep((+fw[1] + 1) * 1000); continue; }
+      if (a <= 3 && !fw) { await sleep(3000 * a); continue; }
+      throw e;
+    }
+  }
+}
+const tagify = (g) => '#' + g.replace(/[^\p{L}\p{N}]+/gu, '');
+async function upload(al, srcId) {
+  const head = al.artist + ' - ' + al.album + (al.year ? ' (' + al.year + ')' : '');
+  const genres = [...new Set(al.genres.map(tagify).filter((t) => t.length > 2))].slice(0, 6).join(' ');
+  const cap = head + (genres ? '\n' + genres : '') + '\nТреков: ' + al.tracks.length + '\nsrc:' + srcId;
+  const t0 = Date.now();
+  let bytes = 0;
+  // обложка с подписью (без обложки — текстовый пост: индексатор узнает альбом и по нему)
+  if (al.cover) await send(() => bot.sendFile(bChan, { file: al.cover.photo, caption: cap, parseMode: false }));
+  else await send(() => bot.sendMessage(bChan, { message: cap, parseMode: false }));
+  for (const t of al.tracks) {
+    const size = fs.statSync(t.file).size;
+    if (size > 2000 * 1048576) { failed('трек больше 2 ГБ'); continue; }
+    const ext = path.extname(t.file).replace('.conv', '');
+    const fname = safe((t.n ? String(t.n).padStart(2, '0') + '. ' : '') + t.artist + ' - ' + t.title) + (/\.flac$/i.test(t.file) ? '.flac' : ext);
+    await send(() => bot.sendFile(bChan, {
+      file: t.file, workers: 8, forceDocument: false, parseMode: false, caption: '',
+      thumb: al.cover && al.cover.thumb ? al.cover.thumb : undefined,
+      attributes: [new Api.DocumentAttributeAudio({ duration: t.dur, title: t.title, performer: t.artist }), new Api.DocumentAttributeFilename({ fileName: fname })],
+    }));
+    bytes += size; N.tracks++;
+  }
+  N.upMB += bytes / 1048576; N.upSec += (Date.now() - t0) / 1000; N.albums++;
+}
+
+// ---------- основной цикл ----------
+fs.mkdirSync(WORK, { recursive: true });
+say('свободно на диске: ' + Math.round(+run('df', ['-B1', '--output=avail', WORK]).split('\n')[1] / 1073741824) + ' ГБ');
+for (const [i, x] of todo.entries()) {
+  if (Date.now() - T0 > BUDGET) { say('остановился по времени'); break; }
+  const f = path.join(WORK, 'a.' + x.ext), dir = path.join(WORK, 'x');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const size = Number(x.doc.size);
+  let t0 = Date.now();
+  try { await download(x.doc, f); } catch (e) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
+  const dl = (Date.now() - t0) / 1000;
+  N.arch++; N.archMB += size / 1048576; N.dlSec += dl;
+  fs.mkdirSync(dir, { recursive: true });
+  t0 = Date.now();
+  const ok = x.ext === 'rar' ? tryRun('unrar', ['x', '-p-', '-o+', '-idq', f, dir + '/']) : tryRun('7z', ['x', '-p-', '-y', '-o' + dir, f]);
+  fs.rmSync(f, { force: true });
+  if (ok === null && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); continue; }
+  let albums;
+  try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); continue; }
+  const unp = (Date.now() - t0) / 1000;
+  if (!albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); continue; }
+  t0 = Date.now();
+  const up0 = N.upMB;
+  try { for (const al of albums) await upload(al, x.m.id); }
+  catch (e) { failed('заливка'); say('#' + i + ': заливка не удалась (' + String(e.errorMessage || e.message).replace(/[^A-Z_0-9 ]/g, '').slice(0, 40) + ')'); }
+  const up = (Date.now() - t0) / 1000;
+  say('#' + i + ': ' + MB(size) + ' МБ, скачан за ' + Math.round(dl) + ' с (' + (size / 1048576 / Math.max(1, dl)).toFixed(1) + ' МБ/с), распакован и разобран за ' + Math.round(unp) + ' с, альбомов ' + albums.length + ', треков ' + albums.reduce((s, a) => s + a.tracks.length, 0) +
+    ', залито ' + Math.round(N.upMB - up0) + ' МБ за ' + Math.round(up) + ' с (' + ((N.upMB - up0) / Math.max(1, up)).toFixed(1) + ' МБ/с)');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+const min = Math.round((Date.now() - T0) / 60000);
+const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
+  ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
+  ', без обложки ' + (N.noCover || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+say(line); summary(line);
+await bot.disconnect(); await tw.disconnect();
+process.exit(0);
