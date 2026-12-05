@@ -220,15 +220,17 @@ export async function familyResetLink() {
 }
 async function ownLoginFromKey() {
   const tries = parseInt(store.get('fam_tries') || '0', 10);
-  if (tries >= 5) return; // не выходит (например, вернули облачный пароль) — просто слушаем по ссылке
-  store.set('fam_tries', String(tries + 1));
+  // не выходит (например, на твинке облачный пароль) — слушаем по ссылке, а пробуем снова не чаще раза в день:
+  // пароль могут снять, и тогда у человека появится свой вход (и старую ссылку можно будет закрыть, никого не выкинув)
+  if (tries >= 5 && Date.now() - (parseInt(store.get('fam_try_at') || '0', 10)) < 86400000) return;
+  store.set('fam_tries', String(tries + 1)); store.set('fam_try_at', String(Date.now()));
   try {
     const name = (UNAME || 'семья').slice(0, 30);
     const mine = await newLoginVia(client, name, null);
     const old = client;
     client = mine;
     store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
-    store.del('fam_pending'); store.del('fam_tries');
+    store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
     try { await old.disconnect(); } catch (e) {}
     log('свой вход «' + name + '» создан');
   } catch (e) {
@@ -700,6 +702,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
