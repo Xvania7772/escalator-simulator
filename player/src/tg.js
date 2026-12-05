@@ -105,7 +105,9 @@ async function confirmLogins(acceptor, deviceModel) {
     }
   } catch (e) {}
 }
-async function newLoginVia(acceptor, name, askPassword) {
+// onKey(сессия) — ключ нового входа, как только он появился (до подтверждения): если плеер закроют посреди
+// создания, при следующем запуске берём этот же вход, а не заводим второй такой же («маруська» дважды)
+async function newLoginVia(acceptor, name, askPassword, onKey) {
   const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
   const dm = 'Vinyl · ' + name;
   const c2 = new TelegramClient(new StringSession(''), apiId, apiHash, {
@@ -115,6 +117,7 @@ async function newLoginVia(acceptor, name, askPassword) {
   c2.setLogLevel('error');
   try {
     await withTimeout(c2.connect(), 20000, 'подключение');
+    if (onKey) onKey(c2.session.save());
     const r = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'токен');
     if (!(r instanceof Api.auth.LoginToken)) throw new Error('ответ ' + r.className);
     await withTimeout(acceptor.invoke(new Api.auth.AcceptLoginToken({ token: r.token })), 20000, 'подтверждение');
@@ -123,6 +126,7 @@ async function newLoginVia(acceptor, name, askPassword) {
       r2 = await withTimeout(c2.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] })), 20000, 'вход');
       if (r2 instanceof Api.auth.LoginTokenMigrateTo) {
         await c2._switchDC(r2.dcId);
+        if (onKey) onKey(c2.session.save());
         r2 = await withTimeout(c2.invoke(new Api.auth.ImportLoginToken({ token: r2.token })), 20000, 'вход (DC)');
       }
     } catch (e) {
@@ -229,6 +233,29 @@ export async function familyResetLink() {
   if (sh[2] && store.get('tph_tok')) await inv.wipe(sh[2], store.get('tph_tok'));
   store.del('fam_key'); store.del('fam_short');
 }
+// Вход, который начали создавать при прошлом запуске, но не успели запомнить: если Telegram его принял — берём его
+async function adoptHalfMade(name) {
+  const s = store.get('fam_new');
+  if (!s) return false;
+  const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
+  const dm = 'Vinyl · ' + name;
+  const c2 = new TelegramClient(new StringSession(s), apiId, apiHash, {
+    connectionRetries: 5, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
+    deviceModel: dm, systemVersion: 'Telegram Mini App', appVersion: '1.0',
+  });
+  c2.setLogLevel('error');
+  let ok = false;
+  try { await withTimeout(c2.connect(), 20000, 'подключение'); ok = await withTimeout(c2.isUserAuthorized(), 20000, 'проверка'); } catch (e) {}
+  if (!ok) { try { await c2.disconnect(); } catch (e) {} store.del('fam_new'); return false; }
+  await confirmLogins(client, dm);
+  const old = client;
+  client = c2;
+  store.set('tg_session', c2.session.save()); store.set('tg_dm', dm);
+  store.del('fam_new'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
+  log('вход «' + name + '», начатый в прошлый раз, найден — второй не создаю');
+  return old;
+}
+const keepNew = (s) => { if (s) store.set('fam_new', s); };
 async function ownLoginFromKey() {
   const tries = parseInt(store.get('fam_tries') || '0', 10);
   // не выходит (например, на твинке облачный пароль) — слушаем по ссылке, а пробуем снова не чаще раза в день:
@@ -237,11 +264,13 @@ async function ownLoginFromKey() {
   store.set('fam_tries', String(tries + 1)); store.set('fam_try_at', String(Date.now()));
   try {
     const name = (UNAME || 'семья').slice(0, 30);
-    const mine = await newLoginVia(client, name, null);
+    const was = await adoptHalfMade(name);
+    if (was) { try { await was.disconnect(); } catch (e) {} return; }
+    const mine = await newLoginVia(client, name, null, keepNew);
     const old = client;
     client = mine;
     store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
-    store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
+    store.del('fam_new'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
     try { await old.disconnect(); } catch (e) {}
     log('свой вход «' + name + '» создан');
   } catch (e) {
@@ -263,11 +292,15 @@ async function makeLinkOneTime(shared) {
       if (cur && /^Vinyl · /.test(cur.deviceModel)) name = cur.deviceModel.replace(/^Vinyl · /, '').replace(/ \(ссылка\)$/, '');
       if (cur && !/ \(ссылка\)$/.test(cur.deviceModel)) { store.del('fam_pending'); log('вход по ссылке: «' + name + '»'); return; }
     } catch (e) {}
-    const mine = await newLoginVia(client, name, null);
-    const old = client;
-    client = mine;
-    store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
-    store.del('fam_pending');
+    let mine = null, old = client;
+    const was = await adoptHalfMade(name);
+    if (was) old = was;
+    else {
+      mine = await newLoginVia(client, name, null, keepNew);
+      client = mine;
+      store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
+      store.del('fam_new'); store.del('fam_pending');
+    }
     try { await old.invoke(new Api.auth.LogOut()); log('ссылка погашена — повторно не откроется'); } catch (e) { log('погасить ссылку: ' + (e.errorMessage || e.message)); }
     try { await old.disconnect(); } catch (e) {}
     log('свой вход на этом телефоне создан');
@@ -289,7 +322,7 @@ export async function familyList() {
   for (const a of all) if (a.passwordPending) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
   if (all.some((a) => a.unconfirmed && !a.passwordPending)) await confirmLogins(client, null);
   return all.filter((a) => !a.passwordPending && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM && a.deviceModel !== OWNER_DM).map((a) => ({
-    hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
+    hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, created: a.dateCreated, where: [a.country, a.region].filter(Boolean).join(', '), current: !!a.current,
   }));
 }
 export async function familyRevoke(hash) { await client.invoke(new Api.account.ResetAuthorization({ hash })); }
@@ -766,6 +799,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

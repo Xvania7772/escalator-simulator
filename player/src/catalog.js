@@ -83,7 +83,7 @@ async function parseIndex(blob, src) {
       const lines = (rest + value).split('\n');
       rest = lines.pop();
       for (const l of lines) row(l);
-      if ((n += lines.length) > 20000) { n = 0; await sleep(0); } // даём интерфейсу дышать
+      if ((n += lines.length) > 20000) { n = 0; await yieldNow(); } // даём интерфейсу дышать
     }
     if (done) break;
   }
@@ -387,6 +387,12 @@ export function rebuild(background = false) {
   return building;
 }
 const SLICE_MS = 30;
+// Пауза, чтобы интерфейс не замирал. Через MessageChannel, а не setTimeout(0): таймеры iOS под нагрузкой
+// (и в режиме энергосбережения) откладывает, и сотни пауз сборки превращаются в секунды ожидания.
+const mch = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+const yWait = [];
+if (mch) mch.port1.onmessage = () => { const f = yWait.shift(); if (f) f(); };
+const yieldNow = () => new Promise((r) => { if (mch) { yWait.push(r); mch.port2.postMessage(0); } else setTimeout(r, 0); });
 // трек целиком скачивается в память (и ещё раз копируется в Blob): больше этого iPhone выгружает плеер
 export const MAX_TRACK_BYTES = 400 * 1048576;
 let lastBig = -1;
@@ -394,7 +400,10 @@ async function rebuildOnce(background) {
   lastRebuild = Date.now();
   dirty = false; // данные, пришедшие во время сборки, снова поставят dirty
   let sliceT = performance.now(), nOps = 0;
-  const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await new Promise((r) => setTimeout(r, 0)); sliceT = performance.now(); } };
+  // для лога: сколько сборка считала, а сколько ждала в паузах (и по этапам)
+  const T0 = performance.now(); let yN = 0, yMs = 0; const ph = [];
+  const mark = (n) => { const w = performance.now() - T0 - yMs; ph.push(n + ' ' + ((w - (ph.w || 0)) / 1000).toFixed(1)); ph.w = w; };
+  const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { const a = performance.now(); await yieldNow(); sliceT = performance.now(); yN++; yMs += sliceT - a; } };
   const tracks = [], byKey = new Map(), artists = new Map(), albums = new Map(), genres = new Map();
   // новые значения полей трека — по номеру трека в tracks (записываются в сами треки в конце)
   const alArr = [], tpsArr = [];
@@ -470,6 +479,7 @@ async function rebuildOnce(background) {
       }
     }
   }
+  mark('треки');
   if (nBig !== lastBig) { lastBig = nBig; if (nBig) log('скрыто огромных файлов (больше ' + (MAX_TRACK_BYTES / 1048576) + ' МБ): ' + nBig); }
   // альбомы без треков убираем; артист альбома группы = самый частый исполнитель
   for (const [k, al] of albums) {
@@ -592,6 +602,7 @@ async function rebuildOnce(background) {
     t.tps = tpsArr[i] || null;
   }
   C.background = background;
+  mark('артисты и альбомы');
   C.alias = alias;
   C.tracks = tracks; C.byKey = byKey; C.artists = artists; C.albums = albums; C.genres = genres;
   let nG = 0; while (nG < tracks.length && tracks[nG].src === 'g') nG++; // треки группы идут первыми; темы — только у них
@@ -602,8 +613,52 @@ async function rebuildOnce(background) {
   rebuildLikes();
   warmUp();
   const ms = Date.now() - lastRebuild;
-  if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов');
+  mark('прочее');
+  if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов' +
+    ' (счёт: ' + ph.join(', ') + ' с; паузы ' + (yMs / 1000).toFixed(1) + ' с, ' + yN + ' раз)');
   emit();
+  if (!reported && tracks.length - nG > 5000) { reported = true; setTimeout(() => { try { artistReport(); } catch (e) { log('отчёт об артистах: ' + e.message); } }, 8000); }
+}
+
+// ---------- отчёт об артистах каналов (в лог, один раз за запуск) ----------
+// Данных каналов нет нигде, кроме телефона, поэтому что не так с артистами каналов, видно только отсюда
+let reported = false;
+function artistReport() {
+  const t0 = performance.now();
+  const L = [];
+  const ex = (arr, n) => [...new Set(arr)].slice(0, n).map((x) => '«' + String(x).slice(0, 70) + '»').join(', ');
+  const ch = C.tracks.filter((t) => t.src !== 'g');
+  const noArt = ch.filter((t) => !t.ars.length);
+  L.push('треков каналов ' + ch.length + ', без исполнителя ' + noArt.length + (noArt.length ? ': ' + ex([...new Set(noArt.map((t) => t.a))], 6) : ''));
+  const inAl = ch.filter((t) => t.al).length;
+  L.push('в альбомах ' + inAl + ' (' + Math.round(inAl * 100 / Math.max(1, ch.length)) + '%)');
+  const als = [...C.albums.values()].filter((a) => a.src !== 'g');
+  const capOf = (a) => { const p = raw[a.src].photo.get(a.pid); return p ? p.cap.split('\n')[0] : ''; };
+  const noCapArt = als.filter((a) => !/\s[-–—]\s/.test(capOf(a)));
+  L.push('альбомов каналов ' + als.length + '; подпись не «Артист - Альбом» у ' + noCapArt.length + (noCapArt.length ? ': ' + ex(noCapArt.map(capOf), 10) : ''));
+  const noArk = als.filter((a) => !C.artists.has(a.ark));
+  L.push('альбом без артиста: ' + noArk.length + (noArk.length ? ': ' + ex(noArk.map(capOf), 6) : ''));
+  const misArk = als.filter((a) => C.artists.has(a.ark) && a.an && !a.an.includes(a.ark) && !a.ark.includes(a.an.split(' ')[0]));
+  L.push('альбом приписан другому артисту: ' + misArk.length + (misArk.length ? ': ' + ex(misArk.map((a) => capOf(a) + ' → ' + C.artists.get(a.ark).name), 8) : ''));
+  const one = als.filter((a) => a.tracks.length === 1 && a.max !== 1).length;
+  L.push('альбомов из 1 трека: ' + one + '; где «Треков: N» не совпало: ' + als.filter((a) => a.max && a.tracks.length !== a.max).length);
+  const arts = [...C.artists.values()].filter((a) => a.tracks.some((t) => t.src !== 'g'));
+  L.push('артистов каналов ' + arts.length + ', основных ' + arts.filter((a) => a.main).length);
+  const big = arts.slice().sort((a, b) => b.tracks.length - a.tracks.length);
+  L.push('крупнейшие: ' + big.slice(0, 15).map((a) => a.name + ' ' + a.tracks.length + '/' + a.albums.length + 'ал').join(', '));
+  const noAlb = big.filter((a) => a.tracks.length >= 20 && !a.albums.length);
+  L.push('20+ треков, но без альбомов: ' + noAlb.length + (noAlb.length ? ': ' + ex(noAlb.map((a) => a.name + ' ' + a.tracks.length), 8) : ''));
+  const odd = arts.filter((a) => a.name.length > 45 || /\s[-–—]\s|\.(flac|wav|mp3)\b|^\d{1,2}[\s.]|\(\d{4}\)|[([]\s*(feat|ft)/i.test(a.name));
+  L.push('странные имена: ' + odd.length + (odd.length ? ': ' + ex(odd.map((a) => a.name), 12) : ''));
+  // одно и то же имя разными написаниями (без пробелов, знаков, «the»)
+  const fk = new Map();
+  for (const a of arts) { const k = a.an.replace(/^the /, '').replace(/[^\p{L}\p{N}]/gu, '').replace(/ё/g, 'е'); if (k) (fk.get(k) || fk.set(k, []).get(k)).push(a); }
+  const dup = [...fk.values()].filter((x) => x.length > 1).sort((a, b) => b.reduce((s, x) => s + x.tracks.length, 0) - a.reduce((s, x) => s + x.tracks.length, 0));
+  L.push('одно имя разным написанием: ' + dup.length + (dup.length ? ': ' + dup.slice(0, 10).map((x) => x.map((a) => a.name + ' ' + a.tracks.length).join(' = ')).join('; ') : ''));
+  // совместные, которые остались одним «артистом»
+  const amp = arts.filter((a) => /\s(&|\/|\+|vs\.?|with)\s|,/.test(a.name)).sort((a, b) => b.tracks.length - a.tracks.length);
+  L.push('с «&», «/», «,» в имени: ' + amp.length + (amp.length ? ': ' + ex(amp.map((a) => a.name + ' ' + a.tracks.length), 10) : ''));
+  log('АРТИСТЫ КАНАЛОВ (' + Math.round(performance.now() - t0) + ' мс):\n  ' + L.join('\n  '));
 }
 
 // ---------- лайки ----------

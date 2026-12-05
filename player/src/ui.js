@@ -631,9 +631,12 @@ function familySection() {
   const refresh = async () => {
     try {
       const fam = await backend.familyList();
+      const when = (t) => new Date(t * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      // два входа с одним именем: показываем, когда и откуда каждый создан — чтобы понять, какой лишний
+      const twin = (f) => fam.filter((x) => x.name === f.name).length > 1;
       fill(listEl, fam.length ? fam.map((f) => h('div', { class: 'row' },
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, f.name + (f.current ? ' (это устройство)' : '')),
-          h('div', { class: 'ts' }, 'был(а) ' + new Date(f.active * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))),
+          h('div', { class: 'ts' }, 'был(а) ' + when(f.active) + (twin(f) ? ' · вход создан ' + when(f.created) + (f.where ? ' · ' + f.where : '') : ''))),
         f.current ? null : h('button', { class: 'btn', onclick: async (e) => {
           e.stopPropagation();
           if (!(await confirmBox('Отключить «' + f.name + '»? Музыка у него перестанет работать, пока не дадите ему код снова.'))) return;
