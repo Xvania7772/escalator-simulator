@@ -185,7 +185,8 @@ function trackRow(t, desc, { num, onMore } = {}) {
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),
-      h('div', { class: 'ts' }, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '), t.src === 'c' ? h('span', { class: 'badge' }, 'канал') : null)),
+      // метка «канал» — в начале строки: в конце длинная подпись её обрезала (оставался серый прямоугольник)
+      h('div', { class: 'ts' }, t.src === 'c' ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
     h('div', { class: 'dur' }, fmtDur(t.d)),
     ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'));
 }
@@ -392,6 +393,18 @@ const VIEWS = {
     fsBox.checked = store.get('fullscreen') !== '0';
     const logEl = h('pre', { class: 'log' });
     attachLog(logEl);
+    // у родственников технические настройки и лог — под «Дополнительно», чтобы не пугать
+    const own = ownerNow();
+    const rebuildBtn = h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс');
+    const loadSec = section('Загрузка',
+      h('label', { class: 'kv' }, 'Потоков загрузки ', thr),
+      h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
+      h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
+      h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.')));
+    const logSec = section('Лог', logEl,
+      h('div', { class: 'pbtns' },
+        h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
+        h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится ссылка-приглашение.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',
         h('div', { class: 'kv' }, 'Группа: ' + plural(st.g, 'трек', 'трека', 'треков')),
@@ -400,23 +413,16 @@ const VIEWS = {
           : h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
         catalogBuilt() ? null : h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram. Весь канал появится, когда индексатор соберёт каталог.'),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
-        h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Пересобрать индекс с нуля? Канал будет индексироваться заново.')) { await resetIndex(); sync(); } } }, 'Пересобрать индекс')),
-      section('Загрузка',
-        h('label', { class: 'kv' }, 'Потоков загрузки ', thr),
-        h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
-        h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
-        h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.'))),
+        own ? rebuildBtn : null),
+      own ? loadSec : null,
       soundSection(),
       offlineSection(),
       section('Экран',
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
         h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
       familySection(),
-      ownerNow() ? indexerSection() : null,
-      section('Лог', logEl,
-        h('div', { class: 'pbtns' },
-          h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
-          h('button', { class: 'btn', onclick: async () => { if (await confirmBox('Выйти из аккаунта твинка? Нужно будет войти заново.')) { backend.logout(); location.reload(); } } }, 'Выйти'))),
+      own ? indexerSection() : null,
+      own ? logSec : h('details', { class: 'more' }, h('summary', null, 'Дополнительно'), loadSec, h('div', { class: 'pbtns' }, rebuildBtn), logSec),
       h('div', { class: 'note' }, 'версия ' + (window.APP_VER || '?')));
   },
 };

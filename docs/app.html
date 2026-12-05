@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612050707';
+<script>window.APP_VER = '202612050718';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -85,7 +85,8 @@ select.inp { color: inherit; }
 .row .more { width: 32px; color: var(--mut); }
 .lk { color: var(--acc); }
 .offd { color: #3ddc84; font-weight: 700; }
-.badge { font-size: 10.5px; padding: 1px 5px; margin-left: 6px; border-radius: 4px; background: var(--card); color: var(--mut); }
+details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; font-weight: 700; padding: 8px 0; cursor: pointer; color: var(--mut); }
+.badge { font-size: 10.5px; padding: 1px 5px; margin-right: 6px; border-radius: 4px; background: var(--card); color: var(--mut); vertical-align: 1px; }
 .empty { color: var(--mut); text-align: center; padding: 30px 0; }
 
 .hs { display: flex; gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
@@ -184,6 +185,6 @@ select.inp { color: inherit; }
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612050707"></script>
+<script src="player.js?v=202612050718"></script>
 </body>
 </html>
