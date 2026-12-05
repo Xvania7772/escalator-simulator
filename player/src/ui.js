@@ -187,7 +187,7 @@ function trackRow(t, desc, { num, onMore } = {}) {
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),
       // метка «канал» — в начале строки: в конце длинная подпись её обрезала (оставался серый прямоугольник)
-      h('div', { class: 'ts' }, t.src === 'c' ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
+      h('div', { class: 'ts' }, t.src !== 'g' ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
     h('div', { class: 'dur' }, fmtDur(t.d)),
     ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'));
 }
@@ -419,7 +419,7 @@ const VIEWS = {
     const moreBox = h('div', { class: 'chips wrap' });
     const gIn = h('input', { class: 'inp', placeholder: 'Найти жанр…', oninput: (e) => { gq = e.target.value; draw(); } });
     const draw = () => {
-      fill(srcBox, [['all', 'Всё'], ['g', 'Моя музыка'], ['c', 'Канал']].map(([k, n]) => chip(n, f.src === k, () => { f.src = k; })));
+      fill(srcBox, [['all', 'Всё'], ['g', 'Моя музыка'], ['c', 'Каналы']].map(([k, n]) => chip(n, f.src === k, () => { f.src = k; })));
       const all = [...C.genres.entries()].sort((x, y) => y[1].albums.length - x[1].albums.length);
       const q = norm(gq);
       let gl = q ? all.filter(([, g]) => norm(g.name).includes(q)) : all;
@@ -507,6 +507,7 @@ const VIEWS = {
         catalogBuilt()
           ? h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' — весь канал (каталог от ' + new Date(catalogBuilt() * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', новое добирается само)')
           : h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
+        st.m ? h('div', { class: 'kv' }, 'MusicBox: ' + plural(st.m, 'трек', 'трека', 'треков') + ' — весь канал') : null,
         catalogBuilt() ? null : h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram. Весь канал появится, когда индексатор соберёт каталог.'),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
         own ? rebuildBtn : null),

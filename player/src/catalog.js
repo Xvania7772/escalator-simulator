@@ -6,7 +6,8 @@ let B = null; // бэкенд (tg или mock)
 export function setBackend(b) { B = b; }
 
 // ---------- сырые данные ----------
-const raw = { g: { audio: new Map(), photo: new Map() }, c: { audio: new Map(), photo: new Map() } };
+// g — группа «Моя музыка», c — канал clubfanlossless, m — канал musicbox161 (только из каталога индексатора)
+const raw = { g: { audio: new Map(), photo: new Map() }, c: { audio: new Map(), photo: new Map() }, m: { audio: new Map(), photo: new Map() } };
 const meta = {}; // 'g:audio' -> {top,bottom,done,total}
 let topicList = [];
 
@@ -37,19 +38,23 @@ export async function loadLocal() {
     await idxLoading;
   }
   await rebuild();
-  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ' треков');
+  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ' треков');
 }
 
 // ---------- готовый каталог всего канала (его собирает индексатор и кладёт в «Vinyl · каталог») ----------
 // В памяти телефона храним сжатые файлы (base — весь канал, delta — новое), при запуске читаем их потоком.
-let cidx = null;            // {base: {id, top, built, nA}, delta: {...}} — какие файлы уже скачаны
+// Каналов два, у каждого свои файлы: clubfanlossless — base/delta (как было), musicbox161 — m:base/m:delta.
+const IDX = [['c', ''], ['m', 'm:']];
+const SLOTS = IDX.flatMap(([src, pre]) => ['base', 'delta'].map((k) => ({ src, name: pre + k })));
+let cidx = null;            // {base: {id, top, built, nA}, delta: {...}, 'm:base': {...}, 'm:delta': {...}} — какие файлы уже скачаны
 let idxLoading = null;
+const hasC = () => !!(cidx && (cidx.base || cidx.delta)); // есть каталог clubfanlossless
 const idxTop = () => Math.max((cidx && cidx.base && cidx.base.top) || 0, (cidx && cidx.delta && cidx.delta.top) || 0);
-async function parseIndex(blob) {
+async function parseIndex(blob, src) {
   const t0 = performance.now();
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
-  const A = raw.c.audio, P = raw.c.photo;
+  const A = raw[src].audio, P = raw[src].photo;
   const row = (line) => {
     if (!line) return;
     const r = JSON.parse(line);
@@ -65,7 +70,7 @@ async function parseIndex(blob) {
     // сразу со всеми полями трека: объект не перестраивается при сборке (быстрее и меньше памяти)
     const ai = artInfo(r[1]);
     A.set(r[0], { id: r[0], a: ai.a, t: r[2], d: r[3], s: r[4], tp: 0, th: !!r[5], dt: r[6],
-      key: 'c' + r[0], src: 'c', tn: r[7] === 0 ? r[2].toLowerCase() : r[7], _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
+      key: src + r[0], src, tn: r[7] === 0 ? r[2].toLowerCase() : r[7], _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
     nA++; dirty = true;
   };
   for (;;) {
@@ -79,20 +84,21 @@ async function parseIndex(blob) {
     if (done) break;
   }
   row(rest);
-  log('каталог канала: прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+  log((src === 'm' ? 'каталог MusicBox' : 'каталог канала') + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
   return head;
 }
 async function loadIndexFromDisk() {
   try {
-    for (const k of ['base', 'delta']) {
-      if (!cidx[k]) continue;
-      const blob = await db.get('kv', 'cidx:' + k);
-      if (blob) await parseIndex(blob); else { delete cidx[k]; }
+    for (const { src, name } of SLOTS) {
+      if (!cidx[name]) continue;
+      const blob = await db.get('kv', 'cidx:' + name);
+      if (blob) await parseIndex(blob, src); else { delete cidx[name]; }
     }
     applyIndexMeta();
   } catch (e) { log('каталог канала: не прочитался (' + e.message + ')'); }
 }
 function applyIndexMeta() {
+  if (!hasC()) return;
   const M = meta['c:hist'];
   M.top = Math.max(M.top || 0, idxTop());
   M.done = true;
@@ -104,35 +110,40 @@ async function syncChannelIndex() {
   await idxLoading;
   let files;
   try { files = await B.catalogFiles(); } catch (e) { log('каталог канала: ' + (e.errorMessage || e.message)); return !!cidx; }
-  if (!files) return !!cidx; // нет канала «Vinyl · каталог» — индексатор ещё не запускался
+  if (!files) return hasC(); // нет канала «Vinyl · каталог» — индексатор ещё не запускался
   const pick = (k) => files.filter((f) => f.kind === k && f.v === 2).sort((a, b) => b.id - a.id)[0] || null;
-  const want = { base: pick('base'), delta: pick('delta') };
-  if (!want.base) { log('каталог канала: готового файла (base v2) пока нет'); return !!cidx; }
   const fresh = [];
-  for (const k of ['base', 'delta']) {
-    const f = want[k], have = cidx && cidx[k];
-    if (!f) { if (have) { delete cidx[k]; await db.del('kv', 'cidx:' + k); } continue; }
-    if (have && have.id === f.id) continue;
-    const mb = (f.bytes / 1048576).toFixed(1);
-    setStage('каталог канала: скачиваю ' + mb + ' МБ…');
-    const t0 = Date.now();
-    const bytes = await B.catalogDownload(f.id, (got, total) => setStage('каталог канала: ' + Math.round((got / Math.max(1, total)) * 100) + '% из ' + mb + ' МБ'));
-    const blob = new Blob([bytes]);
-    await db.put('kv', 'cidx:' + k, blob);
-    cidx = { ...(cidx || {}), [k]: { id: f.id, top: f.top, built: f.built, nA: f.nA, bytes: bytes.length } };
-    await db.put('kv', 'cidx', cidx);
-    log('каталог канала: ' + k + ' ' + mb + ' МБ за ' + Math.round((Date.now() - t0) / 1000) + ' с');
-    fresh.push(blob);
+  for (const [src, pre] of IDX) {
+    // каналы независимы: нет файлов одного — второй всё равно обновляется
+    const want = { base: pick(pre + 'base'), delta: pick(pre + 'delta') };
+    if (!want.base) { log((src === 'm' ? 'каталог MusicBox' : 'каталог канала') + ': готового файла (base v2) пока нет'); continue; }
+    for (const k of ['base', 'delta']) {
+      const name = pre + k, f = want[k], have = cidx && cidx[name];
+      if (!f) { if (have) { delete cidx[name]; await db.put('kv', 'cidx', cidx); await db.del('kv', 'cidx:' + name); } continue; }
+      if (have && have.id === f.id) continue;
+      const mb = (f.bytes / 1048576).toFixed(1);
+      setStage('каталог канала: скачиваю ' + mb + ' МБ…');
+      const t0 = Date.now();
+      const bytes = await B.catalogDownload(f.id, (got, total) => setStage('каталог канала: ' + Math.round((got / Math.max(1, total)) * 100) + '% из ' + mb + ' МБ'));
+      const blob = new Blob([bytes]);
+      await db.put('kv', 'cidx:' + name, blob);
+      cidx = { ...(cidx || {}), [name]: { id: f.id, top: f.top, built: f.built, nA: f.nA, bytes: bytes.length } };
+      await db.put('kv', 'cidx', cidx);
+      log('каталог канала: ' + name + ' ' + mb + ' МБ за ' + Math.round((Date.now() - t0) / 1000) + ' с');
+      fresh.push([blob, src]);
+    }
   }
-  if (!fresh.length) return true;
+  if (!fresh.length) return hasC();
   setStage('каталог канала: разбираю…');
-  for (const b of fresh) await parseIndex(b);
-  applyIndexMeta();
-  await db.put('kv', 'meta:c:hist', meta['c:hist']);
-  await dropOldChannelPages();
+  for (const [b, src] of fresh) await parseIndex(b, src);
+  if (fresh.some(([, src]) => src === 'c')) {
+    applyIndexMeta();
+    await db.put('kv', 'meta:c:hist', meta['c:hist']);
+    await dropOldChannelPages();
+  }
   C.status.stage = '';
   if (dirty) await rebuild();
-  return true;
+  return hasC();
 }
 // раньше телефон сам листал канал и хранил страницы — с готовым каталогом они не нужны (кроме самого нового)
 async function dropOldChannelPages() {
@@ -256,21 +267,21 @@ export async function sync() {
 }
 // канал целиком не индексируется — поиск по нему всегда дополняется сервером
 export function channelComplete() { return false; }
-function channelIndexed() { const M = meta['c:hist'] || {}; return !!(cidx || M.done || (M.seen || 0) >= CHANNEL_CAP); }
-export const catalogBytes = () => (cidx ? ((cidx.base && cidx.base.bytes) || 0) + ((cidx.delta && cidx.delta.bytes) || 0) : 0);
+function channelIndexed() { const M = meta['c:hist'] || {}; return !!(hasC() || M.done || (M.seen || 0) >= CHANNEL_CAP); }
+export const catalogBytes = () => SLOTS.reduce((s, { name }) => s + ((cidx && cidx[name] && cidx[name].bytes) || 0), 0);
 export const catalogBuilt = () => (cidx ? Math.max((cidx.base && cidx.base.built) || 0, (cidx.delta && cidx.delta.built) || 0) : 0);
 export function indexStats() {
   const M = meta['c:hist'] || {};
   return {
-    g: raw.g.audio.size, c: raw.c.audio.size, cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
+    g: raw.g.audio.size, c: raw.c.audio.size, m: raw.m.audio.size, cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
     cDone: channelIndexed(), cSeen: (meta['c:hist'] || {}).seen || 0, cTotal: (meta['c:hist'] || {}).total || 0, albums: C.albums.size, artists: C.artists.size,
   };
 }
 export async function resetIndex() {
   await db.clear('pages');
-  cidx = null; await db.del('kv', 'cidx'); await db.del('kv', 'cidx:base'); await db.del('kv', 'cidx:delta');
+  cidx = null; await db.del('kv', 'cidx'); for (const { name } of SLOTS) await db.del('kv', 'cidx:' + name);
   for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
-  for (const s of ['g', 'c']) { raw[s].audio.clear(); raw[s].photo.clear(); }
+  for (const s of Object.keys(raw)) { raw[s].audio.clear(); raw[s].photo.clear(); }
   await rebuild();
 }
 
@@ -372,6 +383,9 @@ export function rebuild(background = false) {
   return building;
 }
 const SLICE_MS = 30;
+// трек целиком скачивается в память (и ещё раз копируется в Blob): больше этого iPhone выгружает плеер
+export const MAX_TRACK_BYTES = 400 * 1048576;
+let lastBig = -1;
 async function rebuildOnce(background) {
   lastRebuild = Date.now();
   dirty = false; // данные, пришедшие во время сборки, снова поставят dirty
@@ -392,13 +406,22 @@ async function rebuildOnce(background) {
     return -1;
   };
   const addDup = (t, i) => { const k = dk(t), v = dupIdx.get(k); if (v === undefined) dupIdx.set(k, i); else if (Array.isArray(v)) v.push(i); else dupIdx.set(k, [v, i]); };
-  for (const src of ['g', 'c']) {
+  let nBig = 0;
+  // порядок важен: при совпадении трека основным остаётся первый (группа, потом clubfanlossless, потом musicbox161)
+  for (const src of ['g', 'c', 'm']) {
     // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
     const photos = [...raw[src].photo.values()].filter((p) => !isGone(src + p.id)).sort((a, b) => a.id - b.id);
     await pause();
-    const audio = [...raw[src].audio.values()].filter((r) => !isGone(src + r.id)).sort((a, b) => a.id - b.id);
+    // огромные файлы каналов (WAV/hi-res по 0,5–1 ГБ) iPhone не удержит в памяти — их не показываем
+    const audio = [];
+    for (const r of raw[src].audio.values()) {
+      if (isGone(src + r.id)) continue;
+      if (src !== 'g' && r.s > MAX_TRACK_BYTES) { nBig++; continue; }
+      audio.push(r);
+    }
+    audio.sort((a, b) => a.id - b.id);
     await pause();
-    const LIM = src === 'g' ? 60 : 150;
+    const LIM = src === 'g' ? 60 : src === 'm' ? 100 : 150;
     let j = -1;
     for (const r of audio) {
       if ((++nOps & 1023) === 0) await pause();
@@ -415,7 +438,7 @@ async function rebuildOnce(background) {
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста
         // (сравниваем первого исполнителя: «Би-2 & Сплин» подходит к альбому «Би-2 feat. Сплин»)
-        if (src === 'c' && al.an && !/^(va|various)/.test(al.an)) {
+        if (src !== 'g' && al.an && !/^(va|various)/.test(al.an)) {
           const first = (x) => norm(splitArtists(x)[0].split(AMP)[0]);
           const aa = al.a1 || (al.a1 = first(al.artist));
           const ri = artInfo(r.a);
@@ -443,6 +466,7 @@ async function rebuildOnce(background) {
       }
     }
   }
+  if (nBig !== lastBig) { lastBig = nBig; if (nBig) log('скрыто огромных файлов (больше ' + (MAX_TRACK_BYTES / 1048576) + ' МБ): ' + nBig); }
   // альбомы без треков убираем; артист альбома группы = самый частый исполнитель
   for (const [k, al] of albums) {
     if (!al.tracks.length) { albums.delete(k); continue; }

@@ -1,4 +1,4 @@
-// Индексатор канала для плеера. Работает в GitHub Actions (см. .github/workflows/indexer.yml).
+// Индексатор каналов для плеера. Работает в GitHub Actions (см. .github/workflows/indexer.yml).
 //
 // Что делает: проходит канал целиком (сотни тысяч постов) и кладёт сжатый каталог файлами
 // в закрытый канал твинка «Vinyl · каталог». Телефоны скачивают готовый файл вместо того,
@@ -14,6 +14,9 @@
 // существуют ли ещё эти посты. Удалённые попадают в заголовок delta (поле G) — телефоны выкидывают
 // их из каталога; при пересборке base они просто не попадают в файл.
 //
+// Каналов несколько (SOURCES): у каждого свои файлы. У clubfanlossless виды без приставки (base, delta, …) —
+// так их читают и старые версии плеера; у остальных — с приставкой («m:base», «m:delta», …), старые плееры их не видят.
+//
 // Ключ — секрет TG_INDEXER: строка из плеера (⚙ → «Ключ для индексатора»).
 // В лог пишутся только числа — названия треков в публичные логи не попадают.
 
@@ -23,7 +26,13 @@ import { CustomFile } from 'telegram/client/uploads.js';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 
-const CHANNEL = 'clubfanlossless';
+// src — буква источника в плеере (ключи треков 'c123', 'm123'), pre — приставка вида файла.
+// Маленький канал идёт первым: большой может съесть весь лимит времени.
+export const SOURCES = [
+  { src: 'm', channel: 'musicbox161', pre: 'm:' },
+  { src: 'c', channel: 'clubfanlossless', pre: '' },
+];
+let SRC = SOURCES[1]; // канал, который обрабатывается сейчас
 const SVC_TITLE = 'Vinyl · каталог';
 // Формат 2: gzip из строк. Первая строка — {заголовок}, дальше по строке на запись:
 // трек — [id, исполнитель, название, длит., размер, миниатюра, дата, норм. название или 0], фото — [id, подпись]. Телефон читает файл потоком, не держа его целиком в памяти.
@@ -45,7 +54,7 @@ const SWEEP_RECENT = 5000;            // самые свежие записи п
 const SWEEP_PAUSE_MS = 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
-const notice = (m) => { console.log('::notice::' + m); summary(m); };
+const notice = (m) => { m = SRC.channel + ': ' + m; console.log('::notice::' + m); summary(m); };
 function summary(m) { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); }
 
 // ---------- ключ: тот же формат, что у ссылок плеера ----------
@@ -88,7 +97,7 @@ export function audioRow(m) {
 }
 export function photoRow(m) { return m.message ? [m.id, compactCap(m.message)] : null; }
 
-export function emptyIndex() { return { v: FORMAT, src: CHANNEL, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
+export function emptyIndex() { return { v: FORMAT, src: SRC.channel, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
 // убрать удалённые посты из записей
 export function dropGone(idx, gone) {
   if (!gone.size) return idx;
@@ -166,16 +175,25 @@ async function findOrCreateSvc() {
   return r.chats[0];
 }
 
-// последние файлы каждого вида в служебном канале
-async function listFiles() {
+// последние файлы каждого вида в служебном канале: { 'base': [...], 'm:base': [...], … }
+async function listAll() {
   const out = {};
-  for (const m of await client.getMessages(svc, { limit: 50 })) {
+  for (const m of await client.getMessages(svc, { limit: 100 })) {
     if (!m || !m.media || !m.message) continue;
     let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
     if (!meta.kind || (meta.v !== 1 && meta.v !== 2)) continue;
     (out[meta.kind] = out[meta.kind] || []).push({ msg: m, meta });
   }
   for (const k of Object.keys(out)) out[k].sort((a, b) => b.msg.id - a.msg.id);
+  return out;
+}
+// файлы одного канала, по видам без приставки: { base, delta, partial, sweep }
+export function filesOf(all, pre) {
+  const out = {};
+  for (const k of Object.keys(all)) {
+    if (pre ? !k.startsWith(pre) : k.includes(':')) continue;
+    out[k.slice(pre.length)] = all[k];
+  }
   return out;
 }
 // нормализованное название — точно как norm() в плеере (util.js); 0 — «то же, что в нижнем регистре»
@@ -204,11 +222,12 @@ async function load(f) {
 }
 async function put(kind, idx) {
   const buf = encode(idx);
-  const meta = { kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
+  const meta = { kind: SRC.pre + kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
   if (idx.G && idx.G.length) meta.nG = idx.G.length;
   if (idx.cursor != null) meta.cursor = idx.cursor;
-  const m = await client.sendFile(svc, { file: new CustomFile(kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
-  say(kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
+  if (SRC.pre) meta.src = SRC.src;
+  const m = await client.sendFile(svc, { file: new CustomFile(SRC.pre.replace(':', '-') + kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
+  say(SRC.pre + kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
   return m;
 }
 async function drop(files) {
@@ -347,12 +366,9 @@ async function update(files) {
   }
 }
 
-async function main() {
-  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER — добавьте его (Settings → Secrets and variables → Actions). Ключ — в плеере: ⚙ → «Ключ для индексатора»'); return; }
-  await connect(parseKey(process.env.TG_INDEXER));
-  chan = await client.getInputEntity(CHANNEL);
-  svc = await findOrCreateSvc();
-  const files = await listFiles();
+async function runSource(all) {
+  chan = await client.getInputEntity(SRC.channel);
+  const files = filesOf(all, SRC.pre);
   // файлы старого формата — перекладываем в новый
   for (const k of ['base', 'delta']) {
     const f = files[k] && files[k][0];
@@ -360,6 +376,22 @@ async function main() {
   }
   if (files.base && files.base.length) await update(files);
   else await fullPass(files);
+}
+
+async function main() {
+  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER — добавьте его (Settings → Secrets and variables → Actions). Ключ — в плеере: ⚙ → «Ключ для индексатора»'); return; }
+  await connect(parseKey(process.env.TG_INDEXER));
+  svc = await findOrCreateSvc();
+  // каналы независимы: ошибка в одном не мешает другому
+  let failed = 0;
+  for (const s of SOURCES) {
+    SRC = s;
+    if (Date.now() - T0 > BUDGET_MS) { notice(s.channel + ': не успел — в следующий запуск'); continue; }
+    say('— ' + s.channel);
+    try { await runSource(await listAll()); }
+    catch (e) { failed++; console.log('::error::' + s.channel + ': ' + (e.errorMessage || e.message)); }
+  }
+  if (failed) throw new Error('не обработано каналов: ' + failed);
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {

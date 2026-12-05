@@ -215,13 +215,14 @@ export function genreMixes() {
     title: C.genres.get(gk).name, sub: 'жанровый микс', coverOf: C.genres.get(gk).albums[0], gk,
   }));
 }
+// только clubfanlossless: номера постов разных каналов несравнимы, а musicbox161 давно не пополняется
 export function newAlbums(n = 20) {
   return [...C.albums.values()].filter((a) => a.src === 'c').sort((a, b) => b.pid - a.pid).slice(0, n);
 }
 export function dailySeed() { const d = new Date(); return hash(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate()); }
 
 // ---------- фильтр «Случайно» ----------
-// f = { src: 'all'|'g'|'c', genres: [ключ жанра], dec: [1980, …], fresh: bool }
+// f = { src: 'all'|'g'|'c' ('c' — оба канала: clubfanlossless и musicbox161), genres: [ключ жанра], dec: [1980, …], fresh: bool }
 // Жанр трека — из подписи его альбома в канале; у треков группы и треков без жанра — жанры их артиста (по альбомам канала).
 // Год — только у альбомов канала: с выбранным десятилетием треки без года не проходят.
 export function filterTracks(f) {
@@ -231,7 +232,7 @@ export function filterTracks(f) {
   const out = [];
   for (const t of C.tracks) {
     if (f.src === 'g' && t.src !== 'g') continue;
-    if (f.src === 'c' && t.src !== 'c') continue;
+    if (f.src === 'c' && t.src === 'g') continue;
     if (f.fresh && (plays[t.key] || lastPlayed[t.key])) continue;
     if (ds.size) {
       const y = t.al && parseInt(t.al.year, 10);
@@ -252,27 +253,27 @@ export function filterTitle(f) {
   const parts = [];
   if (f.genres && f.genres.length) parts.push(f.genres.map((g) => '#' + ((C.genres.get(g) || {}).name || g)).join(' '));
   if (f.dec && f.dec.length) parts.push(f.dec.map((d) => (d % 100 === 0 ? d : d % 100) + '-е').join(', '));
-  if (f.src === 'g') parts.push('моя музыка'); else if (f.src === 'c') parts.push('канал');
+  if (f.src === 'g') parts.push('моя музыка'); else if (f.src === 'c') parts.push('каналы');
   if (f.fresh) parts.push('новое');
   return parts.join(' · ') || 'Вся музыка';
 }
 
 // ---------- «Популярное» (главная у родственников вместо музыки и подборок группы) ----------
 // Общей статистики прослушиваний нет, просмотров постов в каталоге тоже. Мерило популярности — канал:
-// чем больше у исполнителя альбомов в канале, тем чаще его выкладывают. Берём 200 таких, до 40 треков у каждого.
+// чем больше у исполнителя альбомов в каналах, тем чаще его выкладывают. Берём 200 таких, до 40 треков у каждого.
 let popKey = '', popList = [];
 export function popularTracks() {
   if (popKey === String(C.version)) return popList;
   const ars = [...C.artists.values()]
     .filter((a) => a.albums.length && !/^(va|various|сборник)/.test(a.an))
-    .map((a) => [a, a.albums.filter((al) => al.src === 'c').length])
+    .map((a) => [a, a.albums.filter((al) => al.src !== 'g').length])
     .filter((x) => x[1] > 0)
     .sort((x, y) => y[1] - x[1])
     .slice(0, 200);
   const out = [];
   for (const [a] of ars) {
     let n = 0;
-    for (const t of a.tracks) { if (t.src === 'c' && t.pa === a.an) { out.push(t); if (++n >= 40) break; } }
+    for (const t of a.tracks) { if (t.src !== 'g' && t.pa === a.an) { out.push(t); if (++n >= 40) break; } }
   }
   popKey = String(C.version); popList = out;
   return out;

@@ -491,4 +491,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal, P, playContext, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, logText: () => import("./util.js").then((u) => u.logText()) }; });

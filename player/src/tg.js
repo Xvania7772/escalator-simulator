@@ -7,8 +7,30 @@ import * as inv from './invite.js';
 
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
+const CHANNEL_M = 'musicbox161'; // второй канал: его треки приходят только из каталога индексатора
 let client = null;
 const peers = {};
+
+// musicbox161 нужен, только когда играет его трек или видна его обложка. Узнаём канал при первой надобности и
+// запоминаем (id и ключ доступа — одна строка в localStorage): поиск по имени у Telegram строго ограничен,
+// а аккаунт плеера один на всю семью.
+let mPeer = null;
+function peerM() {
+  if (peers.m) return Promise.resolve(peers.m);
+  if (!mPeer) {
+    mPeer = (async () => {
+      const saved = /^(\d+):(-?\d+)$/.exec(store.get('peer_m') || '');
+      if (saved) return new Api.InputPeerChannel({ channelId: BigInt(saved[1]), accessHash: BigInt(saved[2]) });
+      const e = await client.getInputEntity(CHANNEL_M);
+      if (e.className === 'InputPeerChannel') store.set('peer_m', String(e.channelId) + ':' + String(e.accessHash));
+      log('MusicBox: канал найден');
+      return e;
+    })().then((p) => (peers.m = p), (e) => { mPeer = null; throw e; });
+  }
+  return mPeer;
+}
+// запомненный ключ не подошёл (другой аккаунт плеера) — узнаем заново
+function forgetM() { store.del('peer_m'); peers.m = null; mPeer = null; }
 
 // ---------- семья ----------
 // Ссылка для родственника = api_id + api_hash + ОТДЕЛЬНЫЙ вход в твинк (своё устройство в списке сессий твинка).
@@ -466,7 +488,7 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 }
 
 // Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
-const pend = { g: new Map(), c: new Map(), k: new Map() };
+const pend = { g: new Map(), c: new Map(), m: new Map(), k: new Map() };
 let flushT = null;
 const goneErr = (id) => { const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; return e; };
 function getMsg(src, id) {
@@ -479,14 +501,24 @@ function getMsg(src, id) {
 }
 async function flush() {
   flushT = null;
-  for (const src of ['g', 'c', 'k']) {
+  for (const src of ['g', 'c', 'm', 'k']) {
     const m = pend[src];
     while (m.size) {
       const ids = [...m.keys()].slice(0, 100);
       const ws = ids.map((i) => [i, m.get(i)]);
       ids.forEach((i) => m.delete(i));
       try {
-        const r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения');
+        let r;
+        if (src !== 'm') r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения');
+        else {
+          try { r = await withTimeout(client.getMessages(await peerM(), { ids }), 15000, 'сообщения'); }
+          catch (e) {
+            if (!/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/.test(e.errorMessage || e.message || '')) throw e;
+            log('MusicBox: ' + (e.errorMessage || e.message) + ' — узнаю канал заново');
+            forgetM();
+            r = await withTimeout(client.getMessages(await peerM(), { ids }), 15000, 'сообщения');
+          }
+        }
         const by = new Map();
         for (const x of r || []) if (x && x.id) by.set(x.id, x);
         // удалённый пост Telegram отдаёт пустым; если пустая вся большая пачка — это сбой, а не удаление
@@ -651,6 +683,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('fam_pending'); store.del('fam_tries');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('fam_pending'); store.del('fam_tries');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
