@@ -415,6 +415,7 @@ export async function init(ui, startParam) {
   // Заводим ему свой вход; старый не закрываем — на нём может работать владелец.
   else if (viaFamily() && !store.get('tg_dm')) await ownLoginFromKey();
   const me = await client.getMe();
+  seedDc();
   log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
 }
 
@@ -653,14 +654,21 @@ async function flush() {
 // iOS замораживает приложение в фоне, и сокеты к Telegram «умирают» молча: запросы просто висят.
 // Тогда рвём все соединения и подключаемся заново (один раз на всех, кто ждёт).
 let reviving = null, lastRevive = 0;
+// при переподключении висящие запросы кусков не ждут свои 15 с, а сразу повторяются на новой связи
+let killP, killR;
+const newKill = () => { killP = new Promise((_, r) => { killR = r; }); killP.catch(() => {}); };
+newKill();
 export function revive(why) {
   if (reviving) return reviving;
   if (!client || Date.now() - lastRevive < 8000) return Promise.resolve();
+  killR(new Error('таймаут: связь перезапускается'));
+  newKill();
+  lastOk.clear();
   reviving = (async () => {
     const t0 = performance.now();
     log('связь с Telegram зависла (' + why + ') — переподключаюсь');
     try { await withTimeout(client.disconnect(), 5000, 'отключение'); } catch (e) {}
-    try { await withTimeout(client.connect(), 20000, 'подключение'); log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с'); }
+    try { await withTimeout(client.connect(), 20000, 'подключение'); seedDc(); log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с'); }
     catch (e) { log('переподключение: ' + (e.errorMessage || e.message)); }
   })().finally(() => { reviving = null; lastRevive = Date.now(); });
   return reviving;
@@ -672,14 +680,36 @@ document.addEventListener('visibilitychange', () => {
   if (!client || !hiddenAt || Date.now() - hiddenAt < 20000) return;
   withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), 5000, 'пинг').catch(() => revive('после возврата в приложение'));
 });
+// Связь может умереть молча и при открытом приложении: тогда нажатие ▶ ждало 15 с таймаута на каждом куске.
+// Поэтому: перед загрузкой, если с дата-центром файла давно не было ответа, — короткий пинг (4 с);
+// пока плеер открыт — фоновый пинг тех дата-центров, откуда недавно качали
+const lastOk = new Map(), lastUse = new Map(), probing = new Set();
+// основной дата-центр живой сразу после входа — с этого момента его и проверяем
+function seedDc() { try { const d = client.session.dcId; if (d) { lastOk.set(d, Date.now()); lastUse.set(d, Date.now()); } } catch (e) {} }
+function probe(dcId, why) {
+  const k = dcId || 0, ok = lastOk.get(k);
+  if (!client || reviving || !ok || Date.now() - ok < 15000 || probing.has(k)) return; // новый дата-центр не пингуем: первое подключение к нему и так медленное
+  probing.add(k);
+  withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) }), dcId), 4000, 'пинг')
+    .then(() => lastOk.set(k, Date.now()), () => { log('пинг не прошёл (' + why + ')'); return revive(why); })
+    .finally(() => probing.delete(k));
+}
+setInterval(() => {
+  if (document.hidden) return;
+  for (const [k, t] of lastUse) if (Date.now() - t < 600000) probe(k || undefined, 'фоновая проверка');
+}, 25000);
 const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connected/i.test((e && (e.errorMessage || e.message)) || String(e));
 
 const CHUNK = 512 * 1024;
 async function getPart(loc, dcId, offset, limit) {
   let attempt = 0;
+  lastUse.set(dcId || 0, Date.now());
+  if (offset === 0) probe(dcId, 'перед загрузкой');
   for (;;) {
     try {
-      const r = await withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 15000, 'кусок файла');
+      if (reviving) await reviving;
+      const r = await Promise.race([withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 15000, 'кусок файла'), killP]);
+      lastOk.set(dcId || 0, Date.now());
       if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
       return r.bytes;
     } catch (e) {
