@@ -15,7 +15,11 @@
 // их из каталога; при пересборке base они просто не попадают в файл.
 //
 // Каналов несколько (SOURCES): у каждого свои файлы. У clubfanlossless виды без приставки (base, delta, …) —
-// так их читают и старые версии плеера; у остальных — с приставкой («m:base», «m:delta», …), старые плееры их не видят.
+// так их читают и старые версии плеера; у остальных — с приставкой («m:base», «h:base», …), старые плееры их не видят.
+//
+// h — чат обсуждений clubfanlossless («Музыка высокого качества»): админы и участники выкладывают там альбомы по просьбам.
+// Берём только то, что iPhone играет без потерь (FLAC, WAV, AIFF) и не короче минуты; копии постов самого канала
+// (их там большинство) пропускаем — они уже в каталоге c. Обложек-постов в чате нет: треки идут без альбомов.
 //
 // Ключ — секрет TG_INDEXER: строка из плеера (⚙ → «Ключ для индексатора»).
 // В лог пишутся только числа — названия треков в публичные логи не попадают.
@@ -28,11 +32,16 @@ import fs from 'node:fs';
 
 // src — буква источника в плеере (ключи треков 'c123', 'm123'), pre — приставка вида файла.
 // Маленький канал идёт первым: большой может съесть весь лимит времени.
+// maxMin — сколько минут за запуск можно отдать источнику (первый проход чата долгий — не даём ему съесть время канала).
 export const SOURCES = [
   { src: 'm', channel: 'musicbox161', pre: 'm:' },
   { src: 'c', channel: 'clubfanlossless', pre: '' },
+  { src: 'h', channel: 'clubfanlossless', chat: true, pre: 'h:', maxMin: 150 },
 ];
+const srcName = (s) => s.channel + (s.chat ? ' (чат)' : '');
 let SRC = SOURCES[1]; // канал, который обрабатывается сейчас
+let SRC_END = 0;      // до какого времени работаем с текущим источником
+const overBudget = () => Date.now() > SRC_END;
 const SVC_TITLE = 'Vinyl · каталог';
 // Формат 2: gzip из строк. Первая строка — {заголовок}, дальше по строке на запись:
 // трек — [id, исполнитель, название, длит., размер, миниатюра, дата, норм. название или 0], фото — [id, подпись]. Телефон читает файл потоком, не держа его целиком в памяти.
@@ -54,7 +63,7 @@ const SWEEP_RECENT = 5000;            // самые свежие записи п
 const SWEEP_PAUSE_MS = 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
-const notice = (m) => { m = SRC.channel + ': ' + m; console.log('::notice::' + m); summary(m); };
+const notice = (m) => { m = srcName(SRC) + ': ' + m; console.log('::notice::' + m); summary(m); };
 function summary(m) { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); }
 
 // ---------- ключ: тот же формат, что у ссылок плеера ----------
@@ -97,7 +106,29 @@ export function audioRow(m) {
 }
 export function photoRow(m) { return m.message ? [m.id, compactCap(m.message)] : null; }
 
-export function emptyIndex() { return { v: FORMAT, src: SRC.channel, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
+// ---------- чат: что берём ----------
+// только то, что Safari на iPhone играет сам: FLAC, WAV, AIFF (APE, WavPack, DSD он не умеет; m4a бывает и AAC — не берём)
+const LOSSLESS_EXT = /\.(flac|wav|aiff?)$/i;
+const LOSSLESS_MIME = /^audio\/(x-)?(flac|wav|wave|vnd\.wave|aiff)$/i;
+export const CHAT_MIN_SEC = 60;
+export const skipped = { copy: 0, lossy: 0, short: 0, nodur: 0 }; // счётчики для лога (только числа)
+export function isLossless(doc) {
+  const fn = ((doc.attributes || []).find((a) => a.className === 'DocumentAttributeFilename') || {}).fileName || '';
+  return fn ? LOSSLESS_EXT.test(fn) : LOSSLESS_MIME.test(doc.mimeType || '');
+}
+// запись трека из сообщения чата или null. linkedId — id канала: его копии в чате пропускаем
+export function chatAudioRow(m, linkedId) {
+  const f = m.fwdFrom && m.fwdFrom.fromId;
+  if (f && f.className === 'PeerChannel' && String(f.channelId) === String(linkedId)) { skipped.copy++; return null; }
+  const row = audioRow(m);
+  if (!row) return null;
+  if (!isLossless(m.media.document)) { skipped.lossy++; return null; }
+  if (!row[3]) { skipped.nodur++; return null; } // без длительности: Telegram не разобрал файл — плеер покажет 0:00
+  if (row[3] < CHAT_MIN_SEC) { skipped.short++; return null; }
+  return row;
+}
+
+export function emptyIndex() { return { v: FORMAT, src: SRC.channel + (SRC.chat ? '#chat' : ''), top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
 // убрать удалённые посты из записей
 export function dropGone(idx, gone) {
   if (!gone.size) return idx;
@@ -153,7 +184,7 @@ export function merge(base, add) {
 
 // ---------- Telegram ----------
 const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
-let client, chan, svc;
+let client, chan, svc, linkedId = '';
 
 async function connect(key) {
   const ss = new StringSession(key.session);
@@ -243,6 +274,7 @@ async function page(args) {
       const A = [], P = [];
       for (const m of msgs) {
         if (!m.media) continue;
+        if (SRC.chat) { if (m.media.className === 'MessageMediaDocument') { const x = chatAudioRow(m, linkedId); if (x) A.push(x); } continue; }
         if (m.media.className === 'MessageMediaPhoto') { const x = photoRow(m); if (x) P.push(x); }
         else if (m.media.className === 'MessageMediaDocument') { const x = audioRow(m); if (x) A.push(x); }
       }
@@ -263,7 +295,7 @@ async function fullPass(files) {
   if (oldPartial.length) { idx = await load(oldPartial[0]); say('продолжаю первый проход: уже ' + idx.A.length + ' треков'); }
   let lastSave = Date.now(), pages = 0;
   while (!idx.done) {
-    if (Date.now() - T0 > BUDGET_MS) break;
+    if (overBudget()) break;
     const r = await page({ offsetId: idx.bottom || 0 });
     idx.total = r.count;
     if (!r.ids.length) { idx.done = true; break; }
@@ -366,8 +398,21 @@ async function update(files) {
   }
 }
 
+// чат обсуждений канала: Telegram сам знает, какой чат привязан к каналу
+async function linkedChat(channel) {
+  const ch = await client.getInputEntity(channel);
+  const full = await client.invoke(new Api.channels.GetFullChannel({ channel: ch }));
+  const id = full.fullChat.linkedChatId ? String(full.fullChat.linkedChatId) : '';
+  const c = (full.chats || []).find((x) => String(x.id) === id);
+  if (!c) throw new Error('у канала нет чата обсуждений');
+  if (c.left) throw new Error('аккаунт плеера не состоит в чате — вступите в него с твинка');
+  linkedId = String(ch.channelId);
+  return new Api.InputPeerChannel({ channelId: c.id, accessHash: c.accessHash });
+}
+
 async function runSource(all) {
-  chan = await client.getInputEntity(SRC.channel);
+  chan = SRC.chat ? await linkedChat(SRC.channel) : await client.getInputEntity(SRC.channel);
+  skipped.copy = skipped.lossy = skipped.short = skipped.nodur = 0;
   const files = filesOf(all, SRC.pre);
   // файлы старого формата — перекладываем в новый
   for (const k of ['base', 'delta']) {
@@ -376,6 +421,7 @@ async function runSource(all) {
   }
   if (files.base && files.base.length) await update(files);
   else await fullPass(files);
+  if (SRC.chat) say('чат: пропущено копий канала ' + skipped.copy + ', не lossless ' + skipped.lossy + ', короче минуты ' + skipped.short + ', без длительности ' + skipped.nodur);
 }
 
 async function main() {
@@ -386,10 +432,11 @@ async function main() {
   let failed = 0;
   for (const s of SOURCES) {
     SRC = s;
-    if (Date.now() - T0 > BUDGET_MS) { notice(s.channel + ': не успел — в следующий запуск'); continue; }
-    say('— ' + s.channel);
+    SRC_END = Math.min(T0 + BUDGET_MS, Date.now() + (s.maxMin ? s.maxMin * 60000 : BUDGET_MS));
+    if (Date.now() - T0 > BUDGET_MS) { notice('не успел — в следующий запуск'); continue; }
+    say('— ' + srcName(s));
     try { await runSource(await listAll()); }
-    catch (e) { failed++; console.log('::error::' + s.channel + ': ' + (e.errorMessage || e.message)); }
+    catch (e) { failed++; console.log('::error::' + srcName(s) + ': ' + (e.errorMessage || e.message)); }
   }
   if (failed) throw new Error('не обработано каналов: ' + failed);
 }

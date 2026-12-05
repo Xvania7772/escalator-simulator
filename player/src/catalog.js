@@ -6,8 +6,11 @@ let B = null; // бэкенд (tg или mock)
 export function setBackend(b) { B = b; }
 
 // ---------- сырые данные ----------
-// g — группа «Моя музыка», c — канал clubfanlossless, m — канал musicbox161 (только из каталога индексатора)
-const raw = { g: { audio: new Map(), photo: new Map() }, c: { audio: new Map(), photo: new Map() }, m: { audio: new Map(), photo: new Map() } };
+// g — группа «Моя музыка», c — канал clubfanlossless, m — канал musicbox161, h — чат обсуждений clubfanlossless
+// (m и h — только из каталога индексатора; в h — только lossless, без альбомов)
+const SRCS = ['g', 'c', 'm', 'h'];
+const raw = Object.fromEntries(SRCS.map((s) => [s, { audio: new Map(), photo: new Map() }]));
+const IDX_NAME = { c: 'каталог канала', m: 'каталог MusicBox', h: 'каталог чата' };
 const meta = {}; // 'g:audio' -> {top,bottom,done,total}
 let topicList = [];
 
@@ -38,13 +41,14 @@ export async function loadLocal() {
     await idxLoading;
   }
   await rebuild();
-  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ' треков');
+  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ' треков');
 }
 
 // ---------- готовый каталог всего канала (его собирает индексатор и кладёт в «Vinyl · каталог») ----------
 // В памяти телефона храним сжатые файлы (base — весь канал, delta — новое), при запуске читаем их потоком.
-// Каналов два, у каждого свои файлы: clubfanlossless — base/delta (как было), musicbox161 — m:base/m:delta.
-const IDX = [['c', ''], ['m', 'm:']];
+// Источников три, у каждого свои файлы: clubfanlossless — base/delta (как было), musicbox161 — m:base/m:delta,
+// чат обсуждений — h:base/h:delta.
+const IDX = [['c', ''], ['m', 'm:'], ['h', 'h:']];
 const SLOTS = IDX.flatMap(([src, pre]) => ['base', 'delta'].map((k) => ({ src, name: pre + k })));
 let cidx = null;            // {base: {id, top, built, nA}, delta: {...}, 'm:base': {...}, 'm:delta': {...}} — какие файлы уже скачаны
 let idxLoading = null;
@@ -84,7 +88,7 @@ async function parseIndex(blob, src) {
     if (done) break;
   }
   row(rest);
-  log((src === 'm' ? 'каталог MusicBox' : 'каталог канала') + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+  log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
   return head;
 }
 async function loadIndexFromDisk() {
@@ -116,7 +120,7 @@ async function syncChannelIndex() {
   for (const [src, pre] of IDX) {
     // каналы независимы: нет файлов одного — второй всё равно обновляется
     const want = { base: pick(pre + 'base'), delta: pick(pre + 'delta') };
-    if (!want.base) { log((src === 'm' ? 'каталог MusicBox' : 'каталог канала') + ': готового файла (base v2) пока нет'); continue; }
+    if (!want.base) { log(IDX_NAME[src] + ': готового файла (base v2) пока нет'); continue; }
     for (const k of ['base', 'delta']) {
       const name = pre + k, f = want[k], have = cidx && cidx[name];
       if (!f) { if (have) { delete cidx[name]; await db.put('kv', 'cidx', cidx); await db.del('kv', 'cidx:' + name); } continue; }
@@ -273,7 +277,7 @@ export const catalogBuilt = () => (cidx ? Math.max((cidx.base && cidx.base.built
 export function indexStats() {
   const M = meta['c:hist'] || {};
   return {
-    g: raw.g.audio.size, c: raw.c.audio.size, m: raw.m.audio.size, cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
+    g: raw.g.audio.size, c: raw.c.audio.size, m: raw.m.audio.size, h: raw.h.audio.size, hNew: C.tracks.reduce((n, t) => n + (t.src === 'h'), 0), cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
     cDone: channelIndexed(), cSeen: (meta['c:hist'] || {}).seen || 0, cTotal: (meta['c:hist'] || {}).total || 0, albums: C.albums.size, artists: C.artists.size,
   };
 }
@@ -407,8 +411,8 @@ async function rebuildOnce(background) {
   };
   const addDup = (t, i) => { const k = dk(t), v = dupIdx.get(k); if (v === undefined) dupIdx.set(k, i); else if (Array.isArray(v)) v.push(i); else dupIdx.set(k, [v, i]); };
   let nBig = 0;
-  // порядок важен: при совпадении трека основным остаётся первый (группа, потом clubfanlossless, потом musicbox161)
-  for (const src of ['g', 'c', 'm']) {
+  // порядок важен: при совпадении трека основным остаётся первый (группа, clubfanlossless, musicbox161, чат)
+  for (const src of SRCS) {
     // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
     const photos = [...raw[src].photo.values()].filter((p) => !isGone(src + p.id)).sort((a, b) => a.id - b.id);
     await pause();

@@ -515,6 +515,7 @@ const VIEWS = {
           ? h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' — весь канал (каталог от ' + new Date(catalogBuilt() * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', новое добирается само)')
           : h('div', { class: 'kv' }, 'Канал: ' + plural(st.c, 'трек', 'трека', 'треков') + ' из свежих ' + st.cSeen + ' постов' + (st.cTotal ? ' (всего в канале ~' + st.cTotal + ')' : '') + (st.cDone ? '' : ' — индексируется')),
         st.m ? h('div', { class: 'kv' }, 'MusicBox: ' + plural(st.m, 'трек', 'трека', 'треков') + ' — весь канал') : null,
+        st.h ? h('div', { class: 'kv' }, 'Чат канала: ' + plural(st.hNew, 'трек', 'трека', 'треков') + ', которых нет в каналах — только lossless') : null,
         catalogBuilt() ? null : h('div', { class: 'kv sub' }, 'Старые посты канала ищутся через поиск Telegram. Весь канал появится, когда индексатор соберёт каталог.'),
         h('div', { class: 'kv' }, 'Артистов: ' + st.artists + ', альбомов: ' + st.albums),
         own ? rebuildBtn : null),
