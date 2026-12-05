@@ -20,8 +20,8 @@ jobs:
     timeout-minutes: 330
     env:
       TG_INDEXER: ${{ secrets.TG_INDEXER }}
-      BK_LIMIT: '3000'
-      BK_MINUTES: '300'
+      BK_LIMIT: '0'
+      BK_MINUTES: '290'
       BK_PAUSE: '2000'
     defaults:
       run:
