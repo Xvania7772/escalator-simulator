@@ -59,16 +59,21 @@ window.alert = (m) => log('alert: ' + m);
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
   if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
-  await Promise.all([loadLib(), loadLocal(), loadOffline()]);
-  setTimeout(covCheck, 8000);
-  restore();
-  setStage('подключаюсь к Telegram…');
-  try {
+  const local = Promise.all([loadLib(), loadLocal(), loadOffline()]);
+  // Связь с Telegram не ждёт каталога: на iPhone его сборка — секунды (660 тыс. треков), и раньше подключение
+  // начиналось только после неё. Теперь одно идёт параллельно с другим.
+  const conn = (async () => {
     const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
     await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr }, startParam);
-    setStage('ищу канал и группу…');
     await impl.resolve();
     readyRes();
+  })();
+  conn.catch(() => {}); // ошибку разбираем ниже, после загрузки каталога
+  await local;
+  setTimeout(covCheck, 8000);
+  restore();
+  try {
+    await conn;
     // владелец группы видит своё «Любимое» из темы группы; остальные — только свои лайки
     const ownKey = 'owner@' + UID;
     if (store.get(ownKey) === '1') setOwner(true);
