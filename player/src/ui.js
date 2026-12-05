@@ -702,10 +702,18 @@ function trackMenu(t, desc, playlist) {
     ['Добавить в очередь', () => { addToQueue(t); toast('Добавлено в очередь'); }],
     [isLiked(t) ? 'Убрать из любимого' : '♥ В любимое', () => toggleLike(t)],
     ['В плейлист…', () => choosePlaylist(t)],
+    ['⬇️ Скачать файлом', () => sendFile(t)],
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
     ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
     t.al ? ['Альбом: ' + t.al.title, () => go('album', { key: t.al.key })] : null,
   ]);
+}
+async function sendFile(t) {
+  toast('Отправляю файл…');
+  try {
+    const who = await backend.sendToMe(t.src, t.id, t.a + ' — ' + t.t);
+    toast('Файл в Telegram — в чате с «' + (who || 'аккаунтом плеера') + '»');
+  } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
 }
 function choosePlaylist(t) {
   sheet('Добавить в плейлист', [

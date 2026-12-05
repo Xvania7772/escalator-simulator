@@ -2,7 +2,7 @@
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
-import { store, log, sleep, withTimeout, UNAME, isGone, markGone } from './util.js';
+import { store, log, sleep, withTimeout, UNAME, isGone, markGone, tg } from './util.js';
 import * as inv from './invite.js';
 
 const GROUP_ID = '-1004332714902';
@@ -587,6 +587,36 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(32, threads)) }, worker));
   if (ctl.cancelled) throw new Error('отменено');
   return { bytes: out, mime: doc.mimeType || 'audio/flac' };
+}
+
+// «Скачать файлом»: аккаунт плеера присылает трек файлом в личку тому, кто нажал (Telegram на телефоне сам
+// сохранит/поделится). Без пересылки: отправляем тот же документ заново, без «Переслано из…».
+export async function sendToMe(src, id, caption) {
+  const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  if (!u) throw new Error('не знаю, кому прислать (откройте плеер из Telegram)');
+  let peer = null;
+  try { peer = await client.getInputEntity(Number(u.id)); } catch (e) {}
+  if (!peer && u.username) { try { peer = await client.getInputEntity(u.username); } catch (e) {} }
+  if (!peer) throw new Error('у вас в Telegram нет имени пользователя (@…). Задайте его: Настройки → Мой профиль → Имя пользователя — и нажмите ещё раз');
+  const m = await getMsg(src, id);
+  const d = m.media.document;
+  try {
+    await withTimeout(client.invoke(new Api.messages.SendMedia({
+      peer, message: caption || '',
+      media: new Api.InputMediaDocument({ id: new Api.InputDocument({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference }) }),
+      randomId: BigInt(Date.now()) * BigInt(1000000) + BigInt(Math.floor(Math.random() * 1000000)),
+    })), 30000, 'отправка');
+  } catch (e) {
+    const msg = e.errorMessage || e.message || '';
+    log('файлом: ' + msg);
+    if (/PEER_FLOOD/.test(msg)) throw new Error('Telegram временно не даёт аккаунту плеера писать новым людям. Напишите ему что-нибудь первым — и повторите');
+    if (/PRIVACY|BLOCKED/.test(msg)) throw new Error('ваши настройки приватности не пускают сообщения от аккаунта плеера');
+    throw e;
+  }
+  let who = '';
+  try { const me = await client.getMe(); who = [me.firstName, me.lastName].filter(Boolean).join(' '); } catch (e) {}
+  log('файл отправлен в личку');
+  return who;
 }
 
 function pickSize(sizes) {

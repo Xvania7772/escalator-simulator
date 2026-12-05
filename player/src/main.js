@@ -34,6 +34,7 @@ const backend = {
   historyPage: async (...a) => { await ready; return impl.historyPage(...a); },
   download: async (...a) => { await ready; return impl.download(...a); },
   cover: async (...a) => { await ready; return impl.cover(...a); },
+  sendToMe: async (...a) => { await ready; return impl.sendToMe(...a); },
   topics: async () => { await ready; return impl.topics(); },
   catalogFiles: async () => { await ready; return impl.catalogFiles(); },
   catalogDownload: async (...a) => { await ready; return impl.catalogDownload(...a); },
