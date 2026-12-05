@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists } from './mixes.js';
@@ -302,7 +302,7 @@ const VIEWS = {
       const flt = h('input', { class: 'inp', type: 'search', placeholder: seg === 'ar' ? 'Фильтр артистов' : 'Фильтр альбомов', value: s.f || '' });
       const chips = h('div', { class: 'chips' }, [['g', 'Моя музыка'], ['all', 'Всё']].map(([k, n]) => h('button', { class: 'chip' + (scope === k ? ' on' : ''), onclick: () => { s.scope = k; render(); } }, n)));
       const out = h('div');
-      const fill = () => {
+      const fillList = () => {
         const f = norm(flt.value); s.f = flt.value;
         let items;
         if (seg === 'ar') {
@@ -312,14 +312,14 @@ const VIEWS = {
           items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => a.main || s.guests);
           const nGuests = f || s.guests ? 0 : all.length - items.length;
           out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : '') + (a.main ? '' : ' · гость'), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)),
-            nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fill(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + ' из совместных треков') : '');
+            nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fillList(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + ' из совместных треков') : '');
         } else {
           items = memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort((a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.title, [a.artist, a.year].filter(Boolean).join(' · '), () => go('album', { key: a.key }), null, a)));
         }
       };
-      let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(fill, 150); });
-      fill();
+      let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(fillList, 150); });
+      fillList();
       body.append(chips, flt, out);
     }
     return h('div', { class: 'view' }, header('Медиатека'), segs, body);
@@ -567,11 +567,13 @@ function pager(items, mk, step = 150) {
 let searchView, searchInput, searchOut, searchTimer, serverTimer, lastQ = '', serverRes = null, serverQ = '';
 function buildSearch() {
   searchInput = h('input', { class: 'inp big', type: 'search', placeholder: 'Артист, альбом, песня', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'search' });
-  searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 120); });
+  // большой каталог: ищем, когда человек сделал паузу в наборе, а не на каждую букву
+  searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, C.tracks.length > 100000 ? 300 : 120); });
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { searchInput.blur(); runSearch(); } });
   searchOut = h('div');
   searchView = h('div', { class: 'view' }, h('div', { class: 'sticky' }, searchInput), searchOut);
 }
+let lastSearchPartial = false;
 function runSearch() {
   const q = searchInput.value.trim();
   if (!q) {
@@ -582,6 +584,7 @@ function runSearch() {
     return;
   }
   const r = searchLocal(q);
+  lastSearchPartial = !!r.partial;
   const desc = { type: 'list', title: 'Поиск: ' + q, list: r.tracks };
   const serverBox = h('div');
   fill(searchOut,
@@ -806,6 +809,8 @@ export function startUI(b) {
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
   let pend = null;
   onCatalog(() => { clearTimeout(pend); pend = setTimeout(() => rerender(true), 150); });
+  // латиница для поиска досчиталась — повторяем поиск, если он был неполным
+  onWarm(() => { if (top().v === 'search' && lastSearchPartial && searchInput && searchInput.value.trim()) runSearch(); });
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
   let lastMark = null;
   onPlayer(() => { renderMini(); renderFull(); const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); } });
