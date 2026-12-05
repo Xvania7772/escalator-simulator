@@ -41,7 +41,20 @@ async function dropPending(acceptor, deviceModel) {
   try {
     const r = await acceptor.invoke(new Api.account.GetAuthorizations());
     for (const a of r.authorizations || []) {
-      if ((a.passwordPending || a.unconfirmed) && a.deviceModel === deviceModel) await acceptor.invoke(new Api.account.ResetAuthorization({ hash: a.hash }));
+      if (a.passwordPending && a.deviceModel === deviceModel) await acceptor.invoke(new Api.account.ResetAuthorization({ hash: a.hash }));
+    }
+  } catch (e) {}
+}
+// Telegram помечает новые входы как «неподтверждённые». Свои входы «Vinyl · …» подтверждаем сразу,
+// а «неподтверждённые» НЕ удаляем: раньше чистка в «Семье» убивала свежий ключ индексатора и входы родных.
+async function confirmLogins(acceptor, deviceModel) {
+  try {
+    const r = await acceptor.invoke(new Api.account.GetAuthorizations());
+    for (const a of r.authorizations || []) {
+      if (!a.unconfirmed || a.passwordPending || !/^Vinyl · /.test(a.deviceModel || '')) continue;
+      if (deviceModel && a.deviceModel !== deviceModel) continue;
+      try { await acceptor.invoke(new Api.account.ChangeAuthorizationSettings({ hash: a.hash, confirmed: true })); log('вход «' + a.deviceModel + '» подтверждён'); }
+      catch (e) { log('подтвердить вход: ' + (e.errorMessage || e.message)); }
     }
   } catch (e) {}
 }
@@ -75,6 +88,7 @@ async function newLoginVia(acceptor, name, askPassword) {
     }
     if (!(r2 instanceof Api.auth.LoginTokenSuccess)) throw new Error('вход не подтверждён: ' + r2.className);
     if (!c2.session.save()) throw new Error('пустая сессия');
+    await confirmLogins(acceptor, dm);
     return c2;
   } catch (e) {
     try { await c2.disconnect(); } catch (er) {}
@@ -107,7 +121,7 @@ const KEY_DM = 'Vinyl · ссылка';
 export async function familyInvite(askPassword) {
   const apiId = parseInt(store.get('api_id'), 10), apiHash = store.get('api_hash');
   const r = await client.invoke(new Api.account.GetAuthorizations());
-  const keys = (r.authorizations || []).filter((a) => a.deviceModel === KEY_DM && !a.passwordPending && !a.unconfirmed);
+  const keys = (r.authorizations || []).filter((a) => a.deviceModel === KEY_DM && !a.passwordPending);
   const have = store.get('fam_key');
   if (have && keys.length) return { code: have };
   // ссылка была сделана с другого телефона (её код тут не известен) или отключена — делаем новую
@@ -198,9 +212,11 @@ async function makeLinkOneTime(shared) {
 export async function familyList() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
   const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
-  // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем
-  for (const a of all) if (a.passwordPending || a.unconfirmed) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
-  return all.filter((a) => !a.passwordPending && !a.unconfirmed && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM).map((a) => ({
+  // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем.
+  // «Неподтверждённые» — это рабочие свежие входы (ключ индексатора, новые родные): их подтверждаем, а не удаляем
+  for (const a of all) if (a.passwordPending) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  if (all.some((a) => a.unconfirmed && !a.passwordPending)) await confirmLogins(client, null);
+  return all.filter((a) => !a.passwordPending && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM).map((a) => ({
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
   }));
 }
