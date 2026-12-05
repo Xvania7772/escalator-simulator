@@ -568,7 +568,7 @@ function familySection() {
           toast('Готовлю ссылку…');
           try {
             const r = await backend.familyInvite(() => prompt('Облачный пароль твинка', 'На твинке ещё включён облачный пароль. Лучше отключите его (Telegram твинка → Настройки → Конфиденциальность → Облачный пароль), тогда этот вопрос пропадёт. Или введите его — один раз, приложение его не сохраняет.', '', true));
-            showInvite('https://t.me/' + BOT + '?startapp=' + r.code);
+            showInvite(r.short ? 'https://t.me/' + BOT + '?start=f' + r.short : 'https://t.me/' + BOT + '?startapp=' + r.code);
           } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
         } }, 'Пригласить'),
         h('button', { class: 'btn', onclick: async () => {

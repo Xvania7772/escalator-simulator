@@ -1,10 +1,11 @@
 import { table, integer, text } from 'sdk/db';
 
-// Your database tables go here as named exports. Deploying this file registers the
-// schema; applying the changes (a migration) updates the database.
-
-// Uncomment to define your first table:
-// export const users = table('users', {
-//   id:   integer('id').primaryKey({ autoIncrement: true }),
-//   name: text('name').notNull(),
-// });
+// Короткие семейные ссылки: t.me/<бот>?start=f<code> → бот отвечает кнопкой с полной ссылкой-приглашением.
+// payload — длинный код из ⚙ → Семья (вход «Vinyl · ссылка»), owner — кто его прислал (аккаунт-твинк).
+// У каждого owner одна запись: новая ссылка заменяет старую.
+export const invites = table('invites', {
+  code: text('code').primaryKey(),
+  payload: text('payload').notNull(),
+  owner: integer('owner').notNull(),
+  created: integer('created').notNull(),
+});

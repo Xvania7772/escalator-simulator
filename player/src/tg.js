@@ -123,7 +123,7 @@ export async function familyInvite(askPassword) {
   const r = await client.invoke(new Api.account.GetAuthorizations());
   const keys = (r.authorizations || []).filter((a) => a.deviceModel === KEY_DM && !a.passwordPending);
   const have = store.get('fam_key');
-  if (have && keys.length) return { code: have };
+  if (have && keys.length) return { code: have, short: await shortInvite(have) };
   // ссылка была сделана с другого телефона (её код тут не известен) или отключена — делаем новую
   for (const a of keys) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
   let c2;
@@ -136,7 +136,37 @@ export async function familyInvite(askPassword) {
   try { await c2.disconnect(); } catch (e) {}
   store.set('fam_key', code);
   log('семейная ссылка создана');
-  return { code };
+  return { code, short: await shortInvite(code) };
+}
+// Короткая ссылка t.me/<бот>?start=f<код>: длинный код отдаём боту (сообщением от твинка),
+// бот по короткой ссылке присылает кнопку с полной. Не вышло — останется длинная ссылка.
+const INVITE_BOT = 'vinyl_tg_bot';
+async function shortInvite(code) {
+  const tag = code.slice(-16);
+  const saved = (store.get('fam_short') || '').split(':');
+  if (saved[0] && saved[1] === tag) return saved[0];
+  try {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const rnd = crypto.getRandomValues(new Uint8Array(10));
+    const s = Array.from(rnd, (x) => abc[x % abc.length]).join('');
+    const bot = await client.getInputEntity(INVITE_BOT);
+    const sent = await withTimeout(client.sendMessage(bot, { message: '/famset ' + s + ' ' + code }), 15000, 'бот');
+    for (let i = 0; i < 24; i++) {
+      await sleep(500);
+      const ms = await client.getMessages(bot, { limit: 5, minId: sent.id });
+      const ok = ms.find((x) => !x.out && x.message === '✓ ' + s);
+      if (ok) {
+        try { await client.deleteMessages(bot, [sent.id, ok.id], { revoke: true }); } catch (e) {}
+        store.set('fam_short', s + ':' + tag);
+        log('короткая ссылка готова');
+        return s;
+      }
+      if (ms.some((x) => !x.out && /^✗/.test(x.message || ''))) break;
+    }
+    try { await client.deleteMessages(bot, [sent.id], { revoke: true }); } catch (e) {}
+    log('бот не ответил — ссылка будет длинной');
+  } catch (e) { log('короткая ссылка: ' + (e.errorMessage || e.message)); }
+  return null;
 }
 // ---------- ключ для индексатора (GitHub Actions) ----------
 // Отдельный вход «Vinyl · индексатор»: его можно отключить, не трогая остальных. Старый при этом закрываем.
@@ -161,7 +191,7 @@ export async function indexerStatus() {
 export async function familyResetLink() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
   for (const a of r.authorizations || []) if (a.deviceModel === KEY_DM) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
-  store.del('fam_key');
+  store.del('fam_key'); store.del('fam_short');
 }
 async function ownLoginFromKey() {
   const tries = parseInt(store.get('fam_tries') || '0', 10);
@@ -592,6 +622,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_pending'); store.del('fam_tries');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('fam_pending'); store.del('fam_tries');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

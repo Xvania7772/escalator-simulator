@@ -27,4 +27,5 @@ jobs:
         if: ${{ env.TGCLOUD_TOKEN != '' }}
         run: |
           npm ci
-          npx tgcloud push tgcloud/handlers/message.js --force
+          npx tgcloud push tgcloud/schema.js tgcloud/handlers/message.js --force
+          npx tgcloud migrate --safe
