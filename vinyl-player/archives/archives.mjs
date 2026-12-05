@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseKey } from './index.mjs';
+import { runBackup } from './backup.mjs';
 
 const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
@@ -293,6 +294,10 @@ async function upload(al, srcId) {
   N.upMB += bytes / 1048576; N.upSec += (Date.now() - t0) / 1000; N.albums++;
 }
 
+// ---------- копия каналов — параллельно: пересылка почти всё время ждёт (пачка раз в 3 мин), скачиванию не мешает ----------
+const bkP = runBackup(tw, { minutes: Math.max(5, Math.floor((BUDGET - (Date.now() - T0)) / 60000)), limit: 0 })
+  .catch((e) => console.log('::warning::копия: ' + String(e.errorMessage || e.message).replace(/[^A-Za-zА-Яа-я_0-9 ]/g, '')));
+
 // ---------- основной цикл ----------
 fs.mkdirSync(WORK, { recursive: true });
 say('свободно на диске: ' + Math.round(+run('df', ['-B1', '--output=avail', WORK]).split('\n')[1] / 1073741824) + ' ГБ');
@@ -328,5 +333,6 @@ const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + '
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
   ', без обложки ' + (N.noCover || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
+await bkP;
 await bot.disconnect(); await tw.disconnect();
 process.exit(0);

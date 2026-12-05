@@ -496,7 +496,7 @@ async function main() {
   }
   // копия каналов: новые посты и следующая часть старых — в оставшееся время, но не больше BK_MINUTES (запуски идут раз в 3 часа)
   const left = Math.floor((BUDGET_MS - (Date.now() - T0)) / 60000) - 10;
-  const bkMin = Math.min(parseInt(process.env.BK_MINUTES || '130', 10), left);
+  const bkMin = Math.min(parseInt(process.env.BK_MINUTES || '160', 10), left);
   if (bkMin > 5 && process.env.BK_AFTER !== '0') {
     say('— копия');
     try { await runBackup(client, { minutes: bkMin, limit: 0 }); }

@@ -24,7 +24,9 @@ import { parseKey, decode, filesOf, SOURCES } from './index.mjs';
 let LIMIT = parseInt(process.env.BK_LIMIT || '0', 10) || Infinity;     // сообщений за запуск (0 — без предела)
 let BUDGET = parseInt(process.env.BK_MINUTES || '300', 10) * 60000;
 let PAUSE = parseInt(process.env.BK_PAUSE || '2000', 10);              // мс между запросами
-const MAX_WAIT = 300;                                                    // FLOOD_WAIT длиннее — заканчиваем запуск
+// Пилот: ~2000 сообщений за 6 мин — и Telegram попросил ждать 54 мин. Поэтому после первого долгого ожидания
+// идём ровно: пачка из 100 раз в 3 мин (~2000 в час). Ждём и долгие FLOOD_WAIT (до часа), если укладываемся во время запуска.
+const MAX_WAIT = 3700, CALM = 180000;
 const SAVE_MS = 15 * 60000;
 const TITLE = 'Vinyl · копия', SVC_TITLE = 'Vinyl · каталог';
 const ORDER = ['m', 'h', 'c'];                                           // маленькие первыми
@@ -100,7 +102,9 @@ async function peerOf(s) {
 // ---------- пересылка ----------
 const errOf = (e) => e.errorMessage || e.message || String(e);
 // пачка → Map(id источника → id копии) | 'gone' (все пропали) | null (стоп)
+const left = () => BUDGET - (Date.now() - T0);
 async function forward(from, ids) {
+  let busy = 0;
   for (;;) {
     const rnd = ids.map(() => generateRandomLong());
     try {
@@ -115,9 +119,14 @@ async function forward(from, ids) {
       const fw = /FLOOD_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       if (fw) {
         const s = +fw[1]; N.flood++; N.maxWait = Math.max(N.maxWait, s);
-        if (s > MAX_WAIT) { stopAll = 'FLOOD_WAIT ' + s + ' с'; return null; }
-        N.floodSec += s; PAUSE = Math.min(Math.round(PAUSE * 1.5), 20000);
+        if (s > Math.min(MAX_WAIT, left() / 1000 - 30)) { stopAll = 'FLOOD_WAIT ' + s + ' с'; return null; }
+        N.floodSec += s; PAUSE = s > 60 ? Math.max(PAUSE, CALM) : Math.min(Math.round(PAUSE * 1.5), CALM);
+        say('копия: Telegram просит подождать ' + s + ' с, дальше пауза ' + Math.round(PAUSE / 1000) + ' с');
         await sleep((s + 1) * 1000); continue;
+      }
+      // временные сбои Telegram: повтор (если пересылка всё же прошла, лишнее уберёт reconcile в следующий запуск)
+      if (/WORKER_BUSY|RPC_CALL_FAIL|RPC_MCGET_FAIL|INTERNAL|TIMEOUT|Timeout|timed out|Not connected|disconnect/i.test(m) && ++busy <= 5) {
+        N.retry = (N.retry || 0) + 1; await sleep(10000 * busy); continue;
       }
       if (/PEER_FLOOD|USER_RESTRICTED|USER_BANNED/.test(m)) { stopAll = m; return null; }
       if (/FORWARDS_RESTRICTED|NOFORWARDS/.test(m)) throw new Error('пересылка из источника запрещена');
@@ -166,6 +175,7 @@ async function runSource(s, all) {
   if (!todo.length) return;
   const from = await peerOf(s);
   let lastSave = Date.now(), dirty = false, n0 = map.size;
+  try {
   // пересылаем по возрастанию внутри пачки — в копии альбом идёт в том же порядке, что в канале (обложка, потом треки)
   for (let i = 0; i < todo.length; i += 100) {
     if (stopAll || N.sent >= LIMIT || Date.now() - T0 > BUDGET) break;
@@ -180,14 +190,42 @@ async function runSource(s, all) {
     dirty = true;
     if (N.calls % 50 === 0) say(s.src + ': переслано ' + (map.size - n0) + ', пауза ' + PAUSE + ' мс, FLOOD ' + N.flood);
     if (Date.now() - lastSave > SAVE_MS) { old = await saveMap(s, map, gone, old); lastSave = Date.now(); dirty = false; }
-    await sleep(PAUSE);
+    await sleep(Math.max(0, Math.min(PAUSE, left())));
   }
-  if (dirty) await saveMap(s, map, gone, old);
+  } finally { if (dirty) await saveMap(s, map, gone, old); } // и при ошибке: пересланное не должно потеряться
   const line = s.src + ': в копии ' + map.size + ' из ' + ids.size + ' (за запуск +' + (map.size - n0) + ', пропали в источнике ' + gone.size + ')';
   say(line); summary(line);
 }
 
-const STOP_KIND = 'bk:stop';
+const STOP_KIND = 'bk:stop', CHK_KIND = 'bk:chk';
+// Посты копии без соответствия (запуск оборвался между пересылкой и сохранением) — удаляем: их перешлём заново.
+// Проверяем только то, что новее метки bk:chk (до неё всё уже сверено).
+async function reconcile(all) {
+  const chk = (all[CHK_KIND] || [])[0];
+  const upto = chk ? chk.meta.upto || 0 : 0;
+  const mapped = new Set();
+  for (const src of ORDER) { const f = (all['bk:' + src] || [])[0]; if (f) for (const v of decodeMap(await tw.downloadMedia(f.msg, {})).map.values()) mapped.add(v); }
+  const extra = [];
+  let off = 0;
+  for (;;) {
+    const r = await tw.invoke(new Api.messages.GetHistory({ peer: copy, offsetId: off, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: upto, hash: BigInt(0) }));
+    const ms = r.messages || [];
+    if (!ms.length) break;
+    for (const m of ms) if (m.className === 'Message' && !mapped.has(m.id)) extra.push(m.id);
+    off = Math.min(...ms.map((m) => m.id));
+    await sleep(500);
+  }
+  for (let i = 0; i < extra.length; i += 100) await tw.invoke(new Api.channels.DeleteMessages({ channel: copy, id: extra.slice(i, i + 100) }));
+  say('копия: сверено после метки, лишних удалено ' + extra.length);
+}
+async function saveChk() {
+  const r = await tw.invoke(new Api.messages.GetHistory({ peer: copy, offsetId: 0, offsetDate: 0, addOffset: 0, limit: 1, maxId: 0, minId: 0, hash: BigInt(0) }));
+  const top = (r.messages || [])[0] ? r.messages[0].id : 0;
+  const old = (await listSvc())[CHK_KIND] || [];
+  const buf = Buffer.from(String(top));
+  await tw.sendFile(svc, { file: new CustomFile('bk-chk.txt', buf.length, '', buf), caption: JSON.stringify({ kind: CHK_KIND, v: 1, upto: top }), forceDocument: true, silent: true });
+  if (old.length) await tw.deleteMessages(svc, old.map((f) => f.msg.id), { revoke: true });
+}
 // tw — уже подключённый клиент твинка. create — создать канал копии, если его нет (только отдельный запуск).
 export async function runBackup(client, { minutes, limit, create = false } = {}) {
   tw = client; T0 = Date.now(); stopAll = '';
@@ -199,17 +237,20 @@ export async function runBackup(client, { minutes, limit, create = false } = {})
 async function backupAll(create, minutes, limit) {
   if (minutes != null) BUDGET = minutes * 60000;
   if (limit != null) LIMIT = limit || Infinity;
-  Object.assign(N, { sent: 0, calls: 0, gone: 0, flood: 0, floodSec: 0, maxWait: 0 });
+  Object.assign(N, { sent: 0, calls: 0, gone: 0, flood: 0, floodSec: 0, maxWait: 0, retry: 0 });
   if (!(await channels(create))) { say('копия: канала ещё нет — пропускаю'); return; }
-  if ((await listSvc())[STOP_KIND]) { console.log('::warning::Копия остановлена: Telegram ограничивал аккаунт (метка bk:stop в «Vinyl · каталог»)'); return; }
+  const all0 = await listSvc();
+  if (all0[STOP_KIND]) { console.log('::warning::Копия остановлена: Telegram ограничивал аккаунт (метка bk:stop в «Vinyl · каталог»)'); return; }
+  try { await reconcile(all0); } catch (e) { say('копия: сверка не удалась (' + errOf(e).replace(/[^A-Z_0-9 ]/g, '') + ') — пропускаю запуск'); return; }
   for (const src of ORDER) {
     if (stopAll || N.sent >= LIMIT || Date.now() - T0 > BUDGET) break;
     const s = SOURCES.find((x) => x.src === src);
     try { await runSource(s, await listSvc()); }
     catch (e) { console.log('::warning::' + src + ': ' + errOf(e)); }
   }
+  try { await saveChk(); } catch (e) { say('копия: метка не сохранена'); }
   const min = Math.round((Date.now() - T0) / 60000);
-  const line = 'Копия: переслано ' + N.sent + ' за ' + N.calls + ' запросов, ' + min + ' мин (' + Math.round(N.sent / Math.max(1, min)) + '/мин); FLOOD ' + N.flood + ' раз, ждали ' + N.floodSec + ' с, самый долгий ' + N.maxWait + ' с; пауза в конце ' + PAUSE + ' мс' + (stopAll ? '; ОСТАНОВЛЕНО: ' + stopAll.replace(/[^A-Z_0-9 с]/g, '') : '');
+  const line = 'Копия: переслано ' + N.sent + ' за ' + N.calls + ' запросов, ' + min + ' мин (' + Math.round(N.sent / Math.max(1, min)) + '/мин); FLOOD ' + N.flood + ' раз, ждали ' + N.floodSec + ' с, самый долгий ' + N.maxWait + ' с; повторов после сбоев ' + (N.retry || 0) + '; пауза в конце ' + PAUSE + ' мс' + (stopAll ? '; ОСТАНОВЛЕНО: ' + stopAll.replace(/[^A-Z_0-9 с]/g, '') : '');
   say(line); summary(line);
   if (/PEER_FLOOD|RESTRICTED|BANNED/.test(stopAll)) {
     console.log('::warning::Telegram ограничил пересылку — копия остановлена до ручной проверки');
