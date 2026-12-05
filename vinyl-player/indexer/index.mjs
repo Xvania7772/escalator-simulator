@@ -37,10 +37,12 @@ const DELTA_MAX = 15000;              // столько треков в доба
 const BASE_MAX_AGE = 30 * 86400;      // и раз в месяц — тоже
 const GONE_MAX = 20000;               // столько удалённых в добавке — тоже пересобрать base
 // Проверка удалённых идёт от того же аккаунта, что слушают родные, — поэтому медленно (2 запроса в секунду
-// давали FLOOD плееру): ~1 запрос в 2 с, 15 мин за запуск; при первом же FLOOD проверка останавливается до следующего раза.
-const SWEEP_MS = (parseInt(process.env.SWEEP_MINUTES || '15', 10)) * 60000;
+// давали FLOOD плееру): ~1 запрос в секунду, до 30 мин за запуск; при первом же FLOOD проверка останавливается до следующего раза.
+// И только ночью (по UTC 21–04, у семьи 23–06/07), когда никто не слушает: днём — только новые посты.
+const SWEEP_MS = (parseInt(process.env.SWEEP_MINUTES || '30', 10)) * 60000;
+const nightNow = () => { const h = new Date().getUTCHours(); return h >= 21 || h < 4; };
 const SWEEP_RECENT = 5000;            // самые свежие записи проверяем каждый раз: перезаливают чаще всего их
-const SWEEP_PAUSE_MS = 2000;
+const SWEEP_PAUSE_MS = 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const notice = (m) => { console.log('::notice::' + m); summary(m); };
@@ -308,7 +310,10 @@ async function update(files) {
   const ids = [...new Set([...delta.A, ...delta.P, ...base.A, ...base.P].map((r) => r[0]))].filter((id) => !known.has(id)).sort((a, b) => b - a);
   const stF = files.sweep && files.sweep[0];
   const cursor0 = stF ? (stF.meta.cursor || 0) : 0;
-  const sw = await sweep(ids, cursor0, checkGone);
+  const sw = nightNow() || process.env.SWEEP_ANYTIME === '1'
+    ? await sweep(ids, cursor0, checkGone)
+    : { gone: new Set(), checked: 0, cursor: cursor0, wrapped: false, stopped: false };
+  if (!sw.checked && !sw.stopped) say('проверка удалённых — ночью, сейчас пропускаю');
   say('проверено постов: ' + sw.checked + ' из ' + ids.length + ', удалены: ' + sw.gone.size + (sw.wrapped ? ' (круг пройден)' : '') + (sw.stopped ? ' (остановлено: FLOOD)' : ''));
   if (sw.checked >= 1000 && sw.gone.size > sw.checked * 0.3) {
     console.log('::warning::Подозрительно много удалённых (' + sw.gone.size + ' из ' + sw.checked + ') — не применяю, проверю в следующий раз');
@@ -320,10 +325,11 @@ async function update(files) {
     changed = true;
   }
   // место проверки сохраняем отдельным маленьким файлом — телефоны его не скачивают
-  const st = { ...emptyIndex(), done: true, cursor: sw.cursor, built: Math.floor(Date.now() / 1000) };
-  const stMsg = await put('sweep', st);
-  await drop(files.sweep);
-  void stMsg;
+  if (sw.checked) {
+    const st = { ...emptyIndex(), done: true, cursor: sw.cursor, built: Math.floor(Date.now() / 1000) };
+    await put('sweep', st);
+    await drop(files.sweep);
+  }
 
   if (!changed) { notice('Новых постов нет, удалённых не найдено (проверено ' + sw.checked + ')'); return; }
   delta.done = true; delta.built = Math.floor(Date.now() / 1000);
