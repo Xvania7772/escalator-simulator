@@ -5,18 +5,16 @@
 // Если телефон так не умеет — плеер играет по-старому (ждёт полный файл).
 
 // ---------- CRC FLAC ----------
-const CRC8 = new Uint8Array(256), CRC16 = new Uint16Array(256);
+const CRC8 = new Uint8Array(256);
 for (let i = 0; i < 256; i++) {
   let c = i;
   for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff;
   CRC8[i] = c;
-  let d = i << 8;
-  for (let k = 0; k < 8; k++) d = d & 0x8000 ? ((d << 1) ^ 0x8005) & 0xffff : (d << 1) & 0xffff;
-  CRC16[i] = d;
 }
 
 // Заголовок кадра FLAC в позиции i: размер блока (в сэмплах) или 0, если это не заголовок. -1 — мало данных.
-function frameHeader(b, i, end, info) {
+// want — номер кадра (или первого сэмпла, у переменного блока), который должен тут стоять; -1 — не проверять
+function frameHeader(b, i, end, info, want = -1) {
   if (i + 16 > end) return -1;
   if (b[i] !== 0xff || (b[i + 1] & 0xfe) !== 0xf8) return 0;
   const bs = b[i + 2] >> 4, sr = b[i + 2] & 15, ch = b[i + 3] >> 4, ss = (b[i + 3] >> 1) & 7;
@@ -25,7 +23,9 @@ function frameHeader(b, i, end, info) {
   const n = c < 0x80 ? 1 : (c & 0xe0) === 0xc0 ? 2 : (c & 0xf0) === 0xe0 ? 3 : (c & 0xf8) === 0xf0 ? 4 : (c & 0xfc) === 0xf8 ? 5 : (c & 0xfe) === 0xfc ? 6 : c === 0xfe ? 7 : 0;
   if (!n) return 0;
   let p = i + 4 + 1;
-  for (let k = 1; k < n; k++, p++) if ((b[p] & 0xc0) !== 0x80) return 0;
+  let num = c & [0, 0x7f, 0x1f, 0x0f, 0x07, 0x03, 0x01, 0][n];
+  for (let k = 1; k < n; k++, p++) { if ((b[p] & 0xc0) !== 0x80) return 0; num = num * 64 + (b[p] & 0x3f); }
+  if (want >= 0 && num !== want) return 0;
   let size;
   if (bs === 1) size = 192;
   else if (bs <= 5) size = 576 << (bs - 2);
@@ -43,10 +43,11 @@ function frameHeader(b, i, end, info) {
   return size;
 }
 
-// Нарезка FLAC на кадры по мере скачивания. Граница кадра — там, где сходится CRC-16 предыдущего кадра
-// и начинается правильный заголовок следующего: ложные срабатывания практически исключены.
+// Нарезка FLAC на кадры по мере скачивания. Граница кадра — следующий правильный заголовок: синхрокод,
+// CRC-8 заголовка, число каналов и номер кадра ровно следующий по порядку — ложные срабатывания практически исключены.
+// Ищем только байты 0xFF (встроенный indexOf), а не считаем CRC по каждому байту: на iPhone это не тормозит интерфейс.
 export class FlacFrames {
-  constructor() { this.info = null; this.frames = []; this.fs = -1; this.scan = 0; this.crc = 0; this.ts = 0; this.lastZero = -1; this.fin = false; }
+  constructor() { this.info = null; this.frames = []; this.fs = -1; this.scan = 0; this.ts = 0; this.fin = false; this.vbs = false; }
   // b — весь файл (скачано подряд до end), final — файл докачан
   feed(b, end, final) {
     if (this.fin) return;
@@ -54,25 +55,21 @@ export class FlacFrames {
       if (final) throw new Error('не FLAC');
       return;
     }
-    let i = this.scan, crc = this.crc;
-    const fs = () => this.fs;
+    const v = b.subarray(0, end);
+    let i = Math.max(this.scan, this.fs + 2);
     for (;;) {
-      if (i >= end) break;
-      if (crc === 0 && i > fs() + 2) {
-        this.lastZero = i;
-        if (b[i] === 0xff) {
-          const h = frameHeader(b, i, end, this.info);
-          if (h < 0 && !final) break;
-          if (h > 0) { this.push(this.fs, i); this.fs = i; this.curBlock = h; }
-        }
-      }
-      crc = ((crc << 8) & 0xffff) ^ CRC16[(crc >> 8) ^ b[i]];
-      i++;
+      const j = v.indexOf(0xff, i);
+      if (j < 0) { i = end; break; }
+      const want = this.vbs ? this.ts + this.curBlock : this.frames.length + 1;
+      const h = frameHeader(b, j, end, this.info, want);
+      if (h < 0) { if (!final) { i = j; break; } i = j + 1; continue; }
+      if (h > 0) { this.push(this.fs, j); this.fs = j; this.curBlock = h; i = j + 2; } else i = j + 1;
     }
-    this.scan = i; this.crc = crc;
+    this.scan = i;
     if (final && i >= end) {
-      // последний кадр; хвост после него (теги ID3v1 и т. п.) отбрасываем
-      const e = crc === 0 ? end : this.lastZero > this.fs ? this.lastZero : end;
+      // последний кадр; теги в конце файла (ID3v1) отбрасываем
+      let e = end;
+      if (e - 128 > this.fs && b[e - 128] === 0x54 && b[e - 127] === 0x41 && b[e - 126] === 0x47) e -= 128;
       if (e > this.fs) this.push(this.fs, e);
       this.fin = true;
     }
@@ -109,10 +106,10 @@ export class FlacFrames {
     const maxBlock = (si[2] << 8) | si[3];
     if (!rate) throw new Error('частота 0');
     this.info = { si, rate, channels, bps, total, maxBlock };
-    const h = frameHeader(b, p, end, this.info);
+    const h = frameHeader(b, p, end, this.info, 0);
     if (h < 0) { this.info = null; return false; }
     if (!h) throw new Error('нет первого кадра');
-    this.fs = p; this.scan = p; this.crc = 0; this.curBlock = h;
+    this.fs = p; this.scan = p + 2; this.curBlock = h; this.vbs = !!(b[p + 1] & 1);
     return true;
   }
 }
@@ -206,13 +203,15 @@ export const streamKind = () => (window.ManagedMediaSource ? 'ManagedMediaSource
 // ---------- поток ----------
 const START_SEC = 3; // играть, когда впереди есть столько секунд звука
 const BATCH = 768 * 1024;
+// сколько секунд вперёд телефон даёт держать в буфере (узнаём по первой нехватке и помним до перезапуска)
+let learnedAhead = Infinity;
 export function createStream(audio, log) {
   const MMS = window.ManagedMediaSource;
   const MS = MMS || window.MediaSource;
   const ms = new MS();
   const ff = new FlacFrames();
   let sb = null, buf = null, avail = 0, final = false, dead = false, initDone = false, durSet = false;
-  let appendedTo = 0, seq = 1, ahead = Infinity, eos = false, readyRes, failRes, readyDone = false;
+  let appendedTo = 0, seq = 1, ahead = learnedAhead, eos = false, readyRes, failRes, readyDone = false;
   const s = {};
   s.ready = new Promise((r) => { readyRes = r; });
   s.failed = new Promise((r) => { failRes = r; });
@@ -287,7 +286,7 @@ export function createStream(audio, log) {
       if (e && e.name === 'QuotaExceededError') {
         // память буфера кончилась: убираем сыгранное, вперёд держим меньше
         const t = audio.currentTime;
-        ahead = Math.max(30, Math.min(ahead, 120) / 2);
+        ahead = learnedAhead = Math.max(30, Math.min(ahead, 120) / 2);
         log('поток: буфер полон, держу вперёд ' + ahead + ' с');
         try { if (t > 15) { sb.remove(0, t - 10); return; } } catch (e2) {}
         setTimeout(pump, 2000);
