@@ -5,7 +5,7 @@ import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, h
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
@@ -259,15 +259,17 @@ const VIEWS = {
     const fresh = newAlbums(20);
     const forgot = ready ? forgotten() : [];
     const myArtists = ready ? myTopArtists(15) : [];
+    const pop = own ? [] : popularTracks();
     return h('div', { class: 'view' },
       header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
       h('div', { class: 'cards' },
         card('Моя волна', own ? 'ваше + немного нового · бесконечно' : 'под ваш вкус · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
-        card(own ? 'Моя музыка' : 'Музыка семьи', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: own ? 'Моя музыка' : 'Музыка семьи' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
+        own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24))
+          : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
       mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
-      moods.length ? section(own ? 'Ваши подборки' : 'Подборки семьи', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
+      own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
       gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,

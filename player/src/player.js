@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
-import { resolveMix, filterTracks } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks } from './mixes.js';
 import * as off from './offline.js';
 
 let B = null;
@@ -60,6 +60,7 @@ export function ctxList(desc) {
     case 'playlist': { const p = lib.playlists.find((z) => z.id === desc.id); return p ? p.tracks.map(trackByKey).filter(Boolean) : []; }
     case 'offline': return off.cachedKeys().map(trackByKey).filter(Boolean);
     case 'genre': { const g = C.genres.get(desc.id); return g ? g.albums.flatMap((a) => a.tracks) : []; }
+    case 'popular': return popularTracks();
     case 'filter': {
       // огромный результат (весь канал) — случайные 20 тыс.: выбор следующего трека проходит весь список, на iPhone это заметно
       let l; try { l = filterTracks(JSON.parse(desc.id)); } catch (e) { return []; }

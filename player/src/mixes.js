@@ -256,3 +256,24 @@ export function filterTitle(f) {
   if (f.fresh) parts.push('новое');
   return parts.join(' · ') || 'Вся музыка';
 }
+
+// ---------- «Популярное» (главная у родственников вместо музыки и подборок группы) ----------
+// Общей статистики прослушиваний нет, просмотров постов в каталоге тоже. Мерило популярности — канал:
+// чем больше у исполнителя альбомов в канале, тем чаще его выкладывают. Берём 200 таких, до 40 треков у каждого.
+let popKey = '', popList = [];
+export function popularTracks() {
+  if (popKey === String(C.version)) return popList;
+  const ars = [...C.artists.values()]
+    .filter((a) => a.albums.length && !/^(va|various|сборник)/.test(a.an))
+    .map((a) => [a, a.albums.filter((al) => al.src === 'c').length])
+    .filter((x) => x[1] > 0)
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 200);
+  const out = [];
+  for (const [a] of ars) {
+    let n = 0;
+    for (const t of a.tracks) { if (t.src === 'c' && t.pa === a.an) { out.push(t); if (++n >= 40) break; } }
+  }
+  popKey = String(C.version); popList = out;
+  return out;
+}
