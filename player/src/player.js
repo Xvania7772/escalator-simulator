@@ -71,12 +71,13 @@ export function artistTracks(a) {
 // Вес трека: 1/√(число треков артиста) — чтобы большой артист не забивал эфир,
 // ×1.8 за лайк, ÷(1+пропуски), ×1.25 если ни разу не дослушан.
 // Нельзя: треки из недавней истории, тот же артист, что в последних K треках.
-function pick(list) {
+// strict — только без повторов (иначе null); K — сколько последних артистов не повторять (по умолчанию — по этому списку)
+function pick(list, { strict = false, K: Kc } = {}) {
   if (!list.length) return null;
   const cnt = new Map();
   for (const t of list) cnt.set(t.pa, (cnt.get(t.pa) || 0) + 1);
   const nArt = cnt.size;
-  const K = Math.min(4, nArt - 1);
+  const K = Kc !== undefined ? Kc : Math.min(4, nArt - 1);
   const qKeys = P.queue.map((x) => x.t.key);
   const avoidN = Math.min(Math.floor(list.length * 0.85), 800);
   const recentKeys = new Set(qKeys.concat(hist).slice(-avoidN));
@@ -97,7 +98,7 @@ function pick(list) {
       if (!plays[t.key]) w *= 1.25;
       cand.push(t); ws.push(w); sum += w;
     }
-    if (!cand.length) continue;
+    if (!cand.length) { if (strict) return null; continue; }
     let r = Math.random() * sum;
     for (let i = 0; i < cand.length; i++) { r -= ws[i]; if (r <= 0) return cand[i]; }
     return cand[cand.length - 1];
@@ -105,12 +106,26 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+// Подборка из частей («ваше», «похожее», «новое»…): часть выбираем по долям.
+// Правило «не тот же артист, что недавно» — по всей подборке: если в выбранной части только недавние артисты
+// (например, человек пока слушал одного исполнителя), берём из другой части, а не ставим его подряд.
+function mixK() {
+  const c = P.ctx;
+  if (!c) return 4;
+  if (c._k === undefined) { const s = new Set(); for (const t of c.list) { s.add(t.pa); if (s.size > 5) break; } c._k = Math.min(4, s.size - 1); }
+  return c._k;
+}
 function pickParts(parts) {
-  let r = Math.random(), sum = 0;
   const live = parts.filter((x) => x.list.length);
+  if (!live.length) return null;
   const tot = live.reduce((a, x) => a + x.p, 0);
-  for (const x of live) { sum += x.p / tot; if (r <= sum) { const t = pick(x.list); if (t) return t; } }
-  return pick(live.length ? live[0].list : []);
+  let r = Math.random(), sum = 0, first = live[live.length - 1];
+  for (const x of live) { sum += x.p / tot; if (r <= sum) { first = x; break; } }
+  const order = [first, ...live.filter((x) => x !== first)];
+  const K = mixK();
+  for (const x of order) { const t = pick(x.list, { strict: true, K }); if (t) return t; }
+  for (const x of order) { const t = pick(x.list, { K }); if (t) return t; }
+  return null;
 }
 function ensureAhead() {
   if (!P.ctx) return;

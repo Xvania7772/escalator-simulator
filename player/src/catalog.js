@@ -360,7 +360,7 @@ export function rebuild(background = false) {
         if (!again) break;
         bg = againBg;
       }
-    } catch (e) { log('сборка каталога: ' + e.message); }
+    } catch (e) { dirty = true; log('ОШИБКА сборки каталога: ' + e.message); } // dirty — чтобы следующая попытка собрала заново
     finally { building = null; }
   })();
   return building;
