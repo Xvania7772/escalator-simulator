@@ -10,10 +10,37 @@ export function log(m) {
   const s = ((performance.now() - t0) / 1000).toFixed(1).padStart(6) + ' с' + (document.hidden ? ' [фон]' : '      ') + ' ' + m;
   lines.push(s);
   if (lines.length > 600) lines.splice(0, 100);
-  if (logEl) { logEl.textContent = lines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  sessSoon();
+  if (logEl) { logEl.textContent = logText(); logEl.scrollTop = logEl.scrollHeight; }
 }
-export function attachLog(el) { logEl = el; el.textContent = lines.join('\n'); }
-export function logText() { return lines.join('\n'); }
+export function attachLog(el) { logEl = el; el.textContent = logText(); }
+export function logText() { return (prevLog ? '--- лог прошлого запуска (оборвался) ---\n' + prevLog + '\n--- текущий запуск ---\n' : '') + lines.join('\n'); }
+
+// ---------- «чёрный ящик» ----------
+// Если iOS убивает страницу (обычно — нехватка памяти), JS не успевает ничего сказать.
+// Поэтому храним хвост лога и текущий экран в localStorage; при следующем запуске видно, где оборвалось.
+// open=true — страница была на экране; при уходе в фон / закрытии ставим false (это не сбой).
+let sess = { open: true, view: '', t: 0 }, sessT = null, prevLog = '';
+function sessSave() {
+  clearTimeout(sessT); sessT = null;
+  sess.t = Date.now();
+  try { localStorage.setItem('sess', JSON.stringify(sess)); localStorage.setItem('sesslog', lines.slice(-80).join('\n')); } catch (e) {}
+}
+function sessSoon() { if (!sessT) sessT = setTimeout(sessSave, 3000); }
+// экран, который сейчас открывается: пишем сразу — если на нём упадёт, будем знать где
+export function crumb(view) { sess.view = view; sessSave(); }
+try {
+  const p = JSON.parse(localStorage.getItem('sess') || 'null');
+  if (p && p.open) {
+    prevLog = localStorage.getItem('sesslog') || '';
+    const ago = Math.round((Date.now() - p.t) / 60000);
+    setTimeout(() => log('⚠ прошлый запуск оборвался внезапно (' + (ago < 1 ? 'только что' : ago + ' мин назад') + ', экран: ' + (p.view || '?') + ') — похоже, iOS закрыл плеер; лог того запуска — в начале'), 0);
+  }
+} catch (e) {}
+document.addEventListener('visibilitychange', () => { sess.open = !document.hidden; sessSave(); });
+window.addEventListener('pagehide', () => { sess.open = false; sessSave(); });
+sess.open = !document.hidden;
+sessSave();
 
 // ---------- кто открыл приложение ----------
 // У каждого члена семьи свой Telegram — свои лайки, плейлисты, история

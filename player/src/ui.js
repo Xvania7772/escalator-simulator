@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
-import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic } from './util.js';
+import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
@@ -65,6 +65,9 @@ let tab = 'home';
 let viewsEl;
 const top = () => stacks[tab][stacks[tab].length - 1];
 export function go(v, args) {
+  // уходим со страницы поиска — убираем клавиатуру заранее, а не во время перерисовки
+  const ae = document.activeElement;
+  if (ae && ae.blur && ae !== document.body) ae.blur();
   top().scroll = viewsEl.scrollTop;
   stacks[tab].push({ v, args: args || {} });
   closeFull();
@@ -90,7 +93,16 @@ function switchTab(t) {
 }
 function render(restore) {
   const s = top();
-  const el = (VIEWS[s.v] || VIEWS.home)(s.args || {}, s);
+  crumb(s.v + (s.args && (s.args.an || s.args.key || s.args.id) ? ' ' + (s.args.an || s.args.key || s.args.id) : ''));
+  let el;
+  try { el = (VIEWS[s.v] || VIEWS.home)(s.args || {}, s); }
+  catch (e) {
+    // экран не собрался — показываем, что случилось, вместо пустоты
+    log('ОШИБКА экрана ' + s.v + ': ' + (e && e.message) + (e && e.stack ? ' @ ' + String(e.stack).split('\n').slice(0, 2).join(' ') : ''));
+    el = h('div', { class: 'view' }, h('div', { class: 'hdr' }, h('div', { class: 'hdr-t' }, h('h1', null, 'Не открылось'))),
+      h('p', { class: 'sub' }, 'Ошибка: ' + (e && e.message) + '. Подробности — в ⚙ → лог.'),
+      h('button', { class: 'btn', onclick: () => back() }, 'Назад'));
+  }
   viewsEl.replaceChildren(el);
   if (restore) viewsEl.scrollTop = s.scroll || 0;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
@@ -579,16 +591,17 @@ function runSearch() {
     serverBox);
   // Пока канал не проиндексирован целиком — дополнительно ищем на сервере Telegram
   if (!channelComplete() && q.length >= 2) {
-    const fill = () => {
+    // (не называть fill: перекроет общую fill() и уйдёт в бесконечную рекурсию — так iOS ронял плеер)
+    const showExtra = () => {
       const local = new Set(r.tracks.map((t) => t.key));
       const extra = serverRes.filter((t) => !local.has(t.key));
       fill(serverBox, extra.length ? section('Ещё в канале', trackList(extra, { type: 'list', title: 'Поиск: ' + q, list: extra }, { limit: 60 })) : null);
     };
-    if (serverQ === q && serverRes) fill();
+    if (serverQ === q && serverRes) showExtra();
     else {
       clearTimeout(serverTimer);
       serverTimer = setTimeout(async () => {
-        try { const res = await searchServer(q); if (searchInput.value.trim() !== q) return; serverQ = q; serverRes = res; fill(); }
+        try { const res = await searchServer(q); if (searchInput.value.trim() !== q) return; serverQ = q; serverRes = res; showExtra(); }
         catch (e) { log('поиск в канале: ' + (e.errorMessage || e.message)); }
       }, 450);
     }
@@ -797,5 +810,21 @@ export function startUI(b) {
   let lastMark = null;
   onPlayer(() => { renderMini(); renderFull(); const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); } });
   audio.addEventListener('timeupdate', tick);
+  // iOS: после того как клавиатура спряталась, страница иногда остаётся сдвинутой или не перерисованной
+  // (виден пустой экран) — возвращаем на место и заставляем перерисовать
+  if (window.visualViewport) {
+    let vh = window.visualViewport.height;
+    window.visualViewport.addEventListener('resize', () => {
+      const nh = window.visualViewport.height;
+      if (nh > vh + 80) {
+        setTimeout(() => {
+          window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+          const app = $('app'); app.style.transform = 'translateZ(0)';
+          requestAnimationFrame(() => { app.style.transform = ''; });
+        }, 60);
+      }
+      vh = nh;
+    });
+  }
   render();
 }
