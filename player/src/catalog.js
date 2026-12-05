@@ -6,11 +6,12 @@ let B = null; // бэкенд (tg или mock)
 export function setBackend(b) { B = b; }
 
 // ---------- сырые данные ----------
-// g — группа «Моя музыка», c — канал clubfanlossless, m — канал musicbox161, h — чат обсуждений clubfanlossless
+// g — группа «Моя музыка», c — канал clubfanlossless, m — канал musicbox161, h — чат обсуждений clubfanlossless,
+// a — закрытый канал «Vinyl · архивы» (распакованные архивы из чата; заливает бот в GitHub Actions)
 // (m и h — только из каталога индексатора; в h — только lossless, без альбомов)
-const SRCS = ['g', 'c', 'm', 'h'];
+const SRCS = ['g', 'c', 'm', 'h', 'a'];
 const raw = Object.fromEntries(SRCS.map((s) => [s, { audio: new Map(), photo: new Map() }]));
-const IDX_NAME = { c: 'каталог канала', m: 'каталог MusicBox', h: 'каталог чата' };
+const IDX_NAME = { c: 'каталог канала', m: 'каталог MusicBox', h: 'каталог чата', a: 'каталог архивов' };
 const meta = {}; // 'g:audio' -> {top,bottom,done,total}
 let topicList = [];
 
@@ -41,14 +42,14 @@ export async function loadLocal() {
     await idxLoading;
   }
   await rebuild();
-  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ' треков');
+  log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ', архивы ' + raw.a.audio.size + ' треков');
 }
 
 // ---------- готовый каталог всего канала (его собирает индексатор и кладёт в «Vinyl · каталог») ----------
 // В памяти телефона храним сжатые файлы (base — весь канал, delta — новое), при запуске читаем их потоком.
 // Источников три, у каждого свои файлы: clubfanlossless — base/delta (как было), musicbox161 — m:base/m:delta,
 // чат обсуждений — h:base/h:delta.
-const IDX = [['c', ''], ['m', 'm:'], ['h', 'h:']];
+const IDX = [['c', ''], ['m', 'm:'], ['h', 'h:'], ['a', 'a:']];
 const SLOTS = IDX.flatMap(([src, pre]) => ['base', 'delta'].map((k) => ({ src, name: pre + k })));
 let cidx = null;            // {base: {id, top, built, nA}, delta: {...}, 'm:base': {...}, 'm:delta': {...}} — какие файлы уже скачаны
 let idxLoading = null;
@@ -277,7 +278,7 @@ export const catalogBuilt = () => (cidx ? Math.max((cidx.base && cidx.base.built
 export function indexStats() {
   const M = meta['c:hist'] || {};
   return {
-    g: raw.g.audio.size, c: raw.c.audio.size, m: raw.m.audio.size, h: raw.h.audio.size, hNew: C.tracks.reduce((n, t) => n + (t.src === 'h'), 0), cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
+    g: raw.g.audio.size, c: raw.c.audio.size, m: raw.m.audio.size, h: raw.h.audio.size, a: raw.a.audio.size, aNew: C.tracks.reduce((n, t) => n + (t.src === 'a'), 0), hNew: C.tracks.reduce((n, t) => n + (t.src === 'h'), 0), cPct: M.total ? Math.round(((M.seen || 0) / M.total) * 100) : 0,
     cDone: channelIndexed(), cSeen: (meta['c:hist'] || {}).seen || 0, cTotal: (meta['c:hist'] || {}).total || 0, albums: C.albums.size, artists: C.artists.size,
   };
 }

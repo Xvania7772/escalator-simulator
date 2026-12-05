@@ -37,8 +37,10 @@ export const SOURCES = [
   { src: 'm', channel: 'musicbox161', pre: 'm:' },
   { src: 'c', channel: 'clubfanlossless', pre: '' },
   { src: 'h', channel: 'clubfanlossless', chat: true, pre: 'h:', maxMin: 150 },
+  // закрытый канал с распакованными архивами из чата (их заливает бот: vinyl-player/archives) — ищется по названию
+  { src: 'a', title: 'Vinyl · архивы', pre: 'a:', maxMin: 60 },
 ];
-const srcName = (s) => s.channel + (s.chat ? ' (чат)' : '');
+const srcName = (s) => (s.title ? 'архивы' : s.channel + (s.chat ? ' (чат)' : ''));
 let SRC = SOURCES[1]; // канал, который обрабатывается сейчас
 let SRC_END = 0;      // до какого времени работаем с текущим источником
 const overBudget = () => Date.now() > SRC_END;
@@ -133,7 +135,7 @@ export function chatAudioRow(m, linkedId) {
   return row;
 }
 
-export function emptyIndex() { return { v: FORMAT, src: SRC.channel + (SRC.chat ? '#chat' : ''), top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
+export function emptyIndex() { return { v: FORMAT, src: SRC.title ? 'archives' : SRC.channel + (SRC.chat ? '#chat' : ''), top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
 // убрать удалённые посты из записей
 export function dropGone(idx, gone) {
   if (!gone.size) return idx;
@@ -460,7 +462,11 @@ async function linkedChat(channel) {
 }
 
 async function runSource(all) {
-  chan = SRC.chat ? await linkedChat(SRC.channel) : await client.getInputEntity(SRC.channel);
+  if (SRC.title) {
+    chan = null;
+    for await (const d of client.iterDialogs({})) if (d.isChannel && d.title === SRC.title) { chan = d.inputEntity; break; }
+    if (!chan) { say('канала архивов пока нет — пропускаю'); return; }
+  } else chan = SRC.chat ? await linkedChat(SRC.channel) : await client.getInputEntity(SRC.channel);
   skipped.copy = skipped.lossy = skipped.short = skipped.nodur = 0;
   const files = filesOf(all, SRC.pre);
   // файлы старого формата — перекладываем в новый

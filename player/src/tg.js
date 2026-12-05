@@ -24,7 +24,13 @@ const LAZY = {
     if (!c) throw new Error('у канала нет чата обсуждений');
     return new Api.InputPeerChannel({ channelId: c.id, accessHash: c.accessHash });
   } },
+  // закрытый канал с распакованными архивами: создан с твинка, ищем среди его диалогов по названию
+  a: { name: 'канал архивов', find: async () => {
+    for (const d of await withTimeout(client.getDialogs({}), 30000, 'диалоги')) if (d.isChannel && d.title === ARCH_TITLE) return d.inputEntity || await client.getInputEntity(d.entity);
+    throw new Error('канал «' + ARCH_TITLE + '» не найден');
+  } },
 };
+const ARCH_TITLE = 'Vinyl · архивы';
 const lazyP = {};
 function lazyPeer(src) {
   if (peers[src]) return Promise.resolve(peers[src]);
@@ -602,7 +608,7 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 }
 
 // Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
-const pend = { g: new Map(), c: new Map(), m: new Map(), h: new Map(), k: new Map() };
+const pend = { g: new Map(), c: new Map(), m: new Map(), h: new Map(), a: new Map(), k: new Map() };
 let flushT = null;
 const goneErr = (id) => { const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; return e; };
 function getMsg(src, id) {
@@ -615,7 +621,7 @@ function getMsg(src, id) {
 }
 async function flush() {
   flushT = null;
-  for (const src of ['g', 'c', 'm', 'h', 'k']) {
+  for (const src of ['g', 'c', 'm', 'h', 'a', 'k']) {
     const m = pend[src];
     while (m.size) {
       const ids = [...m.keys()].slice(0, 100);
@@ -838,6 +844,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
