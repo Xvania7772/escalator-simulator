@@ -67,6 +67,13 @@ export function markGone(k) {
   while (goneArr.length > GONE_MAX) goneSet.delete(goneArr.shift());
   store.setJson('gone', goneArr);
 }
+// пост нашёлся в копии каналов — снова показываем
+export function unGone(k) {
+  if (!goneSet.has(k)) return;
+  goneSet.delete(k);
+  const i = goneArr.indexOf(k); if (i >= 0) goneArr.splice(i, 1);
+  store.setJson('gone', goneArr);
+}
 // Личные ключи: «hist» → «hist@<id>». Старые общие данные один раз переезжают к первому пользователю
 export function ukey(k) {
   const uk = k + '@' + UID;

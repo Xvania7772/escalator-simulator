@@ -2,8 +2,9 @@
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
-import { store, log, sleep, withTimeout, UNAME, isGone, markGone, tg } from './util.js';
+import { store, log, sleep, withTimeout, UNAME, isGone, markGone, unGone, tg } from './util.js';
 import * as inv from './invite.js';
+import { db } from './db.js';
 
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
@@ -31,6 +32,12 @@ const LAZY = {
   } },
 };
 const ARCH_TITLE = 'Vinyl · архивы';
+// копия каналов (её пересылает vinyl-player/backup): закрытый канал твинка, ищем по названию
+const COPY_TITLE = 'Vinyl · копия';
+LAZY.b = { name: 'копия каналов', find: async () => {
+  for (const d of await withTimeout(client.getDialogs({}), 30000, 'диалоги')) if (d.isChannel && d.title === COPY_TITLE) return d.inputEntity || await client.getInputEntity(d.entity);
+  throw new Error('канал «' + COPY_TITLE + '» не найден');
+} };
 const lazyP = {};
 function lazyPeer(src) {
   if (peers[src]) return Promise.resolve(peers[src]);
@@ -514,6 +521,7 @@ async function resolveFull() {
   log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ') + ', каталог: ' + (peers.k ? 'есть' : 'нет в первых диалогах'));
 }
 export async function resolve() {
+  setTimeout(bkWarm, 15000); // список копии — в фоне, когда каталог уже загружен
   const c = savedPeer('c'), g = savedPeer('g');
   if (c && g) {
     peers.c = c; peers.g = g; peers.k = savedPeer('k');
@@ -608,7 +616,7 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 }
 
 // Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
-const pend = { g: new Map(), c: new Map(), m: new Map(), h: new Map(), a: new Map(), k: new Map() };
+const pend = { g: new Map(), c: new Map(), m: new Map(), h: new Map(), a: new Map(), b: new Map(), k: new Map() };
 let flushT = null;
 const goneErr = (id) => { const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; return e; };
 function getMsg(src, id) {
@@ -621,7 +629,7 @@ function getMsg(src, id) {
 }
 async function flush() {
   flushT = null;
-  for (const src of ['g', 'c', 'm', 'h', 'a', 'k']) {
+  for (const src of ['g', 'c', 'm', 'h', 'a', 'b', 'k']) {
     const m = pend[src];
     while (m.size) {
       const ids = [...m.keys()].slice(0, 100);
@@ -730,12 +738,85 @@ async function getPart(loc, dcId, offset, limit) {
   }
 }
 
+// ---------- копия каналов («Vinyl · копия»): основной источник для c, m, h ----------
+// Всё, что уже переслано в копию, играем из неё — плеер не зависит от того, жив ли канал. Чего в копии ещё нет —
+// из канала; пропал пост в копии — тоже из канала, пропал в канале — из копии.
+// Соответствие «id в канале → id в копии» — файл bk:<источник> в «Vinyl · каталог» (~1–2 МБ на clubfanlossless).
+// Хранится в IndexedDB kv `bk:c|m|h` (одна запись на источник, заменяется новой), в памяти — два Int32Array (~5 МБ).
+const BK_SRC = ['c', 'm', 'h'];
+const bkMaps = {};
+let bkFiles = null;
+export function bkParse(text) {
+  const [, o, c] = text.split('\n');
+  const und = (s) => { const a = JSON.parse(s || '[]'), out = new Int32Array(a.length); let p = 0; for (let i = 0; i < a.length; i++) { p = i ? p + a[i] : a[i]; out[i] = p; } return out; };
+  return { o: und(o), c: und(c) };
+}
+// o — по убыванию
+export function bkFind(mp, id) {
+  let lo = 0, hi = mp.o.length - 1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1, v = mp.o[mid]; if (v === id) return mp.c[mid]; if (v > id) lo = mid + 1; else hi = mid - 1; }
+  return 0;
+}
+function bkMap(src) {
+  if (!BK_SRC.includes(src) || typeof DecompressionStream === 'undefined') return Promise.resolve(null);
+  const cur = bkMaps[src];
+  if (cur && Date.now() - cur.t < 3600000) return cur.p; // раз в час — свежий список (копия дополняется)
+  const p = (async () => {
+    if (!bkFiles || Date.now() - bkFiles.t > 3000000) bkFiles = { t: Date.now(), p: catalogFiles() };
+    const files = await bkFiles.p;
+    const f = (files || []).filter((x) => x.kind === 'bk:' + src).sort((a, b) => b.id - a.id)[0];
+    if (!f) return cur && cur.mp || null;
+    const saved = await db.get('kv', 'bk:' + src);
+    let bytes;
+    if (saved && saved.id === f.id) bytes = saved.bytes;
+    else { bytes = await catalogDownload(f.id); db.put('kv', 'bk:' + src, { id: f.id, bytes }); }
+    const mp = bkParse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    bkMaps[src].mp = mp;
+    if (!saved || saved.id !== f.id) log('копия ' + src + ': ' + mp.o.length + ' постов');
+    return mp;
+  })().catch((e) => { log('копия: ' + (e.errorMessage || e.message)); bkFiles = null; return cur && cur.mp || null; });
+  bkMaps[src] = { t: Date.now(), p, mp: cur && cur.mp };
+  return p;
+}
+export function bkWarm() { for (const s of BK_SRC) bkMap(s); }
+// сначала копия (если пост там есть и список уже загружен — не ждём загрузки списка)
+async function copyFirst(src, id) {
+  if (!BK_SRC.includes(src)) return null;
+  bkMap(src);
+  const mp = bkMaps[src] && bkMaps[src].mp;
+  const cid = mp ? bkFind(mp, id) : 0;
+  if (!cid) return null;
+  try { const m = await getMsg('b', cid); unGone(src + id); return m; }
+  catch (e) { if (e.gone || badPeer(e)) return null; throw e; }
+}
+// в канале не нашлось — последняя попытка: копия (дождавшись списка)
+async function fromCopy(src, id, err) {
+  const mp = await bkMap(src);
+  const cid = mp ? bkFind(mp, id) : 0;
+  if (!cid) throw err;
+  const m = await getMsg('b', cid);
+  unGone(src + id);
+  log('пост ' + src + ' не найден в канале — взят из копии');
+  return m;
+}
+async function getMsgOrCopy(src, id) {
+  const c = await copyFirst(src, id);
+  if (c) return c;
+  try { return await getMsg(src, id); }
+  catch (e) { if (e.gone || badPeer(e)) return fromCopy(src, id, e); throw e; }
+}
+
 export async function download(src, id, onProgress, ctl, threads = 8) {
   const t0 = performance.now();
-  let m;
-  for (let a = 1; ; a++) {
+  let m = await copyFirst(src, id);
+  for (let a = 1; !m; a++) {
     try { m = await getMsg(src, id); break; }
-    catch (e) { if (e.gone || a >= 3 || ctl.cancelled) throw e; log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a); }
+    catch (e) {
+      if (ctl.cancelled) throw e;
+      // пропал пост или весь канал (или канал не отвечает уже трижды) — пробуем копию
+      if (e.gone || badPeer(e) || a >= 3) { m = await fromCopy(src, id, e); break; }
+      log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a);
+    }
   }
   const tm = performance.now() - t0;
   if (tm > 2000) log('трек: сообщение получено за ' + (tm / 1000).toFixed(1) + ' с');
@@ -791,7 +872,7 @@ export async function sendToMe(src, id, caption) {
   try { peer = await client.getInputEntity(Number(u.id)); } catch (e) {}
   if (!peer && u.username) { try { peer = await client.getInputEntity(u.username); } catch (e) {} }
   if (!peer) throw new Error('у вас в Telegram нет имени пользователя (@…). Задайте его: Настройки → Мой профиль → Имя пользователя — и нажмите ещё раз');
-  const m = await getMsg(src, id);
+  const m = await getMsgOrCopy(src, id);
   const d = m.media.document;
   try {
     await withTimeout(client.invoke(new Api.messages.SendMedia({
@@ -820,7 +901,7 @@ function pickSize(sizes) {
 
 // Обложка: kind 'photo' (пост-обложка альбома) или 'doc' (миниатюра внутри аудиофайла)
 export async function cover(src, id, kind) {
-  const m = await getMsg(src, id);
+  const m = await getMsgOrCopy(src, id);
   let loc, dc, sz;
   if (kind === 'photo') {
     const p = m.media.photo;
@@ -844,6 +925,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
