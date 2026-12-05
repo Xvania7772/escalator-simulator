@@ -487,11 +487,38 @@ function indexerSection() {
       if (!(await confirmBox('Сделать новый ключ для индексатора? Старый перестанет работать.'))) return;
       toast('Создаю ключ…');
       try {
-        const code = await backend.indexerKey();
-        try { await navigator.clipboard.writeText(code); toast('Ключ скопирован — вставьте его в секрет TG_INDEXER на GitHub'); }
-        catch (e) { prompt('Ключ для индексатора', 'Скопируйте целиком и вставьте в секрет TG_INDEXER на GitHub', code); }
+        showKey(await backend.indexerKey());
       } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
     } }, 'Ключ для индексатора')));
+}
+
+// Ключ показываем в окне с кнопкой: на iPhone копировать можно только прямо по нажатию
+const SECRET_URL = 'https://github.com/Xvania7772/escalator-simulator/settings/secrets/actions/TG_INDEXER';
+function copyText(v) {
+  try { if (navigator.clipboard) return navigator.clipboard.writeText(v).then(() => true, () => copyOld(v)); } catch (e) {}
+  return Promise.resolve(copyOld(v));
+}
+function copyOld(v) {
+  const ta = h('textarea', { readonly: '' });
+  ta.value = v; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, v.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove();
+  return ok;
+}
+function showKey(code) {
+  const box = h('textarea', { class: 'keybox', readonly: '', rows: '4' });
+  box.value = code;
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ключ для индексатора'),
+    h('div', { class: 'sub' }, '1. Скопируйте ключ. 2. Откройте GitHub → карандаш у TG_INDEXER → вставьте → Update secret. Никому его не отправляйте.'),
+    box,
+    h('div', { class: 'opts' },
+      h('button', { class: 'btn wide pri', onclick: async () => {
+        if (await copyText(code)) toast('Ключ скопирован'); else { box.focus(); box.select(); toast('Выделил — нажмите «Скопировать»'); }
+      } }, 'Скопировать ключ'),
+      h('button', { class: 'btn wide', onclick: () => { if (tg && tg.openLink) tg.openLink(SECRET_URL); else window.open(SECRET_URL); } }, 'Открыть GitHub'),
+      h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
+  $('modal').classList.add('open');
 }
 
 function familySection() {
