@@ -243,7 +243,8 @@ async function ownLoginFromKey() {
 // он и так отдельный для этого человека, и владелец может его отключить
 async function makeLinkOneTime(shared) {
   try {
-    if (shared) { store.del('fam_pending'); return; }
+    // общая ссылка — копия входа владельца: свой вход заводим, а этот не закрываем (на нём работает владелец)
+    if (shared) { store.del('fam_pending'); await ownLoginFromKey(); return; }
     let name = UNAME || 'семья';
     try {
       const r = await client.invoke(new Api.account.GetAuthorizations());
@@ -365,6 +366,10 @@ export async function init(ui, startParam) {
   const pend = store.get('fam_pending');
   if (pend === 'key') await ownLoginFromKey();
   else if (pend) await makeLinkOneTime(pend === 'shared');
+  // Вошёл по старой ссылке ещё до того, как входы получили имена (tg_dm). Такая ссылка могла быть копией входа
+  // владельца — тогда родственник и владелец сидят на одном входе: не отключить по отдельности, имя скачет.
+  // Заводим ему свой вход; старый не закрываем — на нём может работать владелец.
+  else if (viaFamily() && !store.get('tg_dm')) await ownLoginFromKey();
   const me = await client.getMe();
   log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
 }
