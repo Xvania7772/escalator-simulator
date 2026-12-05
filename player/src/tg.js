@@ -55,6 +55,19 @@ function applyFamily(f) {
   store.set('fam_via', '1'); // это устройство вошло по ссылке от владельца — значит, оно не владелец
   store.set('fam_pending', f.key ? 'key' : f.shared ? 'shared' : 'own');
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
+  // общий вход из ссылки так и называется; копия входа владельца — именем владельца; личный — по имени человека (см. myDeviceName)
+  if (f.key) store.set('tg_dm', KEY_DM); else if (f.shared) store.set('tg_dm', OWNER_DM); else store.del('tg_dm');
+}
+// Имя этого входа в списке устройств твинка. Telegram берёт его из каждого нового подключения, поэтому плеер
+// всегда представляется своим именем. Раньше не представлялся — и все входы превращались в «browser»:
+// не понять, кто есть кто, а «Сменить код» не находил общий вход «Vinyl · ссылка».
+const OWNER_DM = 'Vinyl · владелец';
+function myDeviceName() {
+  const s = store.get('tg_dm');
+  if (s) return s;
+  if (!viaFamily()) return OWNER_DM;
+  if (store.get('fam_pending') === 'key') return KEY_DM; // свой вход ещё не создан — работает по общему
+  return 'Vinyl · ' + (UNAME || 'семья').slice(0, 30);
 }
 // Новый вход в твинк: новый клиент просит вход по QR, а acceptor (уже вошедший клиент) сам его подтверждает.
 // Если на твинке облачный пароль (2FA), Telegram требует его и для такого входа: askPassword() спрашивает его
@@ -147,8 +160,9 @@ export async function familyInvite(askPassword) {
   const keys = (r.authorizations || []).filter((a) => a.deviceModel === KEY_DM && !a.passwordPending);
   const have = store.get('fam_key');
   if (have && keys.length) return { code: have, short: await shortInvite(have) };
-  // ссылка была сделана с другого телефона (её код тут не известен) или отключена — делаем новую
-  for (const a of keys) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  // ссылка была сделана с другого телефона (её код тут не известен) или отключена — делаем новую.
+  // Старые общие входы не отключаем: на них может слушать человек, у которого свой вход не создался.
+  // Закрыть старые ссылки — отдельной кнопкой «Сменить код».
   let c2;
   try { c2 = await newLoginVia(client, 'ссылка', askPassword); }
   catch (e) {
@@ -213,7 +227,7 @@ async function ownLoginFromKey() {
     const mine = await newLoginVia(client, name, null);
     const old = client;
     client = mine;
-    store.set('tg_session', mine.session.save());
+    store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
     store.del('fam_pending'); store.del('fam_tries');
     try { await old.disconnect(); } catch (e) {}
     log('свой вход «' + name + '» создан');
@@ -238,7 +252,7 @@ async function makeLinkOneTime(shared) {
     const mine = await newLoginVia(client, name, null);
     const old = client;
     client = mine;
-    store.set('tg_session', mine.session.save());
+    store.set('tg_session', mine.session.save()); store.set('tg_dm', 'Vinyl · ' + name);
     store.del('fam_pending');
     try { await old.invoke(new Api.auth.LogOut()); log('ссылка погашена — повторно не откроется'); } catch (e) { log('погасить ссылку: ' + (e.errorMessage || e.message)); }
     try { await old.disconnect(); } catch (e) {}
@@ -257,7 +271,7 @@ export async function familyList() {
   // «Неподтверждённые» — это рабочие свежие входы (ключ индексатора, новые родные): их подтверждаем, а не удаляем
   for (const a of all) if (a.passwordPending) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
   if (all.some((a) => a.unconfirmed && !a.passwordPending)) await confirmLogins(client, null);
-  return all.filter((a) => !a.passwordPending && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM).map((a) => ({
+  return all.filter((a) => !a.passwordPending && a.deviceModel !== KEY_DM && a.deviceModel !== IDX_DM && a.deviceModel !== OWNER_DM).map((a) => ({
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, current: !!a.current,
   }));
 }
@@ -306,9 +320,12 @@ export async function init(ui, startParam) {
   }
   store.set('api_id', String(apiId));
   store.set('api_hash', apiHash);
+  const dm = myDeviceName();
   client = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
     connectionRetries: 10, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
+    deviceModel: dm, systemVersion: 'Telegram Mini App', appVersion: '1.0',
   });
+  log('вход называется «' + dm + '»');
   client.setLogLevel('error');
   log('подключаюсь к Telegram…');
   let method = null;
@@ -683,6 +700,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('fam_pending'); store.del('fam_tries');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

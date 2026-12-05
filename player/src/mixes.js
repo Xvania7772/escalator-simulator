@@ -109,6 +109,17 @@ function personalTracks() {
   for (const k of Object.keys(plays)) { const t = C.byKey.get(k); if (t) out.add(t); }
   return [...out];
 }
+// «Моё» в медиатеке родственника: лайки, дослушанное и треки из его плейлистов (группа владельца — не его)
+export function personalLibrary() {
+  const ts = new Set(personalTracks());
+  for (const p of lib.playlists) for (const k of p.tracks) { const t = C.byKey.get(k); if (t) ts.add(t); }
+  const artists = new Set(), albums = new Set();
+  for (const t of ts) {
+    for (const an of t.ars) { const a = artistByKey(an); if (a) artists.add(a); }
+    if (t.al) albums.add(t.al);
+  }
+  return { artists: [...artists], albums: [...albums] };
+}
 // артисты, которых человек реально слушает (у владельца — ещё и из его группы)
 export function myTopArtists(n = 15) {
   const p = profile();
@@ -135,12 +146,12 @@ export function resolveMix(desc) {
         const parts = [{ list: library, p: 0.62 }, { list: liked, p: 0.25 }, { list: discovery, p: 0.13 }].filter((x) => x.list.length);
         return { list: uniq(library.concat(liked, discovery)), parts };
       }
-      // родственник: своё + похожее на своё; пока своего нет — популярные жанры канала и немного из группы
+      // родственник: своё + похожее на своё; пока своего нет — популярные жанры канала и популярное
       const mineL = personalTracks();
       const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => related(an, 4)).flatMap((r) => artistPool(r, 30)));
       const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
       const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
-      const family = C.tracks.filter((t) => t.src === 'g');
+      const family = popularTracks();
       const parts = mineL.length >= 15
         ? [{ list: mineL, p: 0.5 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
         : [{ list: mineL, p: 0.3 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
@@ -155,7 +166,8 @@ export function resolveMix(desc) {
     }
     case 'gmix': {
       const ch = genreTracks(desc.id, 1500);
-      const mine = C.tracks.filter((t) => t.src === 'g' && (p.ag.get(t.pa) || new Map()).has(desc.id));
+      const ofGenre = (t) => (p.ag.get(t.pa) || new Map()).has(desc.id);
+      const mine = ownerNow() ? C.tracks.filter((t) => t.src === 'g' && ofGenre(t)) : personalTracks().filter(ofGenre);
       return { list: uniq(mine.concat(ch)), parts: [{ list: mine, p: 0.4 }, { list: ch, p: 0.6 }].filter((x) => x.list.length) };
     }
     case 'radio': {

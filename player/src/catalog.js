@@ -707,7 +707,7 @@ function searchMode(q, mode) {
   const artists = artAll.slice()
     .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.main - x.main || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
   const albums = [...C.albums.values()].filter(albHit)
-    .sort((x, y) => (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) || (y.year || 0) - (x.year || 0)).slice(0, 20);
+    .sort((x, y) => (isOwner ? (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) : 0) || (y.year || 0) - (x.year || 0)).slice(0, 20);
   // опечатки в названиях треков проверяем у своей группы и у найденных исполнителей (на весь канал — слишком долго)
   const fuzzyArt = mode === 2 ? new Set(artAll.map((a) => a.an)) : null;
   const scored = [];
@@ -731,7 +731,7 @@ function searchMode(q, mode) {
     let s = 0;
     if (tn === qn) s += 6; else if (tn.startsWith(qn)) s += 3;
     if (t.an === qn) s += 2;
-    if (t.src === 'g') s += 2;
+    if (t.src === 'g' && isOwner) s += 2; // своя группа выше — только у владельца
     scored.push([s, t]);
     if (scored.length > 3000) break;
   }

@@ -5,7 +5,7 @@ import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, h
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
@@ -187,7 +187,7 @@ function trackRow(t, desc, { num, onMore } = {}) {
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),
       // метка «канал» — в начале строки: в конце длинная подпись её обрезала (оставался серый прямоугольник)
-      h('div', { class: 'ts' }, t.src !== 'g' ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
+      h('div', { class: 'ts' }, t.src !== 'g' && ownerNow() ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
     h('div', { class: 'dur' }, fmtDur(t.d)),
     ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'));
 }
@@ -306,28 +306,34 @@ const VIEWS = {
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
-        ...C.topics.filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }))),
+        // темы группы — подборки владельца; у родственника только его собственные плейлисты
+        ...(ownerNow() ? C.topics : []).filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }))),
         ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }))));
     } else {
-      const scope = s.scope || 'g';
+      // «Моя музыка» владельца — его группа; у родственника «Моё» — то, что он сам лайкал, слушал и добавлял в плейлисты
+      const own = ownerNow();
+      const scope = s.scope && (s.scope === 'all' || s.scope === (own ? 'g' : 'mine')) ? s.scope : own ? 'g' : 'mine';
+      const mineLib = scope === 'mine' ? personalLibrary() : null;
       const flt = h('input', { class: 'inp', type: 'search', placeholder: seg === 'ar' ? 'Фильтр артистов' : 'Фильтр альбомов', value: s.f || '' });
-      const chips = h('div', { class: 'chips' }, [['g', 'Моя музыка'], ['all', 'Всё']].map(([k, n]) => h('button', { class: 'chip' + (scope === k ? ' on' : ''), onclick: () => { s.scope = k; render(); } }, n)));
+      const chips = h('div', { class: 'chips' }, (own ? [['g', 'Моя музыка'], ['all', 'Всё']] : [['mine', 'Моё'], ['all', 'Всё']]).map(([k, n]) => h('button', { class: 'chip' + (scope === k ? ' on' : ''), onclick: () => { s.scope = k; render(); } }, n)));
       const out = h('div');
       const fillList = () => {
         const f = norm(flt.value); s.f = flt.value;
         let items;
         if (seg === 'ar') {
           // гости фитов (1–2 совместных трека) не засоряют список: они под отдельной кнопкой и находятся фильтром
-          const all = memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name)));
+          const all = mineLib ? mineLib.artists.sort((a, b) => coll.compare(a.name, b.name)) : memo('ar' + scope, () => [...C.artists.values()].filter((a) => scope === 'all' || a.mine).sort((a, b) => coll.compare(a.name, b.name)));
           const ff = f ? fold(f) : '';
-          items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => a.main || s.guests);
+          items = f ? all.filter((a) => a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff)) : all.filter((a) => a.main || s.guests || mineLib);
           const nGuests = f || s.guests ? 0 : all.length - items.length;
           out.replaceChildren(pager(items, (a) => listRow(a.name, plural(scope === 'g' ? a.mine : a.tracks.length, 'трек', 'трека', 'треков') + (a.albums.length ? ' · ' + plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : '') + (a.main ? '' : ' · гость'), () => go('artist', { an: a.an }), null, a.albums[0] || a.tracks.find(hasCover), true)),
             nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fillList(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + ' из совместных треков') : '');
         } else {
-          items = memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort((a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
+          const byArtist = (a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0);
+          items = (mineLib ? mineLib.albums.sort(byArtist) : memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort(byArtist))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.title, [a.artist, a.year].filter(Boolean).join(' · '), () => go('album', { key: a.key }), null, a)));
         }
+        if (mineLib && !items.length && !f) out.replaceChildren(h('div', { class: 'sub' }, 'Здесь появится ваше: что вы лайкаете ♥, дослушиваете и добавляете в плейлисты. Весь каталог — во «Всё».'));
       };
       let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(fillList, 150); });
       fillList();
@@ -393,6 +399,7 @@ const VIEWS = {
 
   filter() {
     const f = Object.assign({ src: 'all', genres: [], dec: [], fresh: false }, store.json(ukey('flt'), {}));
+    if (f.src === 'g' && !ownerNow()) f.src = 'all'; // группа — музыка владельца, у родственника такого выбора нет
     let list = [], gq = '', showAll = false;
     const countEl = h('div', { class: 'sub flt-count' });
     const body = h('div');
@@ -419,7 +426,7 @@ const VIEWS = {
     const moreBox = h('div', { class: 'chips wrap' });
     const gIn = h('input', { class: 'inp', placeholder: 'Найти жанр…', oninput: (e) => { gq = e.target.value; draw(); } });
     const draw = () => {
-      fill(srcBox, [['all', 'Всё'], ['g', 'Моя музыка'], ['c', 'Каналы']].map(([k, n]) => chip(n, f.src === k, () => { f.src = k; })));
+      fill(srcBox, (ownerNow() ? [['all', 'Всё'], ['g', 'Моя музыка'], ['c', 'Каналы']] : [['all', 'Всё'], ['c', 'Каналы']]).map(([k, n]) => chip(n, f.src === k, () => { f.src = k; })));
       const all = [...C.genres.entries()].sort((x, y) => y[1].albums.length - x[1].albums.length);
       const q = norm(gq);
       let gl = q ? all.filter(([, g]) => norm(g.name).includes(q)) : all;
