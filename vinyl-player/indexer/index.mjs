@@ -8,6 +8,11 @@
 //   base    — весь канал до поста top (пересобирается раз в месяц или когда добавка разрослась)
 //   delta   — посты новее base (обновляется при каждом запуске, килобайты)
 //   partial — недоделанный первый проход (если не уложились в лимит времени — продолжим отсюда)
+//   sweep   — служебный: докуда дошла проверка удалённых постов (телефоны его не читают)
+//
+// Канал удаляет посты и выкладывает их заново. Поэтому каждый запуск проверяет часть каталога:
+// существуют ли ещё эти посты. Удалённые попадают в заголовок delta (поле G) — телефоны выкидывают
+// их из каталога; при пересборке base они просто не попадают в файл.
 //
 // Ключ — секрет TG_INDEXER: строка из плеера (⚙ → «Ключ для индексатора»).
 // В лог пишутся только числа — названия треков в публичные логи не попадают.
@@ -30,6 +35,10 @@ const CHECKPOINT_MS = 25 * 60000;
 const PAUSE_MS = 300;
 const DELTA_MAX = 15000;              // столько треков в добавке — пора пересобрать base
 const BASE_MAX_AGE = 30 * 86400;      // и раз в месяц — тоже
+const GONE_MAX = 20000;               // столько удалённых в добавке — тоже пересобрать base
+const SWEEP_MS = (parseInt(process.env.SWEEP_MINUTES || '25', 10)) * 60000; // проверка удалённых за запуск
+const SWEEP_RECENT = 20000;           // самые свежие записи проверяем каждый раз: перезаливают чаще всего их
+const SWEEP_PAUSE_MS = 150;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const notice = (m) => { console.log('::notice::' + m); summary(m); };
@@ -75,7 +84,44 @@ export function audioRow(m) {
 }
 export function photoRow(m) { return m.message ? [m.id, compactCap(m.message)] : null; }
 
-export function emptyIndex() { return { v: FORMAT, src: CHANNEL, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [] }; }
+export function emptyIndex() { return { v: FORMAT, src: CHANNEL, top: 0, bottom: 0, done: false, total: 0, built: 0, A: [], P: [], G: [] }; }
+// убрать удалённые посты из записей
+export function dropGone(idx, gone) {
+  if (!gone.size) return idx;
+  return { ...idx, A: idx.A.filter((r) => !gone.has(r[0])), P: idx.P.filter((r) => !gone.has(r[0])) };
+}
+// Проверка, какие посты каталога удалены. ids — от новых к старым. check(пачка) → Set удалённых.
+// Сначала самые свежие, потом дальше по кругу с места, где остановились (cursor: следующий id < cursor; 0 — с начала).
+export async function sweep(ids, cursor, check, { budgetMs = SWEEP_MS, recent = SWEEP_RECENT, batch = 100, pause = SWEEP_PAUSE_MS, now = () => Date.now() } = {}) {
+  const t0 = now(), gone = new Set();
+  let checked = 0, wrapped = false;
+  const run = async (list) => {
+    for (let i = 0; i < list.length; i += batch) {
+      if (now() - t0 > budgetMs) return false;
+      const part = list.slice(i, i + batch);
+      for (const id of await check(part)) gone.add(id);
+      checked += part.length;
+      if (pause) await sleep(pause);
+    }
+    return true;
+  };
+  const head = ids.slice(0, recent);
+  await run(head);
+  let rest = ids.slice(recent);
+  let start = cursor ? rest.findIndex((id) => id < cursor) : 0;
+  if (start < 0) start = 0;
+  rest = rest.slice(start);
+  let next = cursor;
+  for (let i = 0; i < rest.length; i += batch) {
+    if (now() - t0 > budgetMs) break;
+    const part = rest.slice(i, i + batch);
+    if (!(await run(part))) break;
+    next = part[part.length - 1];
+    if (i + batch >= rest.length) { next = 0; wrapped = true; }
+  }
+  if (!rest.length) { next = 0; wrapped = true; }
+  return { gone, checked, cursor: next, wrapped };
+}
 // склеить: новые записи поверх старых, без повторов, от новых к старым
 export function merge(base, add) {
   const out = { ...base, A: [], P: [] };
@@ -85,6 +131,7 @@ export function merge(base, add) {
     out[k].sort((x, y) => y[0] - x[0]);
   }
   out.top = Math.max(base.top || 0, add.top || 0);
+  out.G = [...new Set([...(base.G || []), ...(add.G || [])])];
   return out;
 }
 
@@ -129,6 +176,8 @@ export const norm = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(
 const withTn = (r) => { if (r.length !== 7) return r; const tn = norm(r[2]); return [...r, tn === r[2].toLowerCase() ? 0 : tn]; };
 export function encode(idx) {
   const head = { v: FORMAT, src: idx.src, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, built: idx.built, nA: idx.A.length, nP: idx.P.length };
+  if (idx.G && idx.G.length) head.G = idx.G;
+  if (idx.cursor != null) head.cursor = idx.cursor;
   const parts = [JSON.stringify(head)];
   for (const r of idx.A) parts.push(JSON.stringify(withTn(r)));
   for (const r of idx.P) parts.push(JSON.stringify(r));
@@ -149,6 +198,8 @@ async function load(f) {
 async function put(kind, idx) {
   const buf = encode(idx);
   const meta = { kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
+  if (idx.G && idx.G.length) meta.nG = idx.G.length;
+  if (idx.cursor != null) meta.cursor = idx.cursor;
   const m = await client.sendFile(svc, { file: new CustomFile(kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
   say(kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
   return m;
@@ -210,7 +261,24 @@ async function fullPass(files) {
   notice('Каталог готов: ' + idx.A.length + ' треков, ' + idx.P.length + ' обложек/описаний (' + Math.round((Date.now() - T0) / 60000) + ' мин)');
 }
 
-// ---------- обычный запуск: только новое ----------
+// ---------- обычный запуск: новое + проверка удалённых ----------
+// какие из ids удалены из канала (Telegram отдаёт на их месте пустое сообщение)
+async function checkGone(ids) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await client.invoke(new Api.channels.GetMessages({ channel: chan, id: ids.map((id) => new Api.InputMessageID({ id })) }));
+      const gone = new Set();
+      for (const m of r.messages || []) if (m.className === 'MessageEmpty') gone.add(m.id);
+      return gone;
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      const fw = /FLOOD_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
+      if (fw) { say('Telegram просит подождать ' + fw[1] + ' с'); await sleep((parseInt(fw[1], 10) + 1) * 1000); continue; }
+      if (attempt >= 5) throw e;
+      say('ошибка проверки (' + m + '), повтор ' + attempt); await sleep(3000 * attempt);
+    }
+  }
+}
 async function update(files) {
   const baseF = files.base[0];
   const top0 = Math.max(baseF.meta.top, files.delta ? files.delta[0].meta.top : 0);
@@ -224,18 +292,47 @@ async function update(files) {
     off = Math.min(...r.ids);
     await sleep(PAUSE_MS);
   }
-  if (!add.A.length && !add.P.length) { notice('Новых постов нет'); return; }
   let delta = files.delta ? await load(files.delta[0]) : { ...emptyIndex(), top: baseF.meta.top, done: true };
-  delta = merge(delta, add); delta.done = true; delta.built = Math.floor(Date.now() / 1000);
+  delta.G = delta.G || [];
+  let changed = false;
+  if (add.A.length || add.P.length) { delta = merge(delta, add); changed = true; }
+  const base = await load(baseF);
+
+  // проверка удалённых: свежие посты каждый раз, остальное — по кругу
+  const known = new Set(delta.G);
+  const ids = [...new Set([...delta.A, ...delta.P, ...base.A, ...base.P].map((r) => r[0]))].filter((id) => !known.has(id)).sort((a, b) => b - a);
+  const stF = files.sweep && files.sweep[0];
+  const cursor0 = stF ? (stF.meta.cursor || 0) : 0;
+  const sw = await sweep(ids, cursor0, checkGone);
+  say('проверено постов: ' + sw.checked + ' из ' + ids.length + ', удалены: ' + sw.gone.size + (sw.wrapped ? ' (круг пройден)' : ''));
+  if (sw.checked >= 1000 && sw.gone.size > sw.checked * 0.3) {
+    console.log('::warning::Подозрительно много удалённых (' + sw.gone.size + ' из ' + sw.checked + ') — не применяю, проверю в следующий раз');
+    sw.gone.clear();
+  }
+  if (sw.gone.size) {
+    delta = dropGone(delta, sw.gone);
+    delta.G = [...new Set([...delta.G, ...sw.gone])];
+    changed = true;
+  }
+  // место проверки сохраняем отдельным маленьким файлом — телефоны его не скачивают
+  const st = { ...emptyIndex(), done: true, cursor: sw.cursor, built: Math.floor(Date.now() / 1000) };
+  const stMsg = await put('sweep', st);
+  await drop(files.sweep);
+  void stMsg;
+
+  if (!changed) { notice('Новых постов нет, удалённых не найдено (проверено ' + sw.checked + ')'); return; }
+  delta.done = true; delta.built = Math.floor(Date.now() / 1000);
   const old = Date.now() / 1000 - (baseF.meta.built || 0) > BASE_MAX_AGE;
-  if (delta.A.length > DELTA_MAX || old) {
-    const base = merge(await load(baseF), delta);
-    base.built = Math.floor(Date.now() / 1000);
-    await put('base', base); await drop(files.base); await drop(files.delta);
-    notice('Каталог пересобран: ' + base.A.length + ' треков (новых ' + add.A.length + ')');
+  if (delta.A.length > DELTA_MAX || delta.G.length > GONE_MAX || old) {
+    const gone = new Set(delta.G);
+    const nb = dropGone(merge(base, { ...delta, G: [] }), gone);
+    nb.G = [];
+    nb.built = Math.floor(Date.now() / 1000);
+    await put('base', nb); await drop(files.base); await drop(files.delta);
+    notice('Каталог пересобран: ' + nb.A.length + ' треков (новых ' + add.A.length + ', удалённых убрано ' + gone.size + ')');
   } else {
     await put('delta', delta); await drop(files.delta);
-    notice('Добавлено новых треков: ' + add.A.length + ' (в добавке ' + delta.A.length + ')');
+    notice('Новых треков: ' + add.A.length + ', удалённых найдено: ' + sw.gone.size + ' (в добавке ' + delta.A.length + ' треков, ' + delta.G.length + ' удалённых)');
   }
 }
 

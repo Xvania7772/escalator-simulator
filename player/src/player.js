@@ -1,4 +1,4 @@
-import { log, store, sleep, busy, ukey } from './util.js';
+import { log, store, sleep, busy, ukey, isGone } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
@@ -282,7 +282,7 @@ function prefetch() {
 function onDownloaded(t) { const i = P.queue.findIndex((x, j) => j >= P.qi && x.t === t); if (i >= P.qi && i <= P.qi + ahead()) prefetch(); }
 
 // ---------- воспроизведение ----------
-let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false;
+let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0;
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (i < 0 || i >= P.queue.length) return;
   const prev = current();
@@ -292,6 +292,14 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.qi = i;
   ensureAhead();
   const t = current();
+  // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
+  if (t && autoplay && isGone(t.key)) {
+    ++req;
+    if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); P.loading = false; emit(); return; }
+    log('«' + t.t + '» удалён из канала, пропускаю');
+    setTimeout(() => next(true), 0);
+    return;
+  }
   const my = ++req;
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
@@ -326,7 +334,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     return;
   }
   if (my !== req) return;
-  fails = 0;
+  fails = 0; goneSkips = 0;
   P.partial = partial; waitingFull = false;
   audio.src = url;
   if (seek) { try { audio.currentTime = seek; } catch (e) {} }
@@ -467,4 +475,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, C, searchLocal: m.searchLocal, P, playContext }; });

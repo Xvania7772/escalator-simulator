@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
-import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb } from './util.js';
+import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
@@ -181,7 +181,7 @@ function playButtons(desc, list) {
 function trackRow(t, desc, { num, onMore } = {}) {
   const sub = [t.a];
   if (t.al && desc.type !== 'album') sub.push(t.al.title);
-  return h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
+  return h('div', { class: isGone(t.key) ? 'row gone' : 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
     h('div', { class: 'mid' },
       h('div', { class: 'tt' }, t.t),

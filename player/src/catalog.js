@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { norm, log, sleep, busy, store } from './util.js';
+import { norm, log, sleep, busy, store, isGone } from './util.js';
 import { lib, onLib } from './cloud.js';
 
 let B = null; // бэкенд (tg или mock)
@@ -48,12 +48,18 @@ const idxTop = () => Math.max((cidx && cidx.base && cidx.base.top) || 0, (cidx &
 async function parseIndex(blob) {
   const t0 = performance.now();
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '', head = null, nA = 0, nP = 0, n = 0;
+  let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
   const A = raw.c.audio, P = raw.c.photo;
   const row = (line) => {
     if (!line) return;
     const r = JSON.parse(line);
-    if (!head) { head = r; return; }
+    if (!head) {
+      head = r;
+      // посты, удалённые из канала (индексатор их проверяет) — выкидываем из уже прочитанного
+      if (Array.isArray(r.G)) for (const id of r.G) { if (A.delete(id)) nG++; if (P.delete(id)) nG++; }
+      if (nG) dirty = true;
+      return;
+    }
     if (r.length === 2) { if (!P.has(r[0])) { P.set(r[0], { id: r[0], cap: r[1], tp: 0 }); nP++; } return; }
     if (A.has(r[0])) return;
     // сразу со всеми полями трека: объект не перестраивается при сборке (быстрее и меньше памяти)
@@ -73,7 +79,7 @@ async function parseIndex(blob) {
     if (done) break;
   }
   row(rest);
-  log('каталог канала: прочитано ' + nA + ' треков, ' + nP + ' фото за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+  log('каталог канала: прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
   return head;
 }
 async function loadIndexFromDisk() {
@@ -387,9 +393,10 @@ async function rebuildOnce(background) {
   };
   const addDup = (t, i) => { const k = dk(t), v = dupIdx.get(k); if (v === undefined) dupIdx.set(k, i); else if (Array.isArray(v)) v.push(i); else dupIdx.set(k, [v, i]); };
   for (const src of ['g', 'c']) {
-    const photos = [...raw[src].photo.values()].sort((a, b) => a.id - b.id);
+    // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
+    const photos = [...raw[src].photo.values()].filter((p) => !isGone(src + p.id)).sort((a, b) => a.id - b.id);
     await pause();
-    const audio = [...raw[src].audio.values()].sort((a, b) => a.id - b.id);
+    const audio = [...raw[src].audio.values()].filter((r) => !isGone(src + r.id)).sort((a, b) => a.id - b.id);
     await pause();
     const LIM = src === 'g' ? 60 : 150;
     let j = -1;
@@ -755,6 +762,8 @@ function release() { active--; const w = waiters.shift(); if (w) w(); }
 function coverSource(x) {
   if (!x) return null;
   if (x.pid) return { k: 'p' + x.key, src: x.src, id: x.pid, kind: 'photo' };
+  // трек группы со своей картинкой: берём её — фото-пост перед ним бывает от соседнего сингла
+  if (x.src === 'g' && x.th) return { k: 'd' + x.key, src: x.src, id: x.id, kind: 'doc' };
   if (x.al) return coverSource(x.al);
   if (x.th) return { k: 'd' + x.key, src: x.src, id: x.id, kind: 'doc' };
   return null;

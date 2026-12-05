@@ -2,7 +2,7 @@
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
-import { store, log, sleep, withTimeout, UNAME } from './util.js';
+import { store, log, sleep, withTimeout, UNAME, isGone, markGone } from './util.js';
 
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
@@ -423,7 +423,9 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 // Сообщения запрашиваются пачками: много обложек на экране = один запрос, а не десятки
 const pend = { g: new Map(), c: new Map(), k: new Map() };
 let flushT = null;
+const goneErr = (id) => { const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; return e; };
 function getMsg(src, id) {
+  if (src !== 'k' && isGone(src + id)) return Promise.reject(goneErr(id));
   return new Promise((res, rej) => {
     const m = pend[src];
     (m.get(id) || m.set(id, []).get(id)).push({ res, rej });
@@ -442,9 +444,12 @@ async function flush() {
         const r = await withTimeout(client.getMessages(peers[src], { ids }), 15000, 'сообщения');
         const by = new Map();
         for (const x of r || []) if (x && x.id) by.set(x.id, x);
+        // удалённый пост Telegram отдаёт пустым; если пустая вся большая пачка — это сбой, а не удаление
+        const trust = by.size > 0 || ids.length < 20;
         for (const [i, arr] of ws) {
           const x = by.get(i);
-          arr.forEach((w) => (x && x.media ? w.res(x) : w.rej(new Error('сообщение ' + i + ' не найдено'))));
+          if (!x && trust && src !== 'k') markGone(src + i);
+          arr.forEach((w) => (x && x.media ? w.res(x) : w.rej(goneErr(i))));
         }
       } catch (e) { if (isTimeout(e)) revive('сообщения'); ws.forEach(([, arr]) => arr.forEach((w) => w.rej(e))); }
     }
@@ -501,7 +506,7 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   let m;
   for (let a = 1; ; a++) {
     try { m = await getMsg(src, id); break; }
-    catch (e) { if (a >= 3 || ctl.cancelled) throw e; log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a); }
+    catch (e) { if (e.gone || a >= 3 || ctl.cancelled) throw e; log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a); }
   }
   const tm = performance.now() - t0;
   if (tm > 2000) log('трек: сообщение получено за ' + (tm / 1000).toFixed(1) + ' с');

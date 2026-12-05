@@ -55,6 +55,18 @@ export const store = {
   json(k, def) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } },
   setJson(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
 };
+// Посты, удалённые из канала или группы («c750738»): не запрашиваем их снова и не показываем.
+// Не больше GONE_MAX записей (~30 КБ), старые вытесняются. См. player/CACHE.md
+const GONE_MAX = 3000;
+const goneArr = store.json('gone', []);
+const goneSet = new Set(goneArr);
+export const isGone = (k) => goneSet.has(k);
+export function markGone(k) {
+  if (goneSet.has(k)) return;
+  goneSet.add(k); goneArr.push(k);
+  while (goneArr.length > GONE_MAX) goneSet.delete(goneArr.shift());
+  store.setJson('gone', goneArr);
+}
 // Личные ключи: «hist» → «hist@<id>». Старые общие данные один раз переезжают к первому пользователю
 export function ukey(k) {
   const uk = k + '@' + UID;
