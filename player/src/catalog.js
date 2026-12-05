@@ -548,6 +548,9 @@ async function rebuildOnce(background) {
   }
   await pause();
   const partsOf = (n) => {
+    // «Nancy Sinatra - Bang Bang» в теге исполнителя: артист — левая часть, если он есть в каталоге сам по себе
+    const dash = /^(.+?)\s+[-–—]\s+.+$/.exec(n);
+    if (dash && solo.has(baseKey(norm(dash[1])))) n = dash[1];
     const sub = n.split(AMP).map(cleanName).filter(Boolean);
     return sub.length > 1 && sub.some((x) => solo.has(baseKey(norm(x)))) ? sub : [cleanName(n)];
   };
@@ -663,7 +666,9 @@ async function rebuildOnce(background) {
   if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов' +
     ' (счёт: ' + ph.join(', ') + ' с; паузы ' + (yMs / 1000).toFixed(1) + ' с, ' + yN + ' раз)');
   emit();
-  if (!reported && tracks.length - nG > 5000) { reported = true; setTimeout(() => { try { artistReport(); } catch (e) { log('отчёт об артистах: ' + e.message); } }, 8000); }
+  // отчёт стоит ~0,7 с на телефоне — только когда изменились плеер или каталог
+  const repKey = (window.APP_VER || '') + ':' + tracks.length;
+  if (!reported && tracks.length - nG > 5000 && store.get('artrep') !== repKey) { reported = true; store.set('artrep', repKey); setTimeout(() => { try { artistReport(); } catch (e) { log('отчёт об артистах: ' + e.message); } }, 8000); }
 }
 
 // ---------- отчёт об артистах каналов (в лог, один раз за запуск) ----------
