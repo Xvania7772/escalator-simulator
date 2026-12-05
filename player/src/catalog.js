@@ -101,7 +101,7 @@ async function syncChannelIndex() {
   if (!files) return !!cidx; // нет канала «Vinyl · каталог» — индексатор ещё не запускался
   const pick = (k) => files.filter((f) => f.kind === k && f.v === 2).sort((a, b) => b.id - a.id)[0] || null;
   const want = { base: pick('base'), delta: pick('delta') };
-  if (!want.base) return !!cidx;
+  if (!want.base) { log('каталог канала: готового файла (base v2) пока нет'); return !!cidx; }
   const fresh = [];
   for (const k of ['base', 'delta']) {
     const f = want[k], have = cidx && cidx[k];

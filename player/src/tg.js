@@ -296,7 +296,25 @@ export async function groupCreatorId() {
 // ---------- готовый каталог канала (его собирает индексатор в GitHub Actions) ----------
 const SVC_TITLE = 'Vinyl · каталог';
 // файлы в закрытом канале «Vinyl · каталог»: [{id, kind: base|delta|partial, v, top, nA, bytes, built}]
+let svcTried = false;
+async function findSvc() {
+  if (svcTried) return;
+  svcTried = true;
+  // в первых 300 диалогах не нашёлся — ищем по всем и через поиск Telegram
+  try {
+    for (const d of await withTimeout(client.getDialogs({}), 30000, 'диалоги')) if (d.isChannel && d.title === SVC_TITLE) { peers.k = d.entity; break; }
+  } catch (e) { log('каталог канала: диалоги — ' + (e.errorMessage || e.message)); }
+  if (!peers.k) {
+    try {
+      const r = await client.invoke(new Api.contacts.Search({ q: SVC_TITLE, limit: 20 }));
+      peers.k = (r.chats || []).find((c) => c.title === SVC_TITLE && c.className === 'Channel') || null;
+      if (!peers.k) log('каталог канала: поиск нашёл ' + (r.chats || []).map((c) => '«' + c.title + '»').join(', '));
+    } catch (e) { log('каталог канала: поиск — ' + (e.errorMessage || e.message)); }
+  }
+  log('каталог канала: «' + SVC_TITLE + '» ' + (peers.k ? 'найден' : 'НЕ найден'));
+}
 export async function catalogFiles() {
+  if (!peers.k) await findSvc();
   if (!peers.k) return null;
   const out = [];
   for (const m of await withTimeout(client.getMessages(peers.k, { limit: 50 }), 20000, 'каталог')) {
@@ -304,6 +322,7 @@ export async function catalogFiles() {
     let meta; try { meta = JSON.parse(m.message); } catch (e) { continue; }
     if (meta && meta.kind) out.push({ ...meta, id: m.id });
   }
+  log('каталог канала: файлов ' + out.length + (out.length ? ' (' + out.map((f) => f.kind + ' v' + f.v).join(', ') + ')' : ''));
   return out;
 }
 export async function catalogDownload(id, onProgress) {
@@ -318,7 +337,7 @@ export async function resolve() {
       else if (d.isChannel && d.title === SVC_TITLE) peers.k = d.entity;
     }
   } catch (e) { log('диалоги: ' + e.message); }
-  log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ'));
+  log('канал: ' + (peers.c ? 'есть' : 'НЕТ') + ', группа: ' + (peers.g ? 'есть' : 'НЕТ') + ', каталог: ' + (peers.k ? 'есть' : 'нет в первых диалогах'));
   return { g: !!peers.g, c: !!peers.c };
 }
 
