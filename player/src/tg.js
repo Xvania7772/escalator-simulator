@@ -741,6 +741,7 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   let next = 0, bytes = 0, contig = 0, prefixSent = false;
   const got = new Uint8Array(parts);
   const tw = performance.now();
+  let tFirst = 0, bFirst = 0;
   async function worker() {
     while (!ctl.cancelled) {
       const i = next++;
@@ -751,13 +752,18 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       got[i] = 1;
       while (contig < parts && got[contig]) contig++;
       bytes += b.length;
+      if (!tFirst) { tFirst = performance.now(); bFirst = bytes; }
       onProgress(bytes, size);
       // начало файла скачано подряд — можно начинать играть, не дожидаясь конца
       if (ctl.onPrefix && !prefixSent && contig < parts && contig * CHUNK >= (ctl.prefixBytes || 2097152)) {
         prefixSent = true;
         // сколько ещё качать до конца при текущей скорости — плеер решит, стоит ли ждать полный файл
-        const el = (performance.now() - tw) / 1000;
-        const eta = el > 0 ? (size - bytes) / (bytes / el) : 99;
+        // Скорость — с первого пришедшего куска: до него время уходит на соединение с дата-центром,
+        // и оценка выходила втрое хуже настоящей («Бастард»: обещало >20 с, скачалось за 6,4 с) →
+        // зря играли начало и потом запинались на подмене файла. Ошибка в другую сторону не страшна:
+        // плеер всё равно ждёт полный файл не дольше 8 с
+        const el = (performance.now() - tFirst) / 1000, got2 = bytes - bFirst;
+        const eta = el > 0.2 && got2 > 0 ? (size - bytes) / (got2 / el) : el > 0.2 ? 99 : 0;
         ctl.onPrefix(out.slice(0, contig * CHUNK), doc.mimeType || 'audio/flac', eta);
       }
     }
