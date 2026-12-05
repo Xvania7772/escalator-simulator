@@ -225,8 +225,13 @@ export function removeFromQueue(i) {
 // ---------- загрузка ----------
 const cache = new Map(); // key -> {p, ctl, pre, done}
 const blobType = (m) => (/flac/i.test(m) ? 'audio/flac' : m);
-// ждать полный файл вместо быстрого старта, если он докачается быстрее чем за столько секунд
-const QUICK_WAIT = 5;
+// Быстрый старт (играть начало, пока докачивается) кончается подменой файла посреди песни — на iPhone это слышно.
+// Поэтому ждём полный файл до QUICK_WAIT секунд от нажатия (обычно трек целиком качается за 3–5 с);
+// начало играем сразу, только если загрузка явно медленная (по оценке — дольше QUICK_SLOW секунд).
+const QUICK_WAIT = 8, QUICK_SLOW = 20;
+// первые секунды песни телефон не качает следующие треки (расшифровка — тяжёлая работа для телефона)
+const QUIET_MS = 6000;
+let quietUntil = 0, quietT = null;
 function entry(t, isCurrent) {
   if (cache.has(t.key)) return cache.get(t.key);
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
@@ -280,6 +285,9 @@ function cleanup() {
 function prefetch() {
   cleanup();
   if (store.get('prefetch') === '0') return;
+  clearTimeout(quietT);
+  const wait = quietUntil - Date.now();
+  if (wait > 0) { quietT = setTimeout(prefetch, wait); return; }
   const cur = current();
   let prevDone = !!(cur && cache.get(cur.key) && cache.get(cur.key).done);
   for (let j = 1; j <= ahead() && prevDone; j++) {
@@ -311,6 +319,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     return;
   }
   const my = ++req;
+  quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
   setMeta(t);
@@ -325,11 +334,11 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     else {
       // что раньше: начало файла (быстрый старт) или весь файл
       const pre = await Promise.race([ent.pre, ent.p.then(() => null)]);
-      // полный файл почти докачан — ждём его: подмена файла посреди песни даёт слышимую запинку
-      if (pre && !ent.done && ent.eta != null && ent.eta < QUICK_WAIT) {
-        const cap = Math.min(QUICK_WAIT, ent.eta * 1.5 + 1) * 1000;
-        await Promise.race([ent.p.catch(() => null), sleep(cap)]);
-        if (!ent.done) log('полный файл не успел за ' + (cap / 1000).toFixed(1) + ' с — играю начало');
+      // ждём полный файл: подмена файла посреди песни даёт слышимую запинку
+      if (pre && !ent.done && !(ent.eta > QUICK_SLOW)) {
+        const left = QUICK_WAIT * 1000 - (performance.now() - t0);
+        if (left > 0) await Promise.race([ent.p.catch(() => null), sleep(left)]);
+        if (!ent.done && my === req) log('полный файл не успел за ' + QUICK_WAIT + ' с — играю начало');
       }
       if (pre && !ent.done) { url = pre; partial = true; } else url = await ent.p;
     }
@@ -363,9 +372,25 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => {});
   }
   playStartedAt = Date.now();
+  quietUntil = Date.now() + QUIET_MS;
+  watchStart();
   prefetch();
   emit();
   persist();
+}
+
+// Диагностика запинок: первые 15 с песни следим, не замирает ли интерфейс (тогда это видно в логе с позицией)
+let watchT = null;
+function watchStart() {
+  clearInterval(watchT);
+  let last = performance.now();
+  const end = last + 15000;
+  watchT = setInterval(() => {
+    const now = performance.now(), gap = now - last - 100;
+    last = now;
+    if (gap > 300 && !document.hidden && !audio.paused) log('интерфейс замер на ' + Math.round(gap) + ' мс (позиция ' + audio.currentTime.toFixed(1) + ' с)');
+    if (now > end) clearInterval(watchT);
+  }, 100);
 }
 
 // Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
@@ -418,6 +443,8 @@ audio.addEventListener('timeupdate', () => {
   posState();
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {
+  // звук остановился посреди трека в ожидании данных — это и есть запинка
+  if (ev === 'waiting' && !P.loading && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : '') + ')');
   emit();
   if (ev === 'pause') persist();
   try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing'; } catch (e) {}
