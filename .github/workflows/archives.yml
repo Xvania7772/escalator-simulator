@@ -1,5 +1,5 @@
 # Архивы из чата обсуждений clubfanlossless → треки в закрытом канале «Vinyl · архивы» (скачивает твинк, заливает бот ARCH_BOT).
-# Запускается при изменении скрипта или вручную. В лог — только числа.
+# Запускается при изменении скрипта (или vinyl-player/archives/run.txt) или вручную. За запуск — до 270 мин (~100 архивов). В лог — только числа.
 # Группа та же, что у индексатора: один ключ твинка нельзя использовать из двух мест сразу.
 name: archives
 on:
@@ -16,12 +16,12 @@ permissions:
 jobs:
   archives:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 330
     env:
       TG_INDEXER: ${{ secrets.TG_INDEXER }}
       ARCH_BOT: ${{ secrets.ARCH_BOT }}
-      ARCH_LIMIT: '30'
-      ARCH_MINUTES: '200'
+      ARCH_LIMIT: '150'
+      ARCH_MINUTES: '270'
     defaults:
       run:
         working-directory: vinyl-player/indexer

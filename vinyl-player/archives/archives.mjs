@@ -35,10 +35,10 @@ const key = parseKey(process.env.TG_INDEXER);
 const ss = new StringSession(key.session);
 ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
 const tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 120, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
-tw.setLogLevel('error');
+tw.setLogLevel('none'); // «Unhandled error while receiving data» при обрывах доп. соединений — шум, ошибки ловим сами
 await tw.connect();
 const bot = new TelegramClient(new StringSession(''), key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0 });
-bot.setLogLevel('error');
+bot.setLogLevel('none');
 await bot.start({ botAuthToken: process.env.ARCH_BOT });
 const botMe = await bot.getMe();
 say('бот вошёл');
@@ -80,27 +80,37 @@ try {
 } catch (e) { say('админы: ' + (e.errorMessage || e.message)); }
 const fileName = (doc) => ((doc.attributes || []).find((a) => a.className === 'DocumentAttributeFilename') || {}).fileName || '';
 const todo = [];
-let off = 0, pages = 0, skBig = 0, skPart = 0;
-while (todo.length < LIMIT && pages < 600) {
-  let r;
-  try { r = await tw.invoke(new Api.messages.GetHistory({ peer: chat, offsetId: off, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: BigInt(0) })); }
-  catch (e) { const m = e.errorMessage || e.message; const fw = /FLOOD_WAIT_(\d+)/.exec(m); if (fw) { await sleep((+fw[1] + 1) * 1000); continue; } say('история: ' + m); break; }
-  if (!r.messages || !r.messages.length) break;
-  off = Math.min(...r.messages.map((m) => m.id));
-  pages++;
-  for (const m of r.messages) {
-    const doc = m.media && m.media.document;
-    if (!doc) continue;
-    const fn = fileName(doc), ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
-    if (!ext || done.has(m.id)) continue;
-    const from = m.fromId && m.fromId.userId ? String(m.fromId.userId) : '';
-    if (!admins.has(from)) continue;
-    if (/\.part\d+\.rar$|\.r\d\d$|\.z\d\d$|\.\d{3}$/i.test(fn)) { skPart++; continue; }
-    if (Number(doc.size) > MAX_MB * 1048576) { skBig++; continue; }
-    if (todo.length < LIMIT) todo.push({ m, doc, ext });
+let pages = 0, skBig = 0, skPart = 0;
+// Только документы (поиск с фильтром — в разы меньше страниц, чем вся история чата).
+// Сначала новые архивы сверху — до самого свежего уже залитого, потом — ниже самого старого залитого (архивы идут от новых к старым).
+const maxDone = done.size ? Math.max(...done) : 0, minDone = done.size ? Math.min(...done) : 0;
+async function scan(offsetId, stopAt) {
+  let off = offsetId;
+  while (todo.length < LIMIT && pages < 3000) {
+    let r;
+    try { r = await tw.invoke(new Api.messages.Search({ peer: chat, q: '', filter: new Api.InputMessagesFilterDocument(), minDate: 0, maxDate: 0, offsetId: off, addOffset: 0, limit: 100, maxId: 0, minId: stopAt, hash: BigInt(0) })); }
+    catch (e) { const m = e.errorMessage || e.message; const fw = /FLOOD_WAIT_(\d+)/.exec(m); if (fw) { N.flood++; N.floodSec += +fw[1]; await sleep((+fw[1] + 1) * 1000); continue; } say('поиск: ' + m); return; }
+    if (!r.messages || !r.messages.length) return;
+    off = Math.min(...r.messages.map((m) => m.id));
+    pages++;
+    for (const m of r.messages) {
+      const doc = m.media && m.media.document;
+      if (!doc) continue;
+      const fn = fileName(doc), ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
+      if (!ext || done.has(m.id)) continue;
+      const from = m.fromId && m.fromId.userId ? String(m.fromId.userId) : '';
+      if (!admins.has(from)) continue;
+      if (/\.part\d+\.rar$|\.r\d\d$|\.z\d\d$|\.\d{3}$/i.test(fn)) { skPart++; continue; }
+      if (Number(doc.size) > MAX_MB * 1048576) { skBig++; continue; }
+      if (todo.length < LIMIT) todo.push({ m, doc, ext });
+    }
+    await sleep(1000); // аккаунт общий с плеером семьи
   }
-  await sleep(1000); // аккаунт общий с плеером семьи
 }
+await scan(0, maxDone);
+const nNew = todo.length;
+if (minDone) await scan(minDone, 0);
+say('новых сверху ' + nNew + ', старых ' + (todo.length - nNew));
 say('к заливке ' + todo.length + ' архивов (просмотрено страниц ' + pages + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ', многотомных частей ' + skPart + ')');
 
 // ---------- скачивание: 1 МБ кусками в несколько потоков, прямо на диск ----------
@@ -266,15 +276,15 @@ async function upload(al, srcId) {
   const t0 = Date.now();
   let bytes = 0;
   // обложка с подписью (без обложки — текстовый пост: индексатор узнает альбом и по нему)
-  if (al.cover) await send(() => bot.sendFile(bChan, { file: al.cover.photo, caption: cap, parseMode: false }));
-  else await send(() => bot.sendMessage(bChan, { message: cap, parseMode: false }));
+  if (al.cover) await send(() => bot.sendFile(bChan, { file: al.cover.photo, caption: cap, parseMode: false, silent: true }));
+  else await send(() => bot.sendMessage(bChan, { message: cap, parseMode: false, silent: true }));
   for (const t of al.tracks) {
     const size = fs.statSync(t.file).size;
     if (size > 2000 * 1048576) { failed('трек больше 2 ГБ'); continue; }
     const ext = path.extname(t.file).replace('.conv', '');
     const fname = safe((t.n ? String(t.n).padStart(2, '0') + '. ' : '') + t.artist + ' - ' + t.title) + (/\.flac$/i.test(t.file) ? '.flac' : ext);
     await send(() => bot.sendFile(bChan, {
-      file: t.file, workers: 8, forceDocument: false, parseMode: false, caption: '',
+      file: t.file, workers: 8, forceDocument: false, parseMode: false, caption: '', silent: true,
       thumb: al.cover && al.cover.thumb ? al.cover.thumb : undefined,
       attributes: [new Api.DocumentAttributeAudio({ duration: t.dur, title: t.title, performer: t.artist }), new Api.DocumentAttributeFilename({ fileName: fname })],
     }));
