@@ -78,9 +78,14 @@ export function parseKey(code) {
 // трек:  [id, исполнитель, название, длительность, размер, есть_миниатюра, дата]
 // фото:  [id, подпись] — от подписи оставляем только то, что нужно для альбома:
 //        первую строку, хэштеги (жанры) и «Треков: N»
+// Первая строка бывает одними хэштегами («#Rock #PunkRock»), а «Артист - Альбом (год)» — ниже:
+// берём первую строку вида «… - …», иначе первую, где есть что-то кроме хэштегов
+const noTags = (l) => l.replace(/#[\p{L}\p{N}_]+/gu, '').trim();
+export const tagsOnly = (l) => !/[\p{L}\p{N}]/u.test(noTags(l || ''));
 export function compactCap(cap) {
   const lines = cap.split('\n').map((s) => s.trim()).filter(Boolean);
   let out = lines[0] || '';
+  if (tagsOnly(out)) out = lines.find((l) => /\s[-–—]\s/.test(noTags(l))) || lines.find((l) => !tagsOnly(l) && !/^(Треков|Tracks)\s*:/i.test(l)) || out;
   const tags = [...cap.matchAll(/#[\p{L}\p{N}_]+/gu)].map((m) => m[0]).filter((t) => !out.includes(t));
   if (tags.length) out += '\n' + [...new Set(tags)].join(' ');
   const c = /(?:Треков|Tracks)\s*:\s*(\d+)|(\d+)\s+(?:треков|трека|tracks)\b/i.exec(cap);
@@ -234,6 +239,7 @@ export function encode(idx) {
   const head = { v: FORMAT, src: idx.src, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, built: idx.built, nA: idx.A.length, nP: idx.P.length };
   if (idx.G && idx.G.length) head.G = idx.G;
   if (idx.cursor != null) head.cursor = idx.cursor;
+  if (idx.capFix != null) head.capFix = idx.capFix;
   const parts = [JSON.stringify(head)];
   for (const r of idx.A) parts.push(JSON.stringify(withTn(r)));
   for (const r of idx.P) parts.push(JSON.stringify(r));
@@ -256,6 +262,7 @@ async function put(kind, idx) {
   const meta = { kind: SRC.pre + kind, v: FORMAT, top: idx.top, bottom: idx.bottom, done: idx.done, total: idx.total, nA: idx.A.length, nP: idx.P.length, built: idx.built, bytes: buf.length };
   if (idx.G && idx.G.length) meta.nG = idx.G.length;
   if (idx.cursor != null) meta.cursor = idx.cursor;
+  if (idx.capFix != null) meta.capFix = idx.capFix;
   if (SRC.pre) meta.src = SRC.src;
   const m = await client.sendFile(svc, { file: new CustomFile(SRC.pre.replace(':', '-') + kind + '.json.gz', buf.length, '', buf), caption: JSON.stringify(meta), forceDocument: true, workers: 4 });
   say(SRC.pre + kind + ': ' + idx.A.length + ' треков, ' + idx.P.length + ' фото, ' + (buf.length / 1048576).toFixed(1) + ' МБ');
@@ -337,6 +344,41 @@ async function checkGone(ids) {
     }
   }
 }
+// Подписи альбомов, сохранённые раньше одними хэштегами: перечитываем эти посты один раз (CAP_FIX — версия правила).
+// rows — записи фото base и delta (меняются на месте). Возвращает число исправленных или null (Telegram просит подождать)
+const CAP_FIX = 1;
+export async function fixCaps(rows, fetch, { batch = 100, pause = SWEEP_PAUSE_MS } = {}) {
+  const bad = rows.filter((r) => tagsOnly(r[1].split('\n')[0]));
+  const byId = new Map(bad.map((r) => [r[0], r]));
+  const ids = [...byId.keys()];
+  let fixed = 0;
+  for (let i = 0; i < ids.length; i += batch) {
+    const msgs = await fetch(ids.slice(i, i + batch));
+    if (!msgs) return null;
+    for (const m of msgs) {
+      const r = byId.get(m.id);
+      if (!r || !m.message) continue;
+      const c = compactCap(m.message);
+      if (c !== r[1]) { r[1] = c; fixed++; }
+    }
+    if (pause) await sleep(pause);
+  }
+  say('подписи: перечитано ' + ids.length + ', исправлено ' + fixed);
+  return fixed;
+}
+async function getMsgs(ids) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await client.invoke(new Api.channels.GetMessages({ channel: chan, id: ids.map((id) => new Api.InputMessageID({ id })) }));
+      return (r.messages || []).filter((m) => m.className === 'Message');
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      if (/FLOOD/.test(m) || e.seconds) { say('подписи: Telegram просит притормозить — продолжу в следующий запуск'); return null; }
+      if (attempt >= 3) { say('подписи: ошибка — продолжу в следующий запуск'); return null; }
+      await sleep(3000 * attempt);
+    }
+  }
+}
 async function update(files) {
   const baseF = files.base[0];
   const top0 = Math.max(baseF.meta.top, files.delta ? files.delta[0].meta.top : 0);
@@ -355,6 +397,12 @@ async function update(files) {
   let changed = false;
   if (add.A.length || add.P.length) { delta = merge(delta, add); changed = true; }
   const base = await load(baseF);
+  const stF0 = files.sweep && files.sweep[0];
+  let capFix = stF0 ? stF0.meta.capFix || 0 : 0, capChanged = false, capFixed = false;
+  if (capFix < CAP_FIX && !SRC.chat) {
+    const n = await fixCaps([...base.P, ...delta.P], getMsgs);
+    if (n !== null) { capFix = CAP_FIX; capChanged = true; if (n) changed = capFixed = true; }
+  }
 
   // проверка удалённых: свежие посты каждый раз, остальное — по кругу
   const known = new Set(delta.G);
@@ -376,8 +424,8 @@ async function update(files) {
     changed = true;
   }
   // место проверки сохраняем отдельным маленьким файлом — телефоны его не скачивают
-  if (sw.checked) {
-    const st = { ...emptyIndex(), done: true, cursor: sw.cursor, built: Math.floor(Date.now() / 1000) };
+  if (sw.checked || capChanged) {
+    const st = { ...emptyIndex(), done: true, cursor: sw.checked ? sw.cursor : cursor0, built: Math.floor(Date.now() / 1000), capFix };
     await put('sweep', st);
     await drop(files.sweep);
   }
@@ -385,7 +433,8 @@ async function update(files) {
   if (!changed) { notice('Новых постов нет, удалённых не найдено (проверено ' + sw.checked + ')'); return; }
   delta.done = true; delta.built = Math.floor(Date.now() / 1000);
   const old = Date.now() / 1000 - (baseF.meta.built || 0) > BASE_MAX_AGE;
-  if (delta.A.length > DELTA_MAX || delta.G.length > GONE_MAX || old) {
+  // исправленные подписи есть и в base — телефоны берут фото из base первыми, поэтому пересобираем его
+  if (delta.A.length > DELTA_MAX || delta.G.length > GONE_MAX || old || capFixed) {
     const gone = new Set(delta.G);
     const nb = dropGone(merge(base, { ...delta, G: [] }), gone);
     nb.G = [];

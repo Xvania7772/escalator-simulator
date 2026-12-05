@@ -325,10 +325,23 @@ function parseCaption(src, cap) {
 //  — всё, что зависит только от исполнителя (нормализованное имя, список соавторов), — одна общая копия
 //    на исполнителя (artInfo), а не своя у каждого трека.
 const AI = new Map();
-function artInfo(a) {
-  let x = AI.get(a);
-  if (!x) { const arn = splitArtists(a); x = { a, an: norm(a), arn, ars: arn.map(norm), a1: undefined, f: undefined }; AI.set(a, x); }
+// номер трека, попавший в исполнителя: «01. Britney Spears», «3) Кино», «07 - Pink Floyd» («3 Doors Down» не трогаем)
+const NUM_PFX = /^\s*\d{1,3}\s*(?:[.)]|\s-)\s+(?=\S)/;
+function artInfo(raw) {
+  let x = AI.get(raw);
+  if (!x) {
+    const a = raw.replace(NUM_PFX, '') || raw;
+    const arn = splitArtists(a);
+    x = { a, an: norm(a), arn, ars: arn.map(norm), a1: undefined, f: undefined };
+    AI.set(raw, x);
+  }
   return x;
+}
+// исполнитель для сравнения с альбомом: «U.D.O» = «UDO», «The Prodigy» = «Prodigy»; у трека — все его исполнители
+const foldArt = (x) => norm(x).replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
+function artFolds(a) {
+  const ri = artInfo(a);
+  return ri.a1 !== undefined ? ri.a1 : (ri.a1 = splitArtists(ri.a).flatMap((x) => x.split(AMP)).map(foldArt).filter(Boolean));
 }
 // нормализованное название считаем лениво (и в фоне после сборки) — на 670 тыс. треков это секунды
 export const tnOf = (t) => (t.tn !== undefined ? t.tn : (t.tn = norm(t.t)));
@@ -449,15 +462,15 @@ async function rebuildOnce(background) {
           al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0 };
           albums.set(key, al);
         }
-        // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста
-        // (сравниваем первого исполнителя: «Би-2 & Сплин» подходит к альбому «Би-2 feat. Сплин»)
+        // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста.
+        // Подходит, если артист альбома — любой из исполнителей трека: «Фиги & План Ломоносова»,
+        // «Балу feat. КняZz» — тоже треки альбома «План Ломоносова» / «КняZz».
+        // Подпись без «Артист - Альбом» (одни хэштеги) — артиста узнаём после: см. «loose» ниже
         if (src !== 'g' && al.an && !/^(va|various)/.test(al.an)) {
-          const first = (x) => norm(splitArtists(x)[0].split(AMP)[0]);
-          const aa = al.a1 || (al.a1 = first(al.artist));
-          const ri = artInfo(r.a);
-          const ta = ri.a1 !== undefined ? ri.a1 : (ri.a1 = first(r.a));
-          if (ta && aa && !ta.includes(aa) && !aa.includes(ta)) al = null;
-        }
+          const tas = artFolds(r.a);
+          const aa = al.a1 !== undefined ? al.a1 : (al.a1 = foldArt(splitArtists(al.artist)[0].split(AMP)[0]));
+          if (aa && tas.length && !tas.some((ta) => ta.includes(aa) || aa.includes(ta))) al = null;
+        } else if (src !== 'g' && !al.an) al.loose = true;
         // «Треков: 9» в подписи — альбом забирает ровно столько треков; синглы, выложенные следом, — уже не его
         if (al) { if (al.max && al.taken >= al.max) al = null; else al.taken++; }
       }
@@ -481,6 +494,23 @@ async function rebuildOnce(background) {
   }
   mark('треки');
   if (nBig !== lastBig) { lastBig = nBig; if (nBig) log('скрыто огромных файлов (больше ' + (MAX_TRACK_BYTES / 1048576) + ' МБ): ' + nBig); }
+  // Альбом канала без артиста в подписи забирал всё подряд до следующей обложки (Noisia в «#TrashMetal»):
+  // его артист — самый частый исполнитель среди его треков, чужие треки остаются без альбома
+  for (const al of albums.values()) {
+    if (!al.loose || al.tracks.length < 2) continue;
+    if ((++nOps & 255) === 0) await pause();
+    const cnt = new Map();
+    for (const t of al.tracks) for (const f of artFolds(t.a)) cnt.set(f, (cnt.get(f) || 0) + 1);
+    let best = '', bn = 0;
+    for (const [f, n] of cnt) if (n > bn) { best = f; bn = n; }
+    if (!best) continue;
+    const keep = [], ix = [];
+    al.tracks.forEach((t, i) => {
+      if (artFolds(t.a).some((f) => f.includes(best) || best.includes(f))) { keep.push(t); ix.push(al.ix[i]); }
+      else if (alArr[al.ix[i]] === al) alArr[al.ix[i]] = null;
+    });
+    al.tracks = keep; al.ix = ix;
+  }
   // альбомы без треков убираем; артист альбома группы = самый частый исполнитель
   for (const [k, al] of albums) {
     if (!al.tracks.length) { albums.delete(k); continue; }
@@ -530,14 +560,20 @@ async function rebuildOnce(background) {
     kns[i] = kn;
     kn.ks.forEach((k) => cnt.set(k, (cnt.get(k) || 0) + 1));
   }
-  // 3) «The Prodigy» и «Prodigy» — один артист (ключ — у кого больше треков)
+  // 3) одно имя разными написаниями — один артист: «The Prodigy» = «Prodigy», «U.D.O» = «UDO»,
+  //    «Blackmore's Night» = «Blackmores night», «U96» = «U 96» (ключ — у кого больше треков)
   const alias = new Map();
+  const byFold = new Map();
   for (const k of cnt.keys()) {
-    if (!k.startsWith('the ')) continue;
-    const b = k.slice(4);
-    if (!b || !cnt.has(b)) continue;
-    if (cnt.get(k) > cnt.get(b)) alias.set(b, k); else alias.set(k, b);
+    const f = k.replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    if (f.length < 2) continue;
+    const top = byFold.get(f);
+    if (top === undefined) { byFold.set(f, k); continue; }
+    const [win, lose] = cnt.get(k) > cnt.get(top) ? [k, top] : [top, k];
+    byFold.set(f, win);
+    alias.set(lose, win);
   }
+  for (const [k, v] of alias) { let w = v; while (alias.has(w)) w = alias.get(w); alias.set(k, w); }
   const canon = (k) => alias.get(k) || k;
   const forms = new Map(); // артист -> {написание: [сольно, всего]}
   const canonCache = new Map(); // {ks, ns} -> канонический {ks, ns} (тоже общий)

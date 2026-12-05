@@ -52,6 +52,17 @@ setBackend(backend);
 setPlayerBackend(backend);
 
 log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platform : 'нет') + (isMock ? ' [ТЕСТОВЫЕ ДАННЫЕ]' : ''));
+// сколько открывалась сама страница — до этого момента Telegram показывает свою заставку и наш лог ещё пуст
+try {
+  const res = performance.getEntriesByType('resource');
+  const one = (re, name) => {
+    const e = res.find((x) => re.test(x.name));
+    if (!e) return null;
+    const kb = e.transferSize ? Math.round(e.transferSize / 1024) + ' КБ' : e.name.startsWith(location.origin) ? 'из кеша' : '';
+    return name + ' ' + (e.duration / 1000).toFixed(1) + ' с' + (kb ? ' (' + kb + ')' : '');
+  };
+  log('страница открылась за ' + (performance.now() / 1000).toFixed(1) + ' с: ' + [one(/app\.html/, 'app.html'), one(/telegram-web-app/, 'telegram.org'), one(/player\.js/, 'плеер')].filter(Boolean).join(', '));
+} catch (e) {}
 
 // библиотека Telegram на непонятный ответ сервера показывает окно alert() — сам ответ она пропускает, работе это не мешает
 window.alert = (m) => log('alert: ' + m);
