@@ -5,7 +5,7 @@ import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, h
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
 
 // ---------- иконки ----------
@@ -389,6 +389,79 @@ const VIEWS = {
       trackList(list, desc, { onMore, empty: desc.type === 'playlist' ? 'Добавляйте треки через ⋯ → «В плейлист»' : 'Пусто' }));
   },
 
+  filter() {
+    const f = Object.assign({ src: 'all', genres: [], dec: [], fresh: false }, store.json(ukey('flt'), {}));
+    let list = [], gq = '', showAll = false;
+    const countEl = h('div', { class: 'sub flt-count' });
+    const body = h('div');
+    const tog = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
+    const chip = (label, on, fn) => h('button', { class: 'chip' + (on ? ' on' : ''), onclick: () => { haptic('light'); fn(); upd(); } }, label);
+    const descOf = () => ({ type: 'filter', id: JSON.stringify(f), title: filterTitle(f) });
+    let tmr = 0;
+    const upd = () => {
+      store.setJson(ukey('flt'), f);
+      draw();
+      countEl.textContent = 'Считаю…';
+      clearTimeout(tmr);
+      tmr = setTimeout(() => {
+        list = filterTracks(f);
+        countEl.textContent = list.length ? 'Подходит: ' + plural(list.length, 'трек', 'трека', 'треков') + ' · ' + fmtDur(list.reduce((s, t) => s + t.d, 0)) : 'Ничего не подходит — ослабьте фильтр';
+      }, 60);
+    };
+    // разделы строятся один раз, перерисовываются только кнопки — чтобы поле поиска жанра не теряло фокус
+    const srcBox = h('div', { class: 'chips wrap' });
+    const gBox = h('div', { class: 'chips wrap' });
+    const gHead = h('h2');
+    const gMore = h('div');
+    const decBox = h('div', { class: 'chips wrap' });
+    const moreBox = h('div', { class: 'chips wrap' });
+    const gIn = h('input', { class: 'inp', placeholder: 'Найти жанр…', oninput: (e) => { gq = e.target.value; draw(); } });
+    const draw = () => {
+      fill(srcBox, [['all', 'Всё'], ['g', 'Моя музыка'], ['c', 'Канал']].map(([k, n]) => chip(n, f.src === k, () => { f.src = k; })));
+      const all = [...C.genres.entries()].sort((x, y) => y[1].albums.length - x[1].albums.length);
+      const q = norm(gq);
+      let gl = q ? all.filter(([, g]) => norm(g.name).includes(q)) : all;
+      gl = gl.slice(0, showAll || q ? 300 : 40);
+      for (const k of f.genres) if (!gl.some((x) => x[0] === k) && C.genres.has(k)) gl.unshift([k, C.genres.get(k)]);
+      gHead.textContent = 'Жанры' + (f.genres.length ? ' · выбрано ' + f.genres.length : '');
+      fill(gBox, gl.length ? gl.map(([k, g]) => chip('#' + g.name, f.genres.includes(k), () => tog(f.genres, k))) : h('div', { class: 'sub' }, C.genres.size ? 'Такого жанра нет' : 'Жанры появятся, когда загрузится каталог канала'));
+      fill(gMore,
+        !q && !showAll && all.length > 40 ? h('button', { class: 'btn', onclick: () => { showAll = true; draw(); } }, 'Все жанры (' + all.length + ')') : null,
+        f.genres.length ? h('button', { class: 'btn', onclick: () => { f.genres = []; upd(); } }, 'Сбросить жанры') : null);
+      fill(decBox, [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020].map((d) => chip((d >= 2000 ? d : d % 100) + '-е', f.dec.includes(d), () => tog(f.dec, d))));
+      fill(moreBox, chip('Только непрослушанное', f.fresh, () => { f.fresh = !f.fresh; }));
+    };
+    fill(body,
+      section('Откуда', srcBox),
+      h('section', null, gHead, h('div', { class: 'sub' }, 'Любой из выбранных. У «Моей музыки» жанр берётся по исполнителю.'), gIn, gBox, gMore),
+      section('Десятилетие', h('div', { class: 'sub' }, 'Год есть только у альбомов канала.'), decBox),
+      section('Ещё', moreBox));
+    const go2 = () => {
+      if (!list.length) { toast('Ничего не подходит'); return; }
+      haptic('medium');
+      playContext(descOf(), null, { shuffle: true });
+      toast('Случайно: ' + filterTitle(f));
+    };
+    const savePl = async () => {
+      if (!list.length) { toast('Ничего не подходит'); return; }
+      const name = await prompt('Сохранить как плейлист', 'До 300 случайных треков из подходящих', filterTitle(f));
+      if (!name) return;
+      const pool = list.slice();
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      const pl = newPlaylist(name);
+      pl.tracks = pool.slice(0, 300).map((t) => t.key);
+      saveLib();
+      toast('Плейлист «' + name + '»: ' + plural(pl.tracks.length, 'трек', 'трека', 'треков'));
+    };
+    upd();
+    return h('div', { class: 'view' }, header('Фильтр', 'выберите и нажмите «Случайно»'),
+      h('div', { class: 'flt-bar' },
+        h('button', { class: 'btn pri', onclick: go2 }, icon('shuffle', 20), 'Случайно'),
+        h('button', { class: 'btn', onclick: savePl }, 'В плейлист'),
+        countEl),
+      body);
+  },
+
   genre({ id }) {
     const g = C.genres.get(id);
     if (!g) return h('div', { class: 'view' }, header('Жанр'));
@@ -636,6 +709,7 @@ function runSearch() {
   if (!q) {
     const gs = [...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length).slice(0, 40);
     fill(searchOut,
+      h('button', { class: 'btn pri wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
       gs.length ? section('Жанры', h('div', { class: 'chips wrap' }, gs.map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name)))) : null,
       section('Часто слушаете', trackList(topPlayed(20), { type: 'list', title: 'Часто слушаете', list: topPlayed(20) }, { empty: 'Здесь появятся треки, которые вы дослушиваете' })) || '');
     return;

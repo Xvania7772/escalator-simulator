@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612051317';
+<script>window.APP_VER = '202612051329';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -121,6 +121,9 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .seg button.on { background: var(--bg); color: var(--fg); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }
+.flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 10px; background: var(--bg); }
+.flt-bar .flt-count { width: 100%; }
+.flt-open { margin: 4px 0 8px; }
 .chip.on { background: var(--acc); color: var(--acc-fg); }
 .kv { display: block; padding: 7px 0; }
 .log { white-space: pre-wrap; font: 10.5px/1.45 ui-monospace, Menlo, monospace; background: var(--card); border-radius: 10px; padding: 8px; max-height: 40vh; overflow: auto; -webkit-user-select: text; user-select: text; }
@@ -190,6 +193,6 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612051317"></script>
+<script src="player.js?v=202612051329"></script>
 </body>
 </html>

@@ -219,3 +219,40 @@ export function newAlbums(n = 20) {
   return [...C.albums.values()].filter((a) => a.src === 'c').sort((a, b) => b.pid - a.pid).slice(0, n);
 }
 export function dailySeed() { const d = new Date(); return hash(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate()); }
+
+// ---------- фильтр «Случайно» ----------
+// f = { src: 'all'|'g'|'c', genres: [ключ жанра], dec: [1980, …], fresh: bool }
+// Жанр трека — из подписи его альбома в канале; у треков группы и треков без жанра — жанры их артиста (по альбомам канала).
+// Год — только у альбомов канала: с выбранным десятилетием треки без года не проходят.
+export function filterTracks(f) {
+  const p = profile();
+  const gs = new Set(f.genres || []);
+  const ds = new Set((f.dec || []).map(Number));
+  const out = [];
+  for (const t of C.tracks) {
+    if (f.src === 'g' && t.src !== 'g') continue;
+    if (f.src === 'c' && t.src !== 'c') continue;
+    if (f.fresh && (plays[t.key] || lastPlayed[t.key])) continue;
+    if (ds.size) {
+      const y = t.al && parseInt(t.al.year, 10);
+      if (!y || !ds.has(Math.floor(y / 10) * 10)) continue;
+    }
+    if (gs.size) {
+      let ok = false;
+      const ag = t.al && t.al.genres.length ? null : p.ag.get(t.pa);
+      if (ag) { for (const g of gs) if (ag.has(g)) { ok = true; break; } }
+      else if (t.al) { for (const g of t.al.genres) if (gs.has(g.toLowerCase())) { ok = true; break; } }
+      if (!ok) continue;
+    }
+    out.push(t);
+  }
+  return out;
+}
+export function filterTitle(f) {
+  const parts = [];
+  if (f.genres && f.genres.length) parts.push(f.genres.map((g) => '#' + ((C.genres.get(g) || {}).name || g)).join(' '));
+  if (f.dec && f.dec.length) parts.push(f.dec.map((d) => (d % 100 === 0 ? d : d % 100) + '-е').join(', '));
+  if (f.src === 'g') parts.push('моя музыка'); else if (f.src === 'c') parts.push('канал');
+  if (f.fresh) parts.push('новое');
+  return parts.join(' · ') || 'Вся музыка';
+}
