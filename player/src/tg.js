@@ -750,8 +750,11 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       if (ctl.cancelled) return;
       out.set(b, i * CHUNK);
       got[i] = 1;
+      const c0 = contig;
       while (contig < parts && got[contig]) contig++;
       bytes += b.length;
+      // потоковое воспроизведение: отдаём плееру всё, что скачано подряд от начала
+      if (ctl.onContig && contig > c0) ctl.onContig(out, Math.min(size, contig * CHUNK), contig >= parts, doc.mimeType || '');
       if (!tFirst) { tFirst = performance.now(); bFirst = bytes; }
       onProgress(bytes, size);
       // начало файла скачано подряд — можно начинать играть, не дожидаясь конца

@@ -4,6 +4,7 @@ import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix, filterTracks, popularTracks } from './mixes.js';
 import * as off from './offline.js';
+import { createStream, streamCodec, streamKind } from './stream.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -237,8 +238,10 @@ function entry(t, isCurrent) {
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
-  if (isCurrent && store.get('quick') !== '0') ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
-  const ent = { ctl, pre, done: false };
+  if (isCurrent && store.get('quick') !== '0' && !canStream()) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
+  const ent = { ctl, pre, done: false, last: null, sink: null };
+  // скачанное подряд начало — для потокового воспроизведения (и тем, кто подключится позже)
+  ctl.onContig = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
   ent.p = (async () => {
     const cb = await off.getBlob(t.key);
     if (cb) { log('«' + t.t + '» — из памяти телефона'); return URL.createObjectURL(cb); }
@@ -299,6 +302,43 @@ function prefetch() {
 }
 function onDownloaded(t) { const i = P.queue.findIndex((x, j) => j >= P.qi && x.t === t); if (i >= P.qi && i <= P.qi + ahead()) prefetch(); }
 
+// ---------- потоковое воспроизведение ----------
+// Трек играет, пока качается, из одного потока — без подмены файла (stream.js).
+// Не вышло (телефон не умеет, не FLAC) — ждём полный файл, как раньше.
+let curStream = null, streamSaid = false;
+function canStream() {
+  if (store.get('quick') === '0' || store.get('stream') === '0') return false;
+  const c = streamCodec();
+  if (!streamSaid) { streamSaid = true; log('поток: ' + streamKind() + (c ? ', FLAC (' + c + ')' : ', FLAC не умеет')); }
+  return !!c && store.get('stream_bad') !== String(window.APP_VER || '');
+}
+function openStream(ent) {
+  const st = createStream(audio, log);
+  st.ent = ent;
+  curStream = st; // ошибка аудио ещё до старта — тоже через st.fail
+  audio.src = st.url;
+  ent.sink = (b, end, fin) => st.push(b, end, fin);
+  if (ent.last) st.push(ent.last[0], ent.last[1], ent.last[2]);
+  return st;
+}
+function closeStream(st) {
+  if (!st) return;
+  st.close();
+  if (st.ent.sink) st.ent.sink = null;
+  if (curStream === st) curStream = null;
+}
+// поломка самого механизма (а не одного файла) — до следующей версии плеера играем по-старому
+// (в фоне iOS может не открыть поток — это не поломка)
+const streamBroken = (why) => /addSourceBuffer|буфер|аудио|не открылся|Error/.test(why) && !/не FLAC|STREAMINFO|кадр|частота/.test(why) && !document.hidden;
+function streamFailed(st, why, t, ent, my) {
+  if (curStream !== st) return;
+  if (streamBroken(why)) store.set('stream_bad', String(window.APP_VER || ''));
+  const pos = audio.currentTime;
+  log('поток сломался (' + why + ', позиция ' + pos.toFixed(1) + ' с) — доигрываю из полного файла');
+  P.loading = !ent.done; waitingFull = true; emit();
+  ent.p.then((full) => { if (my === req && current() === t && curStream === st) { closeStream(st); audio.disableRemotePlayback = false; swapToFull(full, null); } }).catch(() => {});
+}
+
 // ---------- воспроизведение ----------
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0;
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
@@ -322,16 +362,27 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
+  closeStream(curStream);
   setMeta(t);
   emit();
   cleanup();
   const t0 = performance.now();
   const ent = entry(t, true);
   busy.loading = !ent.done;
-  let url, partial = false;
+  let url, partial = false, st = null;
   try {
     if (ent.done || store.get('quick') === '0') url = await ent.p;
-    else {
+    else if (!seek && canStream()) {
+      // играть из потока, как только впереди есть пара секунд звука; полный файл раньше — играем его
+      st = openStream(ent);
+      const w = await Promise.race([st.ready.then(() => 'поток'), st.failed, ent.p.then(() => 'файл')]);
+      if (my !== req) { closeStream(st); return; }
+      if (w !== 'поток') {
+        if (w !== 'файл') { log('поток не пошёл: ' + w + ' — жду полный файл'); if (streamBroken(w)) store.set('stream_bad', String(window.APP_VER || '')); }
+        closeStream(st); st = null;
+        url = await ent.p;
+      }
+    } else {
       // что раньше: начало файла (быстрый старт) или весь файл
       const pre = await Promise.race([ent.pre, ent.p.then(() => null)]);
       // ждём полный файл: подмена файла посреди песни даёт слышимую запинку
@@ -343,6 +394,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
       if (pre && !ent.done) { url = pre; partial = true; } else url = await ent.p;
     }
   } catch (e) {
+    closeStream(st);
     if (my !== req) return;
     P.loading = false; emit();
     if (!autoplay) return;
@@ -361,11 +413,16 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (my !== req) return;
   fails = 0; goneSkips = 0;
   P.partial = partial; waitingFull = false;
-  audio.src = url;
-  if (seek) { try { audio.currentTime = seek; } catch (e) {} }
+  if (st) {
+    st.failed.then((why) => streamFailed(st, why, t, ent, my));
+  } else {
+    audio.disableRemotePlayback = false;
+    audio.src = url;
+    if (seek) { try { audio.currentTime = seek; } catch (e) {} }
+  }
   P.loading = false;
   if (autoplay) {
-    try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : '') + ')'); }
+    try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : st ? ', поток' : '') + ')'); }
     catch (e) { log('play(): ' + e.name + ' ' + e.message); }
   }
   if (partial) {
@@ -406,7 +463,7 @@ function swapToFull(full, preUrl) {
   };
   audio.addEventListener('loadedmetadata', onMeta);
   audio.src = full;
-  setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
+  if (preUrl) setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
   log('переключился на полный файл (позиция ' + pos.toFixed(1) + ' с)');
   emit();
 }
@@ -444,12 +501,13 @@ audio.addEventListener('timeupdate', () => {
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {
   // звук остановился посреди трека в ожидании данных — это и есть запинка
-  if (ev === 'waiting' && !P.loading && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : '') + ')');
+  if (ev === 'waiting' && !P.loading && !audio.seeking && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : curStream ? ', поток' : '') + ')');
   emit();
   if (ev === 'pause') persist();
   try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing'; } catch (e) {}
 });
 audio.addEventListener('error', () => {
+  if (curStream && curStream.alive()) { curStream.fail('ошибка аудио: код ' + (audio.error && audio.error.code)); return; }
   if (P.partial) { waitingFull = true; P.loading = true; log('начало файла не играется, жду докачку'); emit(); return; }
   log('ошибка аудио: код ' + (audio.error && audio.error.code));
 });
@@ -518,4 +576,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });
