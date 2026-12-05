@@ -222,6 +222,13 @@ function mixTile(m) {
   cv.appendChild(h('button', { class: 'tplay', 'aria-label': 'Играть', onclick: (e) => { e.stopPropagation(); haptic('medium'); playContext(desc); } }, icon('play', 22)));
   return h('div', { class: 'tile', onclick: () => go('mix', desc) }, cv, h('div', { class: 'tt' }, m.title), h('div', { class: 'ts' }, m.sub || ''));
 }
+// альбомы артиста: [свои, сборники]. Сборник — в подписи «VA», «Various», «Сборник»… (артистом считается по первому треку)
+const COMP = /^(va|v a|various|various artists|сборник|разные|разные исполнители|ost|саундтрек)\b/;
+function discog(a) {
+  const own = [], comp = [];
+  for (const al of a.albums) (COMP.test(norm(al.artist || '')) ? comp : own).push(al);
+  return [own, comp];
+}
 function hscroll(items) { return h('div', { class: 'hs' }, items); }
 function card(title, sub, onclick, cls, x, glyph) {
   return h('div', { class: 'card ' + (cls || ''), onclick }, glyph ? h('div', { class: 'cov card-c glyph' }, glyph) : cover(x || null, 'card-c', title), h('div', { class: 'card-t' }, h('b', null, title), sub ? h('span', null, sub) : null));
@@ -335,8 +342,21 @@ const VIEWS = {
       h('div', { class: 'hero-a' }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name), h('h1', null, a.name),
         h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · '))),
       playButtons(desc, list),
-      a.albums.length ? section('Альбомы', hscroll(a.albums.map(albumTile))) : null,
+      a.albums.length ? h('section', null,
+        h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
+        hscroll(discog(a).flat().slice(0, 20).map(albumTile))) : null,
       section('Треки', trackList(list, desc, { limit: 50 })));
+  },
+
+  // Дискография списком, как в Spotify: свои альбомы (новые сверху), потом сборники, где он есть
+  discog({ an }) {
+    const a = artistByKey(an);
+    if (!a) return h('div', { class: 'view' }, header('Артист не найден'));
+    const [own, comp] = discog(a);
+    const row = (al) => listRow(al.title, [al.year, plural(al.tracks.length, 'трек', 'трека', 'треков'), comp.includes(al) ? al.artist : ''].filter(Boolean).join(' · '), () => go('album', { key: al.key }), null, al);
+    return h('div', { class: 'view' }, header(a.name, 'Дискография'),
+      own.length ? section('Альбомы', pager(own, row)) : null,
+      comp.length ? section('Сборники', pager(comp, row)) : null);
   },
 
   album({ key }) {
