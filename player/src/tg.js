@@ -268,6 +268,9 @@ async function makeLinkOneTime(shared) {
 // Кто подключён из семьи (сессии твинка с именем «Vinyl · …»)
 export async function familyList() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
+  // для разбора в логе (только на этом телефоне): какие входы видит Telegram и в каком они состоянии
+  const day = (t) => new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  log('входы твинка: ' + (r.authorizations || []).map((a) => '«' + (a.deviceModel || '?') + '»' + (a.current ? ' это' : '') + (a.unconfirmed ? ' неподтв.' : '') + (a.passwordPending ? ' незаверш.' : '') + ' с ' + day(a.dateCreated)).join(', '));
   const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
   // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем.
   // «Неподтверждённые» — это рабочие свежие входы (ключ индексатора, новые родные): их подтверждаем, а не удаляем
