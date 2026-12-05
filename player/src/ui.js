@@ -1,5 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey } from './util.js';
+import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
@@ -424,7 +425,7 @@ const VIEWS = {
     const logSec = section('Лог', logEl,
       h('div', { class: 'pbtns' },
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
-        h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится ссылка-приглашение.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
+        h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится код от владельца.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',
         h('div', { class: 'kv' }, 'Группа: ' + plural(st.g, 'трек', 'трека', 'треков')),
@@ -551,7 +552,7 @@ function familySection() {
           h('div', { class: 'ts' }, 'был(а) ' + new Date(f.active * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))),
         f.current ? null : h('button', { class: 'btn', onclick: async (e) => {
           e.stopPropagation();
-          if (!(await confirmBox('Отключить «' + f.name + '»? Музыка у него перестанет работать, пока не пришлёте новую ссылку.'))) return;
+          if (!(await confirmBox('Отключить «' + f.name + '»? Музыка у него перестанет работать, пока не дадите ему код снова.'))) return;
           try { await backend.familyRevoke(f.hash); toast('Отключено'); } catch (er) { toast('Не вышло: ' + (er.errorMessage || er.message)); }
           refresh();
         } }, 'Отключить'))) : [h('div', { class: 'sub' }, 'Пока никого')]);
@@ -562,36 +563,39 @@ function familySection() {
   return section('Семья',
     h('div', { class: 'kv' }, 'Вы: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты, история и подборки — только ваши.'),
     owner ? [
-      h('div', { class: 'sub' }, 'Одна ссылка на всю семью: отправьте её кому хотите. Человек открывает её в своём Telegram — и сразу слушает, со своими лайками и плейлистами. Каждый появится ниже под своим именем, отключить можно любого.'),
+      h('div', { class: 'sub' }, 'Один код на всю семью: дайте его кому хотите. Человек открывает @' + BOT + ', жмёт «Плеер», вводит код — и сразу слушает, со своими лайками и плейлистами. Каждый появится ниже под своим именем, отключить можно любого.'),
       h('div', { class: 'pbtns' },
         h('button', { class: 'btn pri', onclick: async () => {
-          toast('Готовлю ссылку…');
+          toast('Готовлю код…');
           try {
             const r = await backend.familyInvite(() => prompt('Облачный пароль твинка', 'На твинке ещё включён облачный пароль. Лучше отключите его (Telegram твинка → Настройки → Конфиденциальность → Облачный пароль), тогда этот вопрос пропадёт. Или введите его — один раз, приложение его не сохраняет.', '', true));
-            showInvite(r.short ? 'https://t.me/' + BOT + '?start=f' + r.short : 'https://t.me/' + BOT + '?startapp=' + r.code);
+            if (!r.short) throw new Error('код не получился (подробности в логе)');
+            showInvite(r.short);
           } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
         } }, 'Пригласить'),
         h('button', { class: 'btn', onclick: async () => {
-          if (!(await confirmBox('Сменить ссылку? Старая перестанет открываться. Кто уже подключён — продолжит слушать.'))) return;
-          try { await backend.familyResetLink(); toast('Старая ссылка отключена. Новая — по кнопке «Пригласить»'); } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
-        } }, 'Сменить ссылку')),
+          if (!(await confirmBox('Сменить код? Старый перестанет работать. Кто уже подключён — продолжит слушать.'))) return;
+          try { await backend.familyResetLink(); toast('Старый код отключён. Новый — по кнопке «Пригласить»'); } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
+        } }, 'Сменить код')),
       h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключены'), listEl,
     ] : h('div', { class: 'sub' }, 'Музыка идёт из общей базы владельца.'));
 }
-function showInvite(link) {
-  const copy = async (v, what) => {
-    try { await navigator.clipboard.writeText(v); toast(what + ' скопирован' + (what === 'Ссылка' ? 'а' : '')); }
-    catch (e) { prompt(what, 'Скопируйте вручную', v); }
+function showInvite(code) {
+  const pc = prettyCode(code);
+  const copy = async (v) => {
+    try { await navigator.clipboard.writeText(v); toast('Код скопирован'); }
+    catch (e) { prompt('Код', 'Скопируйте вручную', v); }
   };
-  const text = 'Музыка 🎧 Открой ссылку — плеер сразу заработает.';
-  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ссылка для семьи'),
-    h('div', { class: 'sub' }, 'Одна на всех — можно отправлять каждому. Отправляйте только своим: по ней слушают через ваш общий аккаунт.'),
+  const text = 'Музыка 🎧 Открой бота, нажми «Плеер» и введи код: ' + pc;
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Код для семьи'),
+    h('div', { class: 'invcode' }, pc),
+    h('div', { class: 'sub' }, 'Один код на всех. Человек открывает @' + BOT + ', жмёт «Плеер» и вводит код — дальше слушает со своими лайками и плейлистами. Давайте только своим: по коду слушают через ваш общий аккаунт.'),
     h('div', { class: 'opts' },
       h('button', { class: 'btn wide pri', onclick: () => {
-        const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);
+        const u = 'https://t.me/share/url?url=' + encodeURIComponent('https://t.me/' + BOT) + '&text=' + encodeURIComponent(text);
         if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u);
       } }, 'Отправить в Telegram'),
-      h('button', { class: 'btn wide', onclick: () => copy(link, 'Ссылка') }, 'Скопировать ссылку'),
+      h('button', { class: 'btn wide', onclick: () => copy(pc) }, 'Скопировать код'),
       h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
   $('modal').classList.add('open');
 }

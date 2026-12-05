@@ -45,7 +45,7 @@ export const viaFamily = () => !!window.__mockRelative;
 export function inviteCode() { return 'TEST-INVITE'; }
 const fam = [{ hash: 1, name: 'Мама', active: Math.floor(Date.now() / 1000) - 3600, current: false }];
 export async function familyLink(name) { await sleep(800); fam.push({ hash: fam.length + 1, name, active: Math.floor(Date.now() / 1000), current: false }); return { code: 'A'.repeat(400), shared: false }; }
-export async function familyInvite() { await sleep(500); return { code: 'B'.repeat(400), short: 'Ab3dEf7hJk' }; }
+export async function familyInvite() { await sleep(500); return { code: 'B'.repeat(400), short: 'K7PQ2MXZ4RT' }; }
 export async function familyResetLink() { await sleep(300); }
 export async function indexerKey() { await sleep(500); return 'C'.repeat(400); }
 export async function indexerStatus() { await sleep(100); return null; }

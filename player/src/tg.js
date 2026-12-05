@@ -3,6 +3,7 @@ import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { store, log, sleep, withTimeout, UNAME, isGone, markGone } from './util.js';
+import * as inv from './invite.js';
 
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
@@ -138,34 +139,20 @@ export async function familyInvite(askPassword) {
   log('семейная ссылка создана');
   return { code, short: await shortInvite(code) };
 }
-// Короткая ссылка t.me/<бот>?start=f<код>: длинный код отдаём боту (сообщением от твинка),
-// бот по короткой ссылке присылает кнопку с полной. Не вышло — останется длинная ссылка.
-const INVITE_BOT = 'vinyl_tg_bot';
+// Короткий код (и ссылка t.me/<бот>?startapp=<код>): длинный код шифруется и лежит на telegra.ph (см. invite.js).
+// Не вышло — остаётся длинная ссылка.
 async function shortInvite(code) {
   const tag = code.slice(-16);
   const saved = (store.get('fam_short') || '').split(':');
   if (saved[0] && saved[1] === tag) return saved[0];
   try {
-    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-    const rnd = crypto.getRandomValues(new Uint8Array(10));
-    const s = Array.from(rnd, (x) => abc[x % abc.length]).join('');
-    const bot = await client.getInputEntity(INVITE_BOT);
-    const sent = await withTimeout(client.sendMessage(bot, { message: '/famset ' + s + ' ' + code }), 15000, 'бот');
-    for (let i = 0; i < 24; i++) {
-      await sleep(500);
-      const ms = await client.getMessages(bot, { limit: 5, minId: sent.id });
-      const ok = ms.find((x) => !x.out && x.message === '✓ ' + s);
-      if (ok) {
-        try { await client.deleteMessages(bot, [sent.id, ok.id], { revoke: true }); } catch (e) {}
-        store.set('fam_short', s + ':' + tag);
-        log('короткая ссылка готова');
-        return s;
-      }
-      if (ms.some((x) => !x.out)) break; // бот ответил что-то другое (старая версия бота или код занят)
-    }
-    try { await client.deleteMessages(bot, [sent.id], { revoke: true }); } catch (e) {}
-    log('бот не ответил — ссылка будет длинной');
-  } catch (e) { log('короткая ссылка: ' + (e.errorMessage || e.message)); }
+    let tok = store.get('tph_tok');
+    if (!tok) { tok = await withTimeout(inv.account(), 15000, 'telegra.ph'); store.set('tph_tok', tok); }
+    const r = await withTimeout(inv.publish(code, tok), 30000, 'telegra.ph');
+    store.set('fam_short', r.code + ':' + tag + ':' + r.path);
+    log('короткий код готов');
+    return r.code;
+  } catch (e) { log('короткий код: ' + (e.errorMessage || e.message)); }
   return null;
 }
 // ---------- ключ для индексатора (GitHub Actions) ----------
@@ -191,6 +178,8 @@ export async function indexerStatus() {
 export async function familyResetLink() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
   for (const a of r.authorizations || []) if (a.deviceModel === KEY_DM) { try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); } catch (e) {} }
+  const sh = (store.get('fam_short') || '').split(':');
+  if (sh[2] && store.get('tph_tok')) await inv.wipe(sh[2], store.get('tph_tok'));
   store.del('fam_key'); store.del('fam_short');
 }
 async function ownLoginFromKey() {
@@ -265,8 +254,18 @@ function parseInvite(code) {
   } catch (e) { return null; }
 }
 
+// введённое руками: короткий код, ссылка с ним или длинная ссылка
+async function famFrom(v) {
+  if (inv.isShortCode(v)) { try { return parseFamily(await inv.resolve(v)); } catch (e) { log('код: ' + e.message); return null; } }
+  return parseFamily(v);
+}
 // ui: { ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
 export async function init(ui, startParam) {
+  // короткий код вместо длинной ссылки: достаём длинный с telegra.ph
+  if (startParam && inv.isShortCode(startParam)) {
+    try { const l = await withTimeout(inv.resolve(startParam), 20000, 'код'); log(l ? 'код-приглашение прочитан' : 'код-приглашение не подошёл (устарел?)'); startParam = l; }
+    catch (e) { log('код-приглашение: ' + (e.errorMessage || e.message)); startParam = null; }
+  }
   // ссылка из семьи: применяем, если это новая ссылка (старую не применяем повторно поверх рабочей сессии)
   const fam = startParam && parseFamily(startParam);
   if (fam && fam.code === store.get('fam_key')) log('это ваша же семейная ссылка — на этом телефоне ничего не меняю');
@@ -276,11 +275,11 @@ export async function init(ui, startParam) {
   let apiId = parseInt(store.get('api_id') || '', 10);
   let apiHash = store.get('api_hash') || '';
   while (!apiId || !apiHash) {
-    const v = await ui.ask('Вход', 'Попросите ссылку у владельца (⚙ → Семья) и откройте её. Или вставьте сюда код из неё. Владелец: api_id с my.telegram.org');
-    const f = parseFamily(v);
+    const v = await ui.ask('Вход', 'Введите код от владельца (например K7PQ-2MXZ-4RT). Владелец: api_id с my.telegram.org');
+    const f = await famFrom(v);
     if (f) { applyFamily(f); location.reload(); return new Promise(() => {}); }
-    const inv = parseInvite(v);
-    if (inv) { apiId = inv.apiId; apiHash = inv.apiHash; break; }
+    const pi = parseInvite(v);
+    if (pi) { apiId = pi.apiId; apiHash = pi.apiHash; break; }
     if (/^\d+$/.test(v)) { apiId = parseInt(v, 10); apiHash = await ui.ask('api_hash', 'Длинная строка с my.telegram.org', true); }
   }
   store.set('api_id', String(apiId));
@@ -294,13 +293,13 @@ export async function init(ui, startParam) {
   await client.start({
     phoneNumber: async () => {
       while (!method) {
-        method = await ui.choose('Вход', (store.get('fam_pending') ? 'Эта ссылка уже использована или отключена — попросите у владельца новую (⚙ → Семья).' : 'Музыка берётся через общий аккаунт. Если вы из семьи — попросите у владельца ссылку (⚙ → Семья).'), [
-          ['fam', 'У меня есть ссылка или код от владельца'],
+        method = await ui.choose('Вход', (store.get('fam_pending') ? 'Эта ссылка уже использована или отключена — попросите у владельца код (⚙ → Семья).' : 'Музыка берётся через общий аккаунт. Если вы из семьи — попросите у владельца код (⚙ → Семья).'), [
+          ['fam', 'У меня есть код от владельца'],
           ['qr', 'Владелец: по QR-коду с телефона, где открыт твинк'],
           ['phone', 'Владелец: по номеру твинка'],
         ]);
         if (method === 'fam') {
-          const f = parseFamily(await ui.ask('Код от владельца', 'Вставьте ссылку или код целиком'));
+          const f = await famFrom(await ui.ask('Код от владельца', 'Например K7PQ-2MXZ-4RT'));
           if (f) { applyFamily(f); location.reload(); await new Promise(() => {}); }
           method = null;
         }
@@ -622,6 +621,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('fam_pending'); store.del('fam_tries');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('fam_pending'); store.del('fam_tries');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
