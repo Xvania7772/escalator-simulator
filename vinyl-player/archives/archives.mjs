@@ -7,6 +7,7 @@
 // В публичный лог — только числа.
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
+import { CustomFile } from 'telegram/client/uploads.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -125,6 +126,17 @@ const nNew = todo.length;
 if (minDone) await scan(minDone, 0);
 say('новых сверху ' + nNew + ', старых ' + (todo.length - nNew));
 say('к заливке ' + todo.length + ' архивов (просмотрено страниц ' + pages + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ', многотомных частей ' + skPart + ')');
+// все архивы залиты — метка arch:done в «Vinyl · каталог»: после неё индексатор начинает пересылку в копию (раньше — нет, чтобы не мешать)
+if (!todo.length) {
+  let svc = null;
+  for await (const d of tw.iterDialogs({})) if (d.isChannel && d.title === 'Vinyl · каталог') { svc = d.entity; break; }
+  const has = svc && (await tw.getMessages(svc, { limit: 100 })).some((m) => /"kind":"arch:done"/.test(m.message || ''));
+  if (svc && !has) {
+    const buf = Buffer.from('done');
+    await tw.sendFile(svc, { file: new CustomFile('arch-done.txt', buf.length, '', buf), caption: JSON.stringify({ kind: 'arch:done', v: 1, at: Math.floor(Date.now() / 1000) }), forceDocument: true, silent: true });
+    say('архивы закончились — метка для копии поставлена'); summary('Архивы закончились: дальше индексатор пересылает копию');
+  }
+}
 
 // ---------- скачивание: 1 МБ кусками в несколько потоков, прямо на диск ----------
 // Связь с дата-центром может умереть молча — запрос висит вечно (так запуск простоял 45 мин). Поэтому у всего — таймаут,

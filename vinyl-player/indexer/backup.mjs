@@ -12,6 +12,7 @@
 // (runBackup: новые посты и следующая часть старых, пока не перешлётся всё).
 // Если Telegram ограничил аккаунт (PEER_FLOOD и т. п.), в каталог кладётся метка bk:stop — дальше никто не пересылает,
 // пока её не удалят вручную.
+// Начинает только после метки arch:done (её ставит скрипт архивов, когда залито всё) — чтобы не мешать архивам.
 // В публичный лог — только числа.
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
@@ -240,6 +241,7 @@ async function backupAll(create, minutes, limit) {
   Object.assign(N, { sent: 0, calls: 0, gone: 0, flood: 0, floodSec: 0, maxWait: 0, retry: 0 });
   if (!(await channels(create))) { say('копия: канала ещё нет — пропускаю'); return; }
   const all0 = await listSvc();
+  if (!all0['arch:done']) { say('копия: ждёт, пока зальются все архивы (метка arch:done)'); return; }
   if (all0[STOP_KIND]) { console.log('::warning::Копия остановлена: Telegram ограничивал аккаунт (метка bk:stop в «Vinyl · каталог»)'); return; }
   try { await reconcile(all0); } catch (e) { say('копия: сверка не удалась (' + errOf(e).replace(/[^A-Z_0-9 ]/g, '') + ') — пропускаю запуск'); return; }
   for (const src of ORDER) {
