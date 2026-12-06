@@ -30,8 +30,8 @@ import { CustomFile } from 'telegram/client/uploads.js';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import { runBackup } from './backup.mjs';
-// копия каналов после каждого прохода — начнётся сама, когда зальются все архивы (метка arch:done, см. backup.mjs)
-const BACKUP_AFTER_INDEX = true;
+// копия каналов после каждого прохода — отложена владельцем (сначала архивы). Включить — true (и она начнётся после метки arch:done)
+const BACKUP_AFTER_INDEX = false;
 
 // src — буква источника в плеере (ключи треков 'c123', 'm123'), pre — приставка вида файла.
 // Маленький канал идёт первым: большой может съесть весь лимит времени.
