@@ -197,14 +197,16 @@ if (!todo.length) {
 // Связь с дата-центром может умереть молча — запрос висит вечно (так запуск простоял 45 мин). Поэтому у всего — таймаут,
 // а после нескольких таймаутов подряд — переподключение.
 const withTO = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('TIMEOUT ' + what)), ms))]);
-let reconnecting = null, toRow = 0;
+// своё переподключение у каждого клиента: твинк качает, бот заливает — одновременно
+const reconnecting = new Map();
+let toRow = 0;
 async function reconnect(cl, why) {
-  if (!reconnecting) reconnecting = (async () => {
+  if (!reconnecting.has(cl)) reconnecting.set(cl, (async () => {
     N.reconn = (N.reconn || 0) + 1; say('переподключаюсь (' + why + ')');
     try { await withTO(cl.disconnect(), 10000, 'отключение'); } catch (e) {}
     try { await withTO(cl.connect(), 30000, 'подключение'); } catch (e) { say('переподключение не удалось'); }
-  })().finally(() => { reconnecting = null; });
-  return reconnecting;
+  })().finally(() => { reconnecting.delete(cl); }));
+  return reconnecting.get(cl);
 }
 async function download(doc, file) {
   const size = Number(doc.size), CH = 1048576, parts = Math.ceil(size / CH);
@@ -217,7 +219,7 @@ async function download(doc, file) {
       if (i >= parts) return;
       for (let a = 1; ; a++) {
         try {
-          if (reconnecting) await reconnecting;
+          if (reconnecting.has(tw)) await reconnecting.get(tw);
           const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
           fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
           toRow = 0;
@@ -395,43 +397,65 @@ const bkP = process.env.ARCH_BACKUP !== '1' ? Promise.resolve() : runBackup(tw, 
   .catch((e) => console.log('::warning::копия: ' + String(e.errorMessage || e.message).replace(/[^A-Za-zА-Яа-я_0-9 ]/g, '')));
 
 // ---------- основной цикл ----------
+// Конвейер: пока бот заливает архив, твинк уже качает следующий (разные аккаунты — друг другу не мешают).
+// Распаковка и разбор (синхронные) идут, только когда ничего не качается и не заливается.
 fs.mkdirSync(WORK, { recursive: true });
-say('свободно на диске: ' + Math.round(+run('df', ['-B1', '--output=avail', WORK]).split('\n')[1] / 1073741824) + ' ГБ');
-for (const [i, x] of todo.entries()) {
-  if (Date.now() - T0 > BUDGET) { say('остановился по времени'); break; }
-  if (done.has(x.src)) continue; // том многотомного уже залит как часть набора
-  const pdir = path.join(WORK, 'p'), dir = path.join(WORK, 'x');
-  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(pdir, { recursive: true, force: true });
+const freeB = () => +run('df', ['-B1', '--output=avail', WORK]).split('\n')[1];
+say('свободно на диске: ' + Math.round(freeB() / 1073741824) + ' ГБ');
+const pdir = path.join(WORK, 'p'), dir = path.join(WORK, 'x');
+const items = todo.filter((x) => !done.has(x.src));
+const partsList = (x) => (x.set ? x.set.list : [{ doc: x.doc, name: 'set.' + x.ext }]);
+function fetchArch(x) {
+  fs.rmSync(pdir, { recursive: true, force: true });
   fs.mkdirSync(pdir, { recursive: true });
+  const t0 = Date.now();
+  return (async () => { for (const p of partsList(x)) await download(p.doc, path.join(pdir, p.name)); return (Date.now() - t0) / 1000; })().catch(() => null);
+}
+const timeLeft = () => Date.now() - T0 < BUDGET;
+let pre = null, nPre = 0; // { j, p } — скачивание следующего, идёт во время заливки
+for (let j = 0; j < items.length; j++) {
+  if (!timeLeft()) { say('остановился по времени'); break; }
+  const x = items[j], i = j;
+  let dl;
+  if (pre && pre.j === j) { dl = await pre.p; nPre++; }
+  else {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (x.size * 2.3 > freeB()) { failed('нет места на диске'); say('#' + i + ': не помещается на диск (' + MB(x.size) + ' МБ)'); continue; }
+    dl = await fetchArch(x);
+  }
+  pre = null;
   const size = x.size;
-  const free = +run('df', ['-B1', '--output=avail', WORK]).split('\n')[1];
-  if (size * 2.3 > free) { failed('нет места на диске'); say('#' + i + ': не помещается на диск (' + MB(size) + ' МБ)'); continue; }
-  let t0 = Date.now();
-  const files = x.set ? x.set.list : [{ doc: x.doc, name: 'set.' + x.ext }];
-  try { for (const p of files) await download(p.doc, path.join(pdir, p.name)); } catch (e) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
-  const dl = (Date.now() - t0) / 1000;
+  if (dl === null) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
   N.arch++; N.archMB += size / 1048576; N.dlSec += dl;
   if (x.set) N.sets = (N.sets || 0) + 1;
+  fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  t0 = Date.now();
+  let t0 = Date.now();
+  const files = partsList(x);
   let f = path.join(pdir, x.set ? x.set.entry.name : files[0].name);
   // разбитый zip (x.zip + x.z01…) — сначала склеиваем
-  if (x.set && x.set.kind === 'zip') { const j = path.join(pdir, 'joined.zip'); if (tryRun('zip', ['-q', '-s', '0', f, '--out', j]) !== null) f = j; }
+  if (x.set && x.set.kind === 'zip') { const jz = path.join(pdir, 'joined.zip'); if (tryRun('zip', ['-q', '-s', '0', f, '--out', jz]) !== null) f = jz; }
   // «x.7z.001, .002…» — это просто разрезанный файл: склеиваем по порядку
   if (x.set && x.set.kind === 'num') {
-    const j = path.join(pdir, 'joined.' + (/\.(\w+)$/.exec(x.set.base) || [, '7z'])[1].toLowerCase());
-    for (const p of x.set.list) { fs.appendFileSync(j, fs.readFileSync(path.join(pdir, p.name))); fs.rmSync(path.join(pdir, p.name)); }
-    f = j;
+    const jn = path.join(pdir, 'joined.' + (/\.(\w+)$/.exec(x.set.base) || [, '7z'])[1].toLowerCase());
+    for (const p of x.set.list) { fs.appendFileSync(jn, fs.readFileSync(path.join(pdir, p.name))); fs.rmSync(path.join(pdir, p.name)); }
+    f = jn;
   }
   const r = x.ext === 'rar' ? tryRunErr('unrar', ['x', '-p-', '-o+', '-idq', f, dir + '/']) : tryRunErr('7z', ['x', '-p-', '-y', '-o' + dir, f]);
   fs.rmSync(pdir, { recursive: true, force: true });
+  let albums = null;
   // одиночный файл оказался томом набора («нет следующего тома») — его зальёт набор, частично не берём
-  if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); say('#' + i + ': это часть многотомного — пропускаю'); continue; }
-  if (!r.ok && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); continue; }
-  let albums;
-  try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); continue; }
+  if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); say('#' + i + ': это часть многотомного — пропускаю'); }
+  else if (!r.ok && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); }
+  else {
+    try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); }
+    if (albums && !albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); albums = null; }
+  }
   const unp = (Date.now() - t0) / 1000;
-  if (!albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); continue; }
+  // следующий архив — качать уже сейчас, если поместится рядом с распакованным
+  const nx = items[j + 1];
+  if (nx && timeLeft() && nx.size * 2.3 < freeB() - 2 * 1073741824) pre = { j: j + 1, p: fetchArch(nx) };
+  if (!albums) { fs.rmSync(dir, { recursive: true, force: true }); continue; }
   t0 = Date.now();
   const up0 = N.upMB;
   try { for (const al of albums) await upload(al, x.src); done.add(x.src); }
@@ -444,7 +468,7 @@ for (const [i, x] of todo.entries()) {
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();
