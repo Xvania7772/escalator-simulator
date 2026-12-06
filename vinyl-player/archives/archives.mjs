@@ -37,7 +37,7 @@ const UNRAR = !process.env.ARCH_NO_UNRAR && has('unrar');
 const ZIP = has('zip');
 const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (e) { return null; } };
 // как tryRun, но при ошибке возвращает и её текст (нужно узнать «нет следующего тома»)
-const tryRunErr = (cmd, args) => { try { return { ok: true, out: run(cmd, args) }; } catch (e) { return { ok: false, out: String(e.stdout || '') + String(e.stderr || '') }; } };
+const tryRunErr = (cmd, args) => { try { return { ok: true, out: run(cmd, args) }; } catch (e) { return { ok: false, code: e.status != null ? e.status : e.code, out: String(e.stdout || '') + String(e.stderr || '') }; } };
 
 // счётчики для лога (только числа)
 const N = { arch: 0, archMB: 0, dlSec: 0, upMB: 0, upSec: 0, albums: 0, tracks: 0, conv: 0, cue: 0, mp3: 0, flood: 0, floodSec: 0, fail: {} };
@@ -477,7 +477,12 @@ for (let j = 0; j < items.length; j++) {
   let albums = null;
   // одиночный файл оказался томом набора («нет следующего тома») — его зальёт набор, частично не берём
   if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); say('#' + i + ': это часть многотомного — пропускаю'); }
-  else if (!r.ok && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); }
+  else if (!r.ok && !walk(dir).length) {
+    failed('не распаковался (пароль?)');
+    // на своём ПК показываем, что сказал 7-Zip; в публичных логах GitHub — только номер
+    const why = process.env.GITHUB_ACTIONS ? '' : ' — ' + (String(r.out).split(/\r?\n/).map((l) => l.trim()).filter((l) => /error|wrong|password|cannot|can not|unsupported|ошибк|парол/i.test(l)).slice(-2).join(' | ').slice(0, 200) || 'код ' + r.code);
+    say('#' + i + ': не распаковался' + why);
+  }
   else {
     try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); }
     if (albums && !albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); albums = null; }

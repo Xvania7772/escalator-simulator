@@ -59,6 +59,22 @@ function check() {
 if (process.argv.includes('--check')) process.exit(check() ? 0 : 1);
 if (!check()) { console.log('\nНе всё готово — см. строки «НЕТ» выше (и README.md).'); process.exit(1); }
 if (seven) env.ARCH_7Z = seven;
+
+// ---------- только одна копия ----------
+// Две копии сразу качают один и тот же архив в одну папку и портят друг другу файлы («не распаковался» подряд).
+// И новая копия стирала флаг паузы, поэтому старая не останавливалась.
+const LOCK = path.join(DIR, 'RUN.lock');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+try {
+  const old = parseInt(fs.readFileSync(LOCK, 'utf8'), 10);
+  if (old && old !== process.pid && alive(old)) {
+    console.log('\nУже запущено в другом окне (процесс ' + old + '). Вторую копию не запускаю.');
+    console.log('Остановить ту — pause.cmd (дольёт архив и выйдет). Если окна точно нет, а это сообщение не уходит — удалите файл RUN.lock.');
+    process.exit(1);
+  }
+} catch (e) {}
+fs.writeFileSync(LOCK, String(process.pid));
+process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.rmSync(LOCK); } catch (e) {} });
 try { fs.rmSync(PAUSE, { force: true }); } catch (e) {}
 
 // ---------- не давать компьютеру уснуть, пока работаем ----------
@@ -71,7 +87,7 @@ try {
   if (awake) awake.on('error', () => {});
 } catch (e) {}
 const bye = (code) => { try { awake && awake.kill(); } catch (e) {} process.exit(code); };
-process.on('SIGINT', () => { say('остановлено (Ctrl+C). Недолитый альбом при следующем запуске перезальётся сам.'); bye(0); });
+for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => { say('остановлено (Ctrl+C). Недолитый альбом при следующем запуске перезальётся сам.'); bye(0); });
 
 // ---------- запуск одного скрипта с выводом в окно и лог ----------
 function runScript(file, extra = {}) {
