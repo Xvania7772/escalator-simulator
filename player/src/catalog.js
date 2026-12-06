@@ -34,7 +34,7 @@ export async function loadLocal() {
   }
   const pages = await db.all('pages');
   for (const p of pages) for (const r of p.recs) raw[p.src][p.kind].set(r.id, r);
-  for (const k of ['g:hist', 'c:hist']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0, seen: 0 };
+  for (const k of ['g:hist', 'c:hist', 'a:hist']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0, seen: 0 };
   topicList = (await db.get('kv', 'topics')) || [];
   cidx = (await db.get('kv', 'cidx')) || null;
   if (cidx) {
@@ -56,6 +56,8 @@ const SLOTS = IDX.flatMap(([src, pre]) => ['base', 'delta'].map((k) => ({ src, n
 let cidx = null;            // {base: {id, top, built, nA}, delta: {...}, 'm:base': {...}, 'm:delta': {...}} — какие файлы уже скачаны
 let idxLoading = null;
 const hasC = () => !!(cidx && (cidx.base || cidx.delta)); // есть каталог clubfanlossless
+// верх готового каталога источника (pre: '' — clubfanlossless, 'a:' — архивы…)
+const srcTop = (pre) => Math.max((cidx && cidx[pre + 'base'] && cidx[pre + 'base'].top) || 0, (cidx && cidx[pre + 'delta'] && cidx[pre + 'delta'].top) || 0);
 const idxTop = () => Math.max((cidx && cidx.base && cidx.base.top) || 0, (cidx && cidx.delta && cidx.delta.top) || 0);
 async function parseIndex(blob, src) {
   const t0 = performance.now();
@@ -148,18 +150,18 @@ async function syncChannelIndex() {
     await db.put('kv', 'meta:c:hist', meta['c:hist']);
     await dropOldChannelPages();
   }
+  if (fresh.some(([, src]) => src === 'a')) await dropOldChannelPages('a', srcTop('a:'));
   C.status.stage = '';
   if (dirty) await rebuild();
   return hasC();
 }
 // раньше телефон сам листал канал и хранил страницы — с готовым каталогом они не нужны (кроме самого нового)
-async function dropOldChannelPages() {
-  const top = idxTop();
+async function dropOldChannelPages(src = 'c', top = idxTop()) {
   const pages = await db.all('pages');
-  if (!pages.some((p) => p.src === 'c')) return;
+  if (!pages.some((p) => p.src === src)) return;
   await db.clear('pages');
   for (const p of pages) {
-    if (p.src !== 'c') { await db.add('pages', p); continue; }
+    if (p.src !== src) { await db.add('pages', p); continue; }
     const recs = p.recs.filter((r) => r.id > top);
     if (recs.length) await db.add('pages', { ...p, recs });
   }
@@ -221,7 +223,7 @@ async function syncHist(src, onPage) {
     }
     M.top = maxId;
     await save(A, Ph);
-    if (A.length) log((src === 'g' ? 'группа' : 'канал') + ': новых треков ' + A.length);
+    if (A.length) log((src === 'g' ? 'группа' : src === 'a' ? 'архивы' : 'канал') + ': новых треков ' + A.length);
   }
   while (!M.done && !(src === 'c' && (M.seen || 0) >= CHANNEL_CAP)) {
     while (busy.loading) await sleep(500); // трек грузится — не мешаем
@@ -266,11 +268,23 @@ export async function sync() {
     C.status.c = '';
     if (dirty) await rebuild();
     log('канал: ' + raw.c.audio.size + ' треков, ' + C.albums.size + ' альбомов (' + Math.round((Date.now() - t0) / 1000) + ' с)');
+    await syncNewOnly('a', 'a:');
   } catch (e) {
     C.status.stage = '';
     log('индексация прервана: ' + (e.errorMessage || e.message) + ' — продолжу при следующем запуске');
     rebuild();
   } finally { syncing = false; }
+}
+// Новые посты «Vinyl · архивы» телефон дочитывает сам — поверх готового каталога, только то, что новее его верха
+// (индексатор на сервере может долго не запускаться). Без готового каталога архивов не листаем.
+async function syncNewOnly(src, pre) {
+  const M = meta[src + ':hist'];
+  const top = srcTop(pre);
+  if (!top && !M.top) return;
+  if (top > (M.top || 0)) M.top = top;
+  M.done = true;
+  try { await syncHist(src, null); } catch (e) { log(IDX_NAME[src] + ': новое не дочитано (' + (e.errorMessage || e.message) + ')'); }
+  if (dirty) await rebuild();
 }
 // канал целиком не индексируется — поиск по нему всегда дополняется сервером
 export function channelComplete() { return false; }

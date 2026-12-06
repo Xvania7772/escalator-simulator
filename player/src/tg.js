@@ -600,7 +600,7 @@ export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, l
 
 // Страница истории: все сообщения подряд (обложки и треки вместе), от новых к старым
 export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } = {}) {
-  const peer = peers[src];
+  const peer = peers[src] || (LAZY[src] ? await lazyPeer(src).catch(() => null) : null);
   if (!peer) return { audio: [], photo: [], ids: [], count: 0 };
   const res = await retryPeer(src, (peer) => client.invoke(new Api.messages.GetHistory({
     peer, offsetId, offsetDate: 0, addOffset: 0, limit, maxId: 0, minId, hash: BigInt(0),
