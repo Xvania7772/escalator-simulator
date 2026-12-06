@@ -409,7 +409,27 @@ function fetchArch(x) {
   fs.rmSync(pdir, { recursive: true, force: true });
   fs.mkdirSync(pdir, { recursive: true });
   const t0 = Date.now();
-  return (async () => { for (const p of partsList(x)) await download(p.doc, path.join(pdir, p.name)); return (Date.now() - t0) / 1000; })().catch(() => null);
+  return (async () => {
+    await refresh(x);
+    for (const p of partsList(x)) await download(p.doc, path.join(pdir, p.name));
+    return (Date.now() - t0) / 1000;
+  })().catch(() => null);
+}
+// Ссылка на файл (fileReference) из поиска живёт ~2 ч: дальше каждое скачивание падает (так запуск потерял 204 архива).
+// Поэтому перед скачиванием перечитываем сообщения архива — ссылка свежая.
+async function refresh(x) {
+  const parts = x.set ? x.set.list : [x];
+  for (let a = 1; ; a++) {
+    try {
+      const ms = await withTO(tw.getMessages(chat, { ids: parts.map((p) => p.m.id) }), 60000, 'сообщения');
+      for (const [k, p] of parts.entries()) { const d = ms[k] && ms[k].media && ms[k].media.document; if (d) { p.doc = d; p.m = ms[k]; } }
+      return;
+    } catch (e) {
+      const fw = /FLOOD_WAIT_(\d+)/.exec(e.errorMessage || e.message || '');
+      if (a >= 4) return; // не вышло — попробуем со старой ссылкой
+      await sleep(fw ? (+fw[1] + 1) * 1000 : 3000 * a);
+    }
+  }
 }
 const timeLeft = () => Date.now() - T0 < BUDGET;
 let pre = null, nPre = 0; // { j, p } — скачивание следующего, идёт во время заливки
