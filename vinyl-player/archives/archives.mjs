@@ -61,14 +61,26 @@ const bChan = (await bot.invoke(new Api.channels.GetChannels({ id: [new Api.Inpu
 say('бот видит канал: ' + (bChan ? 'да' : 'нет'));
 
 // что уже залито
+// Альбом, залитый не до конца (запуск оборвали посреди заливки), удаляем целиком и заливаем заново:
+// после обложки с «src:» идут треки; их должно быть столько, сколько написано в «Треков: N».
 const done = new Set();
-let posts = 0;
-for await (const m of tw.iterMessages(chan, {})) {
+let posts = 0, loose = [];
+const bySrc = new Map(); // src → { ok, ids }
+for await (const m of tw.iterMessages(chan, {})) { // от новых к старым
   posts++;
   const s = /(?:^|\n)src:(\d+)/.exec(m.message || '');
-  if (s) done.add(+s[1]);
+  if (!s) { if (m.media && m.media.document) loose.push(m.id); continue; }
+  const want = +((/Треков:\s*(\d+)/.exec(m.message) || [])[1] || 0);
+  const e = bySrc.get(+s[1]) || { ok: true, ids: [] };
+  if (want && loose.length < want) e.ok = false;
+  e.ids.push(m.id, ...loose);
+  bySrc.set(+s[1], e);
+  loose = [];
 }
-say('в канале постов ' + posts + ', архивов уже залито ' + done.size);
+const broken = [];
+for (const [src, e] of bySrc) { if (e.ok) done.add(src); else broken.push(...e.ids); }
+for (let i = 0; i < broken.length; i += 100) await tw.deleteMessages(chan, broken.slice(i, i + 100), { revoke: true });
+say('в канале постов ' + posts + ', архивов уже залито ' + done.size + ', недолитых удалено постов ' + broken.length);
 
 // ---------- чат: свежие архивы от админов ----------
 const chanE = await tw.getEntity('clubfanlossless');
@@ -289,15 +301,16 @@ const tagify = (g) => '#' + g.replace(/[^\p{L}\p{N}]+/gu, '');
 async function upload(al, srcId) {
   const head = al.artist + ' - ' + al.album + (al.year ? ' (' + al.year + ')' : '');
   const genres = [...new Set(al.genres.map(tagify).filter((t) => t.length > 2))].slice(0, 6).join(' ');
-  const cap = head + (genres ? '\n' + genres : '') + '\nТреков: ' + al.tracks.length + '\nsrc:' + srcId;
+  const tracks = al.tracks.filter((t) => { if (fs.statSync(t.file).size <= 2000 * 1048576) return true; failed('трек больше 2 ГБ'); return false; });
+  if (!tracks.length) return;
+  const cap = head + (genres ? '\n' + genres : '') + '\nТреков: ' + tracks.length + '\nsrc:' + srcId;
   const t0 = Date.now();
   let bytes = 0;
   // обложка с подписью (без обложки — текстовый пост: индексатор узнает альбом и по нему)
   if (al.cover) await send(() => bot.sendFile(bChan, { file: al.cover.photo, caption: cap, parseMode: false, silent: true }));
   else await send(() => bot.sendMessage(bChan, { message: cap, parseMode: false, silent: true }));
-  for (const t of al.tracks) {
+  for (const t of tracks) {
     const size = fs.statSync(t.file).size;
-    if (size > 2000 * 1048576) { failed('трек больше 2 ГБ'); continue; }
     const ext = path.extname(t.file).replace('.conv', '');
     const fname = safe((t.n ? String(t.n).padStart(2, '0') + '. ' : '') + t.artist + ' - ' + t.title) + (/\.flac$/i.test(t.file) ? '.flac' : ext);
     await send(() => bot.sendFile(bChan, {
@@ -310,8 +323,8 @@ async function upload(al, srcId) {
   N.upMB += bytes / 1048576; N.upSec += (Date.now() - t0) / 1000; N.albums++;
 }
 
-// ---------- копия каналов — параллельно: пересылка почти всё время ждёт (пачка раз в 3 мин), скачиванию не мешает ----------
-const bkP = runBackup(tw, { minutes: Math.max(5, Math.floor((BUDGET - (Date.now() - T0)) / 60000)), limit: 0 })
+// ---------- копия каналов — параллельно (пока выключено: сначала архивы; включить — ARCH_BACKUP: '1' в archives.yml): пересылка почти всё время ждёт (пачка раз в 3 мин), скачиванию не мешает ----------
+const bkP = process.env.ARCH_BACKUP !== '1' ? Promise.resolve() : runBackup(tw, { minutes: Math.max(5, Math.floor((BUDGET - (Date.now() - T0)) / 60000)), limit: 0 })
   .catch((e) => console.log('::warning::копия: ' + String(e.errorMessage || e.message).replace(/[^A-Za-zА-Яа-я_0-9 ]/g, '')));
 
 // ---------- основной цикл ----------

@@ -30,6 +30,8 @@ import { CustomFile } from 'telegram/client/uploads.js';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import { runBackup } from './backup.mjs';
+// копия каналов после каждого прохода — пока выключена: сначала архивы (решение владельца). Включить — true.
+const BACKUP_AFTER_INDEX = false;
 
 // src — буква источника в плеере (ключи треков 'c123', 'm123'), pre — приставка вида файла.
 // Маленький канал идёт первым: большой может съесть весь лимит времени.
@@ -497,7 +499,7 @@ async function main() {
   // копия каналов: новые посты и следующая часть старых — в оставшееся время, но не больше BK_MINUTES (запуски идут раз в 3 часа)
   const left = Math.floor((BUDGET_MS - (Date.now() - T0)) / 60000) - 10;
   const bkMin = Math.min(parseInt(process.env.BK_MINUTES || '160', 10), left);
-  if (bkMin > 5 && process.env.BK_AFTER !== '0') {
+  if (bkMin > 5 && BACKUP_AFTER_INDEX && process.env.BK_AFTER !== '0') {
     say('— копия');
     try { await runBackup(client, { minutes: bkMin, limit: 0 }); }
     catch (e) { console.log('::warning::копия: ' + (e.errorMessage || e.message)); }
