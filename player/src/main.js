@@ -1,4 +1,4 @@
-import { tg, log, sleep, store, UID } from './util.js';
+import { tg, log, sleep, store, UID, fsOn } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './catalog.js';
@@ -10,8 +10,8 @@ import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
 if (tg) {
   try { tg.ready(); tg.expand(); } catch (e) {}
   try { if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes(); } catch (e) {}
-  // на весь экран (Bot API 8.0+); выключается в настройках
-  try { if (tg.isVersionAtLeast('8.0') && store.get('fullscreen') !== '0' && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
+  // на весь экран (Bot API 8.0+); выключается в настройках. По умолчанию — только на телефоне, на компьютере — окно
+  try { if (tg.isVersionAtLeast('8.0') && fsOn() && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
   try {
     const dark = store.get('theme') !== 'tg';
     if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor(dark ? '#000000' : 'bg_color'); tg.setBackgroundColor(dark ? '#000000' : 'bg_color'); }

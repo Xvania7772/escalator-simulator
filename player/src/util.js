@@ -136,3 +136,6 @@ export function withTimeout(p, ms, what) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('таймаут: ' + what)), ms); })]).finally(() => clearTimeout(t));
 }
+// «На весь экран»: своя настройка у каждого устройства; если не трогали — на телефоне да, на компьютере окно
+export const isPhone = () => !!(tg && /^(android|ios)$/.test(tg.platform || ''));
+export const fsOn = () => { const v = store.get('fullscreen'); return v ? v !== '0' : isPhone(); };

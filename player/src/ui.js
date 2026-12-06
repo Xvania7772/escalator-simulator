@@ -1,5 +1,5 @@
 import qrcode from 'qrcode-generator';
-import { UNAME, ukey } from './util.js';
+import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
@@ -505,7 +505,7 @@ const VIEWS = {
       store.set('fullscreen', e.target.checked ? '1' : '0');
       try { if (e.target.checked) tg.requestFullscreen(); else tg.exitFullscreen(); } catch (err) { log('экран: ' + err.message); }
     } });
-    fsBox.checked = store.get('fullscreen') !== '0';
+    fsBox.checked = fsOn();
     const logEl = h('pre', { class: 'log' });
     attachLog(logEl);
     // у родственников технические настройки и лог — под «Дополнительно», чтобы не пугать
