@@ -16,7 +16,7 @@ import { runBackup } from './backup.mjs';
 
 const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
-const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '2500', 10);   // больше — пропускаем (место на диске)
+const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
 const TITLE = 'Vinyl · архивы';
 const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
 const WORK = process.env.ARCH_DIR || '/mnt/arch';
@@ -27,6 +27,8 @@ const MB = (b) => Math.round(b / 1048576);
 const summary = (m) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); };
 const run = (cmd, args, opt = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20, timeout: 1200000, ...opt }).toString();
 const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (e) { return null; } };
+// как tryRun, но при ошибке возвращает и её текст (нужно узнать «нет следующего тома»)
+const tryRunErr = (cmd, args) => { try { return { ok: true, out: run(cmd, args) }; } catch (e) { return { ok: false, out: String(e.stdout || '') + String(e.stderr || '') }; } };
 
 // счётчики для лога (только числа)
 const N = { arch: 0, archMB: 0, dlSec: 0, upMB: 0, upSec: 0, albums: 0, tracks: 0, conv: 0, cue: 0, mp3: 0, flood: 0, floodSec: 0, fail: {} };
@@ -94,38 +96,91 @@ try {
 } catch (e) { say('админы: ' + (e.errorMessage || e.message)); }
 const fileName = (doc) => ((doc.attributes || []).find((a) => a.className === 'DocumentAttributeFilename') || {}).fileName || '';
 const todo = [];
-let pages = 0, skBig = 0, skPart = 0;
-// Только документы (поиск с фильтром — в разы меньше страниц, чем вся история чата).
-// Сначала новые архивы сверху — до самого свежего уже залитого, потом — ниже самого старого залитого (архивы идут от новых к старым).
-const maxDone = done.size ? Math.max(...done) : 0, minDone = done.size ? Math.min(...done) : 0;
-async function scan(offsetId, stopAt) {
-  let off = offsetId;
+let pages = 0, skBig = 0;
+// Многотомные архивы: «x.part1.rar, x.part2.rar…», «x.rar + x.r00, x.r01…», «x.zip + x.z01…», «x.7z.001, x.7z.002…».
+// Части собираются поиском по имени, качаются в одну папку под одним именем «set» с теми же окончаниями — так их видят unrar/7z.
+// src (что пишется в подписи) — id самой ранней части.
+export function partOf(fn) {
+  let m;
+  if ((m = /^(.*)\.part0*(\d+)\.rar$/i.exec(fn))) return { base: m[1], kind: 'rar', idx: +m[2] };
+  if ((m = /^(.*)\.r(\d\d)$/i.exec(fn))) return { base: m[1], kind: 'rarold', idx: +m[2] + 1 };
+  if ((m = /^(.*)\.z(\d\d)$/i.exec(fn))) return { base: m[1], kind: 'zip', idx: +m[2] };
+  if ((m = /^(.*\.(?:7z|zip|rar))\.(\d{3})$/i.exec(fn))) return { base: m[1], kind: 'num', idx: +m[2] };
+  return null;
+}
+// главный файл старых наборов: x.rar — первый том (0), x.zip — последний (999)
+const mainOf = (fn, base, kind) => (kind === 'rarold' && fn.toLowerCase() === (base + '.rar').toLowerCase() ? 0 : kind === 'zip' && fn.toLowerCase() === (base + '.zip').toLowerCase() ? 999 : -1);
+const senderOf = (m) => (m.fromId && m.fromId.userId ? String(m.fromId.userId) : '');
+// все части набора: поиск по имени в чате, только от того же отправителя
+async function partsOf(set) {
+  const out = new Map();
+  for (let off = 0, n = 0; n < 5; n++) {
+    let r;
+    try { r = await tw.invoke(new Api.messages.Search({ peer: chat, q: set.base.replace(/[._\-]+/g, ' ').slice(0, 64), filter: new Api.InputMessagesFilterDocument(), minDate: 0, maxDate: 0, offsetId: off, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: BigInt(0) })); }
+    catch (e) { const fw = /FLOOD_WAIT_(\d+)/.exec(e.errorMessage || e.message || ''); if (fw) { await sleep((+fw[1] + 1) * 1000); n--; continue; } break; }
+    const ms = r.messages || [];
+    for (const m of ms) {
+      const doc = m.media && m.media.document;
+      if (!doc || senderOf(m) !== set.from) continue;
+      const fn = fileName(doc), p = partOf(fn);
+      let idx = p && p.kind === set.kind && p.base.toLowerCase() === set.base.toLowerCase() ? p.idx : mainOf(fn, set.base, set.kind);
+      if (idx < 0 || out.has(idx)) continue;
+      out.set(idx, { m, doc, name: 'set' + fn.slice(set.base.length) });
+    }
+    if (ms.length < 100) break;
+    off = Math.min(...ms.map((m) => m.id));
+    await sleep(1000);
+  }
+  const idx = [...out.keys()].sort((a, b) => a - b);
+  const first = { rar: 1, rarold: 0, zip: 1, num: 1 }[set.kind];
+  const last = set.kind === 'zip' ? idx.filter((i) => i !== 999).pop() : idx[idx.length - 1];
+  let whole = idx.length > 0 && idx[0] === first && (set.kind !== 'zip' || out.has(999));
+  for (let i = first; whole && i <= last; i++) if (!out.has(i)) whole = false;
+  const list = idx.map((i) => out.get(i));
+  // с чего распаковывать: первый том; у zip — x.zip
+  const entry = set.kind === 'zip' ? out.get(999) : out.get(idx[0]);
+  return { whole, list, entry, src: list.length ? Math.min(...list.map((x) => x.m.id)) : 0, size: list.reduce((s, x) => s + Number(x.doc.size), 0) };
+}
+const seenSets = new Set();
+let nSets = 0;
+async function scan() {
+  let off = 0;
   while (todo.length < LIMIT && pages < 3000) {
     let r;
-    try { r = await tw.invoke(new Api.messages.Search({ peer: chat, q: '', filter: new Api.InputMessagesFilterDocument(), minDate: 0, maxDate: 0, offsetId: off, addOffset: 0, limit: 100, maxId: 0, minId: stopAt, hash: BigInt(0) })); }
+    try { r = await tw.invoke(new Api.messages.Search({ peer: chat, q: '', filter: new Api.InputMessagesFilterDocument(), minDate: 0, maxDate: 0, offsetId: off, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: BigInt(0) })); }
     catch (e) { const m = e.errorMessage || e.message; const fw = /FLOOD_WAIT_(\d+)/.exec(m); if (fw) { N.flood++; N.floodSec += +fw[1]; await sleep((+fw[1] + 1) * 1000); continue; } say('поиск: ' + m); return; }
     if (!r.messages || !r.messages.length) return;
     off = Math.min(...r.messages.map((m) => m.id));
     pages++;
     for (const m of r.messages) {
       const doc = m.media && m.media.document;
-      if (!doc) continue;
-      const fn = fileName(doc), ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
-      if (!ext || done.has(m.id)) continue;
-      const from = m.fromId && m.fromId.userId ? String(m.fromId.userId) : '';
+      if (!doc || todo.length >= LIMIT) continue;
+      const from = senderOf(m);
       if (!admins.has(from)) continue;
-      if (/\.part\d+\.rar$|\.r\d\d$|\.z\d\d$|\.\d{3}$/i.test(fn)) { skPart++; continue; }
+      const fn = fileName(doc), p = partOf(fn);
+      if (p) {
+        const key = from + '|' + p.kind + '|' + p.base.toLowerCase();
+        if (seenSets.has(key)) continue;
+        seenSets.add(key);
+        const set = await partsOf({ ...p, from });
+        if (!set.list.length || done.has(set.src)) continue;
+        nSets++;
+        if (!set.whole) { failed('не все части'); continue; }
+        if (set.size > MAX_MB * 1048576) { skBig++; continue; }
+        todo.push({ src: set.src, set, size: set.size, ext: p.kind === 'rar' || p.kind === 'rarold' ? 'rar' : /\.rar$/i.test(set.base) ? 'rar' : '7z' });
+        continue;
+      }
+      const ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
+      if (!ext || done.has(m.id)) continue;
       if (Number(doc.size) > MAX_MB * 1048576) { skBig++; continue; }
-      if (todo.length < LIMIT) todo.push({ m, doc, ext });
+      todo.push({ src: m.id, m, doc, size: Number(doc.size), ext });
     }
     await sleep(1000); // аккаунт общий с плеером семьи
   }
 }
-await scan(0, maxDone);
-const nNew = todo.length;
-if (minDone) await scan(minDone, 0);
-say('новых сверху ' + nNew + ', старых ' + (todo.length - nNew));
-say('к заливке ' + todo.length + ' архивов (просмотрено страниц ' + pages + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ', многотомных частей ' + skPart + ')');
+// весь чат сверху (страниц немного: только документы); уже залитое пропускается по src
+await scan();
+say('к заливке ' + todo.length + ' архивов, из них многотомных ' + todo.filter((x) => x.set).length + ' (просмотрено страниц ' + pages + ', наборов частей ' + nSets + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ')');
 // все архивы залиты — метка arch:done в «Vinyl · каталог»: после неё индексатор начинает пересылку в копию (раньше — нет, чтобы не мешать)
 if (!todo.length) {
   let svc = null;
@@ -344,35 +399,52 @@ fs.mkdirSync(WORK, { recursive: true });
 say('свободно на диске: ' + Math.round(+run('df', ['-B1', '--output=avail', WORK]).split('\n')[1] / 1073741824) + ' ГБ');
 for (const [i, x] of todo.entries()) {
   if (Date.now() - T0 > BUDGET) { say('остановился по времени'); break; }
-  const f = path.join(WORK, 'a.' + x.ext), dir = path.join(WORK, 'x');
-  fs.rmSync(dir, { recursive: true, force: true });
-  const size = Number(x.doc.size);
+  if (done.has(x.src)) continue; // том многотомного уже залит как часть набора
+  const pdir = path.join(WORK, 'p'), dir = path.join(WORK, 'x');
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(pdir, { recursive: true, force: true });
+  fs.mkdirSync(pdir, { recursive: true });
+  const size = x.size;
+  const free = +run('df', ['-B1', '--output=avail', WORK]).split('\n')[1];
+  if (size * 2.3 > free) { failed('нет места на диске'); say('#' + i + ': не помещается на диск (' + MB(size) + ' МБ)'); continue; }
   let t0 = Date.now();
-  try { await download(x.doc, f); } catch (e) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
+  const files = x.set ? x.set.list : [{ doc: x.doc, name: 'set.' + x.ext }];
+  try { for (const p of files) await download(p.doc, path.join(pdir, p.name)); } catch (e) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
   const dl = (Date.now() - t0) / 1000;
   N.arch++; N.archMB += size / 1048576; N.dlSec += dl;
+  if (x.set) N.sets = (N.sets || 0) + 1;
   fs.mkdirSync(dir, { recursive: true });
   t0 = Date.now();
-  const ok = x.ext === 'rar' ? tryRun('unrar', ['x', '-p-', '-o+', '-idq', f, dir + '/']) : tryRun('7z', ['x', '-p-', '-y', '-o' + dir, f]);
-  fs.rmSync(f, { force: true });
-  if (ok === null && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); continue; }
+  let f = path.join(pdir, x.set ? x.set.entry.name : files[0].name);
+  // разбитый zip (x.zip + x.z01…) — сначала склеиваем
+  if (x.set && x.set.kind === 'zip') { const j = path.join(pdir, 'joined.zip'); if (tryRun('zip', ['-q', '-s', '0', f, '--out', j]) !== null) f = j; }
+  // «x.7z.001, .002…» — это просто разрезанный файл: склеиваем по порядку
+  if (x.set && x.set.kind === 'num') {
+    const j = path.join(pdir, 'joined.' + (/\.(\w+)$/.exec(x.set.base) || [, '7z'])[1].toLowerCase());
+    for (const p of x.set.list) { fs.appendFileSync(j, fs.readFileSync(path.join(pdir, p.name))); fs.rmSync(path.join(pdir, p.name)); }
+    f = j;
+  }
+  const r = x.ext === 'rar' ? tryRunErr('unrar', ['x', '-p-', '-o+', '-idq', f, dir + '/']) : tryRunErr('7z', ['x', '-p-', '-y', '-o' + dir, f]);
+  fs.rmSync(pdir, { recursive: true, force: true });
+  // одиночный файл оказался томом набора («нет следующего тома») — его зальёт набор, частично не берём
+  if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); say('#' + i + ': это часть многотомного — пропускаю'); continue; }
+  if (!r.ok && !walk(dir).length) { failed('не распаковался (пароль?)'); say('#' + i + ': не распаковался'); continue; }
   let albums;
   try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); continue; }
   const unp = (Date.now() - t0) / 1000;
   if (!albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); continue; }
   t0 = Date.now();
   const up0 = N.upMB;
-  try { for (const al of albums) await upload(al, x.m.id); }
+  try { for (const al of albums) await upload(al, x.src); done.add(x.src); }
   catch (e) { failed('заливка'); say('#' + i + ': заливка не удалась (' + String(e.errorMessage || e.message).replace(/[^A-Z_0-9 ]/g, '').slice(0, 40) + ')'); }
   const up = (Date.now() - t0) / 1000;
-  say('#' + i + ': ' + MB(size) + ' МБ, скачан за ' + Math.round(dl) + ' с (' + (size / 1048576 / Math.max(1, dl)).toFixed(1) + ' МБ/с), распакован и разобран за ' + Math.round(unp) + ' с, альбомов ' + albums.length + ', треков ' + albums.reduce((s, a) => s + a.tracks.length, 0) +
+  say('#' + i + ': ' + (x.set ? 'частей ' + x.set.list.length + ', ' : '') + MB(size) + ' МБ, скачан за ' + Math.round(dl) + ' с (' + (size / 1048576 / Math.max(1, dl)).toFixed(1) + ' МБ/с), распакован и разобран за ' + Math.round(unp) + ' с, альбомов ' + albums.length + ', треков ' + albums.reduce((s, a) => s + a.tracks.length, 0) +
     ', залито ' + Math.round(N.upMB - up0) + ' МБ за ' + Math.round(up) + ' с (' + ((N.upMB - up0) / Math.max(1, up)).toFixed(1) + ' МБ/с)');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();

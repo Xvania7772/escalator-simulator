@@ -37,8 +37,8 @@ jobs:
         if: ${{ env.TG_INDEXER != '' && env.ARCH_BOT != '' }}
         run: |
           sudo apt-get update -qq >/dev/null 2>&1 || true
-          sudo apt-get install -y -qq unrar p7zip-full ffmpeg >/dev/null 2>&1 || true
-          for t in unrar 7z ffmpeg ffprobe; do command -v $t >/dev/null && echo "есть $t" || echo "НЕТ $t"; done
+          sudo apt-get install -y -qq unrar p7zip-full ffmpeg zip >/dev/null 2>&1 || true
+          for t in unrar 7z zip ffmpeg ffprobe; do command -v $t >/dev/null && echo "есть $t" || echo "НЕТ $t"; done
           sudo mkdir -p /mnt/arch && sudo chown "$USER" /mnt/arch
           npm ci --no-audit --no-fund
           cp ../archives/archives.mjs .
