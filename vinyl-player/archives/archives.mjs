@@ -24,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const MB = (b) => Math.round(b / 1048576);
 const summary = (m) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); };
-const run = (cmd, args, opt = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20, ...opt }).toString();
+const run = (cmd, args, opt = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20, timeout: 1200000, ...opt }).toString();
 const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (e) { return null; } };
 
 // счётчики для лога (только числа)
@@ -115,6 +115,18 @@ say('новых сверху ' + nNew + ', старых ' + (todo.length - nNew)
 say('к заливке ' + todo.length + ' архивов (просмотрено страниц ' + pages + '; пропущено: больше ' + MAX_MB + ' МБ ' + skBig + ', многотомных частей ' + skPart + ')');
 
 // ---------- скачивание: 1 МБ кусками в несколько потоков, прямо на диск ----------
+// Связь с дата-центром может умереть молча — запрос висит вечно (так запуск простоял 45 мин). Поэтому у всего — таймаут,
+// а после нескольких таймаутов подряд — переподключение.
+const withTO = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('TIMEOUT ' + what)), ms))]);
+let reconnecting = null, toRow = 0;
+async function reconnect(cl, why) {
+  if (!reconnecting) reconnecting = (async () => {
+    N.reconn = (N.reconn || 0) + 1; say('переподключаюсь (' + why + ')');
+    try { await withTO(cl.disconnect(), 10000, 'отключение'); } catch (e) {}
+    try { await withTO(cl.connect(), 30000, 'подключение'); } catch (e) { say('переподключение не удалось'); }
+  })().finally(() => { reconnecting = null; });
+  return reconnecting;
+}
 async function download(doc, file) {
   const size = Number(doc.size), CH = 1048576, parts = Math.ceil(size / CH);
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
@@ -126,11 +138,14 @@ async function download(doc, file) {
       if (i >= parts) return;
       for (let a = 1; ; a++) {
         try {
-          const r = await tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId);
+          if (reconnecting) await reconnecting;
+          const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
           fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
+          toRow = 0;
           break;
         } catch (e) {
           const m = e.errorMessage || e.message || '';
+          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(tw, 'скачивание висит'); } }
           const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
           if (fw) { N.flood++; N.floodSec += +fw[1]; }
           if (a >= 8) throw e;
@@ -258,10 +273,11 @@ function coverOf(a, files) {
 }
 
 // ---------- заливка ботом ----------
-async function send(fn) {
+async function send(fn, ms = 600000) {
   for (let a = 1; ; a++) {
-    try { return await fn(); } catch (e) {
+    try { return await withTO(fn(), ms, 'заливка'); } catch (e) {
       const m = e.errorMessage || e.message || '';
+      if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; await reconnect(bot, 'заливка висит'); }
       const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       if (fw && a <= 6) { N.flood++; N.floodSec += +fw[1]; await sleep((+fw[1] + 1) * 1000); continue; }
       if (a <= 3 && !fw) { await sleep(3000 * a); continue; }
@@ -288,7 +304,7 @@ async function upload(al, srcId) {
       file: t.file, workers: 8, forceDocument: false, parseMode: false, caption: '', silent: true,
       thumb: al.cover && al.cover.thumb ? al.cover.thumb : undefined,
       attributes: [new Api.DocumentAttributeAudio({ duration: t.dur, title: t.title, performer: t.artist }), new Api.DocumentAttributeFilename({ fileName: fname })],
-    }));
+    }), 120000 + Math.round(size / 500)); // ≥ 0,5 МБ/с, иначе считаем зависшей
     bytes += size; N.tracks++;
   }
   N.upMB += bytes / 1048576; N.upSec += (Date.now() - t0) / 1000; N.albums++;
@@ -331,7 +347,7 @@ for (const [i, x] of todo.entries()) {
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();
