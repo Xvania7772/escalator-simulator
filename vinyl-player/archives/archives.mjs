@@ -17,15 +17,24 @@ import { runBackup } from './backup.mjs';
 const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
 const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
+const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК выключено: меньше места)
+const KEEP = parseFloat(process.env.ARCH_KEEP_GB || '0') * 1073741824; // столько места на диске не трогать
+const PAUSE_FILE = process.env.ARCH_PAUSE_FILE || ''; // появился файл — дозаливаем текущий архив и выходим
 const TITLE = 'Vinyl · архивы';
 const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
-const WORK = process.env.ARCH_DIR || '/mnt/arch';
+const WORK = process.env.ARCH_DIR || (process.env.GITHUB_ACTIONS ? '/mnt/arch' : path.resolve('work')); // на ПК — папка work рядом
 const T0 = Date.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const MB = (b) => Math.round(b / 1048576);
 const summary = (m) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); };
 const run = (cmd, args, opt = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20, timeout: 1200000, ...opt }).toString();
+// Программы: на Linux — из PATH; на Windows 7-Zip обычно не в PATH — ищем в Program Files (или ARCH_7Z).
+// Нет unrar — RAR распаковывает 7-Zip; нет zip — разбитый zip отдаём 7-Zip как есть.
+const has = (cmd) => { try { execFileSync(cmd, [], { stdio: 'ignore', timeout: 15000 }); return true; } catch (e) { return e.code !== 'ENOENT'; } }; // ненулевой код — программа есть
+const SEVEN = process.env.ARCH_7Z || ['7z', '7zz', 'C:\\Program Files\\7-Zip\\7z.exe', 'C:\\Program Files (x86)\\7-Zip\\7z.exe'].find((c) => (c.includes('\\') ? fs.existsSync(c) : has(c))) || '7z';
+const UNRAR = !process.env.ARCH_NO_UNRAR && has('unrar');
+const ZIP = has('zip');
 const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (e) { return null; } };
 // как tryRun, но при ошибке возвращает и её текст (нужно узнать «нет следующего тома»)
 const tryRunErr = (cmd, args) => { try { return { ok: true, out: run(cmd, args) }; } catch (e) { return { ok: false, out: String(e.stdout || '') + String(e.stderr || '') }; } };
@@ -400,7 +409,8 @@ const bkP = process.env.ARCH_BACKUP !== '1' ? Promise.resolve() : runBackup(tw, 
 // Конвейер: пока бот заливает архив, твинк уже качает следующий (разные аккаунты — друг другу не мешают).
 // Распаковка и разбор (синхронные) идут, только когда ничего не качается и не заливается.
 fs.mkdirSync(WORK, { recursive: true });
-const freeB = () => +run('df', ['-B1', '--output=avail', WORK]).split('\n')[1];
+const freeB = () => { const st = fs.statfsSync(WORK); return st.bavail * st.bsize; };
+say('7-Zip: ' + (SEVEN === '7z' ? '7z' : 'найден') + ', unrar: ' + (UNRAR ? 'есть' : 'нет (RAR через 7-Zip)') + ', zip: ' + (ZIP ? 'есть' : 'нет'));
 say('свободно на диске: ' + Math.round(freeB() / 1073741824) + ' ГБ');
 const pdir = path.join(WORK, 'p'), dir = path.join(WORK, 'x');
 const items = todo.filter((x) => !done.has(x.src));
@@ -435,12 +445,13 @@ const timeLeft = () => Date.now() - T0 < BUDGET;
 let pre = null, nPre = 0; // { j, p } — скачивание следующего, идёт во время заливки
 for (let j = 0; j < items.length; j++) {
   if (!timeLeft()) { say('остановился по времени'); break; }
+  if (PAUSE_FILE && fs.existsSync(PAUSE_FILE)) { say('пауза'); break; }
   const x = items[j], i = j;
   let dl;
   if (pre && pre.j === j) { dl = await pre.p; nPre++; }
   else {
     fs.rmSync(dir, { recursive: true, force: true });
-    if (x.size * 2.3 > freeB()) { failed('нет места на диске'); say('#' + i + ': не помещается на диск (' + MB(x.size) + ' МБ)'); continue; }
+    if (x.size * 2.3 > freeB() - KEEP) { failed('нет места на диске'); say('#' + i + ': не помещается на диск (' + MB(x.size) + ' МБ)'); continue; }
     dl = await fetchArch(x);
   }
   pre = null;
@@ -454,14 +465,14 @@ for (let j = 0; j < items.length; j++) {
   const files = partsList(x);
   let f = path.join(pdir, x.set ? x.set.entry.name : files[0].name);
   // разбитый zip (x.zip + x.z01…) — сначала склеиваем
-  if (x.set && x.set.kind === 'zip') { const jz = path.join(pdir, 'joined.zip'); if (tryRun('zip', ['-q', '-s', '0', f, '--out', jz]) !== null) f = jz; }
+  if (x.set && x.set.kind === 'zip' && ZIP) { const jz = path.join(pdir, 'joined.zip'); if (tryRun('zip', ['-q', '-s', '0', f, '--out', jz]) !== null) f = jz; }
   // «x.7z.001, .002…» — это просто разрезанный файл: склеиваем по порядку
   if (x.set && x.set.kind === 'num') {
     const jn = path.join(pdir, 'joined.' + (/\.(\w+)$/.exec(x.set.base) || [, '7z'])[1].toLowerCase());
     for (const p of x.set.list) { fs.appendFileSync(jn, fs.readFileSync(path.join(pdir, p.name))); fs.rmSync(path.join(pdir, p.name)); }
     f = jn;
   }
-  const r = x.ext === 'rar' ? tryRunErr('unrar', ['x', '-p-', '-o+', '-idq', f, dir + '/']) : tryRunErr('7z', ['x', '-p-', '-y', '-o' + dir, f]);
+  const r = x.ext === 'rar' && UNRAR ? tryRunErr('unrar', ['x', '-p-', '-o+', '-idq', f, dir + path.sep]) : tryRunErr(SEVEN, ['x', '-p-', '-y', '-o' + dir, f]);
   fs.rmSync(pdir, { recursive: true, force: true });
   let albums = null;
   // одиночный файл оказался томом набора («нет следующего тома») — его зальёт набор, частично не берём
@@ -474,7 +485,7 @@ for (let j = 0; j < items.length; j++) {
   const unp = (Date.now() - t0) / 1000;
   // следующий архив — качать уже сейчас, если поместится рядом с распакованным
   const nx = items[j + 1];
-  if (nx && timeLeft() && nx.size * 2.3 < freeB() - 2 * 1073741824) pre = { j: j + 1, p: fetchArch(nx) };
+  if (PIPE && nx && timeLeft() && nx.size * 2.3 < freeB() - KEEP - 2 * 1073741824) pre = { j: j + 1, p: fetchArch(nx) };
   if (!albums) { fs.rmSync(dir, { recursive: true, force: true }); continue; }
   t0 = Date.now();
   const up0 = N.upMB;

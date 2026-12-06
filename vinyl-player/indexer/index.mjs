@@ -507,7 +507,7 @@ async function main() {
   if (failed) throw new Error('не обработано каналов: ' + failed);
 }
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
   main().then(async () => { try { await client?.disconnect(); } catch (e) {} process.exit(0); })
     .catch((e) => { console.log('::error::' + (e.errorMessage || e.message)); process.exit(1); });
 }

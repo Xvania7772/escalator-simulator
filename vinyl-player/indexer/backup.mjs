@@ -267,7 +267,7 @@ async function main() {
   await runBackup(tw, { create: true });
 }
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
   main().then(async () => { try { await tw?.disconnect(); } catch (e) {} process.exit(0); })
     .catch((e) => { console.log('::error::' + errOf(e)); process.exit(1); });
 }
