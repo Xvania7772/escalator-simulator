@@ -217,6 +217,8 @@ function artistTile(a) {
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(a.tracks.length, 'трек', 'трека', 'треков')));
 }
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false && k !== ''));
+// пустые плитки на время загрузки каталога
+const ghostTiles = (n = 3) => Array.from({ length: n }, () => h('div', { class: 'tile ghost' }, h('div', { class: 'cov big' }), h('div', { class: 'tt' }, '\u00a0'), h('div', { class: 'ts' }, '\u00a0')));
 function mixTile(m) {
   const desc = { ...m.desc, sub: m.sub };
   const cv = cover(m.coverOf && (m.coverOf.albums ? (m.coverOf.albums[0] || m.coverOf.tracks.find(hasCover)) : m.coverOf) || null, 'big', m.title);
@@ -260,8 +262,9 @@ const VIEWS = {
     // у владельца всё строится и по его группе; у родственника — только по тому, что слушает он сам
     const own = ownerNow();
     const ready = mine.length || C.tracks.length;
-    const mixes = ready ? homeMixes() : [];
-    const gmixes = ready ? genreMixes() : [];
+    // null — каталог ещё читается с диска: показываем заглушки того же размера, чтобы главная не прыгала
+    const mixes = ready ? homeMixes() : C.full ? [] : null;
+    const gmixes = ready ? genreMixes() : C.full ? [] : null;
     const fresh = newAlbums(20);
     const forgot = ready ? forgotten() : [];
     const myArtists = ready ? myTopArtists(15) : [];
@@ -273,10 +276,10 @@ const VIEWS = {
         own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24))
           : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
-      mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
+      !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
       own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
-      gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
+      !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,

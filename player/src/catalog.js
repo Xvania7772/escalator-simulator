@@ -18,6 +18,7 @@ let topicList = [];
 export const C = {
   tracks: [], byKey: new Map(), artists: new Map(), alias: new Map(), albums: new Map(), genres: new Map(),
   topics: [], favTopic: null, version: 0,
+  full: false, // каталог дочитан с диска целиком (до этого главная показывает заглушки, чтобы не прыгала)
   status: { g: '', c: '', stage: '' },
 };
 const listeners = new Set();
@@ -42,6 +43,7 @@ export async function loadLocal() {
     await idxLoading;
   }
   await rebuild();
+  C.full = true; emit();
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ', архивы ' + raw.a.audio.size + ' треков');
 }
 

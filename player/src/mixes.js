@@ -1,7 +1,7 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
 import { lib } from './cloud.js';
-import { hash } from './util.js';
+import { hash, store } from './util.js';
 import { plays, lastPlayed, hist, statsVer } from './stats.js';
 
 // ---------- профиль вкуса ----------
@@ -199,7 +199,26 @@ export function forgotten() {
 }
 
 // ---------- что показать на главной ----------
-export function homeMixes() {
+// Главная не должна прыгать: пока каталог читается с диска — заглушки (null), потом выбор фиксируется
+// на весь день (localStorage `pick:home`, `pick:genres` — по одному короткому списку, см. CACHE.md).
+const dayKey = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+const picks = {};
+function stable(name, compute, ok) {
+  if (!C.full) return null;
+  const own = ownerNow() ? 1 : 0;
+  let p = picks[name];
+  if (!p || p.own !== own) { // за один запуск выбор не меняется (даже после полуночи)
+    const s = store.json('pick:' + name, null);
+    if (s && s.day === dayKey() && s.own === own && s.list.some(ok)) p = s;
+    else {
+      p = { day: dayKey(), own, list: compute() };
+      if (p.list.length) store.setJson('pick:' + name, p);
+    }
+    if (p.list.length) picks[name] = p; // пустой не фиксируем: появятся, когда будет из чего
+  }
+  return p.list.filter(ok);
+}
+function computeHome() {
   const p = profile();
   const own = ownerNow();
   const artists = [...p.aw.entries()]
@@ -209,22 +228,25 @@ export function homeMixes() {
   for (const an of artists) {
     if (covered.has(an)) continue;
     const rel = related(an, 6);
-    chosen.push({ an, rel });
+    const a = C.artists.get(an);
+    chosen.push({ an, sub: rel.length ? 'и ' + rel.slice(0, 2).map((r) => C.artists.get(r).name).join(', ') : 'и похожие', cov: a.albums && a.albums[0] ? a.albums[0].key : '' });
     covered.add(an); rel.slice(0, 2).forEach((r) => covered.add(r));
     if (chosen.length >= 8) break;
   }
-  return chosen.map(({ an, rel }) => ({
-    desc: { type: 'amix', id: an, title: 'Микс: ' + C.artists.get(an).name },
-    title: 'Микс: ' + C.artists.get(an).name,
-    sub: rel.length ? 'и ' + rel.slice(0, 2).map((r) => C.artists.get(r).name).join(', ') : 'и похожие',
-    coverOf: C.artists.get(an),
-  }));
+  return chosen;
+}
+export function homeMixes() {
+  const list = stable('home', computeHome, (x) => C.artists.has(x.an));
+  return list && list.map((x) => {
+    const a = C.artists.get(x.an);
+    return { desc: { type: 'amix', id: x.an, title: 'Микс: ' + a.name }, title: 'Микс: ' + a.name, sub: x.sub, coverOf: (x.cov && C.albums.get(x.cov)) || a };
+  });
 }
 export function genreMixes() {
-  const gs = topGenres(6);
-  return (gs.length ? gs : popularGenres(6)).map((gk) => ({
+  const list = stable('genres', () => { const gs = topGenres(6); return (gs.length ? gs : popularGenres(6)).map((gk) => ({ gk, cov: (C.genres.get(gk).albums[0] || {}).key || '' })); }, (x) => C.genres.has(x.gk));
+  return list && list.map(({ gk, cov }) => ({
     desc: { type: 'gmix', id: gk, title: '#' + C.genres.get(gk).name + ' микс' },
-    title: C.genres.get(gk).name, sub: 'жанровый микс', coverOf: C.genres.get(gk).albums[0], gk,
+    title: C.genres.get(gk).name, sub: 'жанровый микс', coverOf: (cov && C.albums.get(cov)) || C.genres.get(gk).albums[0], gk,
   }));
 }
 // только clubfanlossless: номера постов разных каналов несравнимы, а musicbox161 давно не пополняется
