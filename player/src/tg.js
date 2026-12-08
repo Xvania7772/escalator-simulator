@@ -107,14 +107,22 @@ async function dropPending(acceptor, deviceModel) {
 }
 // Telegram помечает новые входы как «неподтверждённые». Свои входы «Vinyl · …» подтверждаем сразу,
 // а «неподтверждённые» НЕ удаляем: раньше чистка в «Семье» убивала свежий ключ индексатора и входы родных.
+// Свежий вход (моложе суток) Telegram не пускает управлять другими входами (FRESH_RESET_AUTHORISATION_FORBIDDEN):
+// до перезапуска больше не пробуем и не засоряем лог
+let freshBlocked = false;
 async function confirmLogins(acceptor, deviceModel) {
+  if (freshBlocked) return;
   try {
     const r = await acceptor.invoke(new Api.account.GetAuthorizations());
     for (const a of r.authorizations || []) {
       if (!a.unconfirmed || a.passwordPending || !/^Vinyl · /.test(a.deviceModel || '')) continue;
       if (deviceModel && a.deviceModel !== deviceModel) continue;
       try { await acceptor.invoke(new Api.account.ChangeAuthorizationSettings({ hash: a.hash, confirmed: true })); log('вход «' + a.deviceModel + '» подтверждён'); }
-      catch (e) { log('подтвердить вход: ' + (e.errorMessage || e.message)); }
+      catch (e) {
+        const m = e.errorMessage || e.message || '';
+        if (/FRESH_RESET/.test(m)) { freshBlocked = true; log('подтвердить входы этот вход сможет через сутки после создания — Telegram так требует'); return; }
+        log('подтвердить вход: ' + m);
+      }
     }
   } catch (e) {}
 }
@@ -324,11 +332,13 @@ async function makeLinkOneTime(shared) {
 }
 
 // Кто подключён из семьи (сессии твинка с именем «Vinyl · …»)
+let lastLoginsLine = '';
 export async function familyList() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
   // для разбора в логе (только на этом телефоне): какие входы видит Telegram и в каком они состоянии
   const day = (t) => new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  log('входы твинка: ' + (r.authorizations || []).map((a) => '«' + (a.deviceModel || '?') + '»' + (a.current ? ' это' : '') + (a.unconfirmed ? ' неподтв.' : '') + (a.passwordPending ? ' незаверш.' : '') + ' с ' + day(a.dateCreated)).join(', '));
+  const line = 'входы твинка: ' + (r.authorizations || []).map((a) => '«' + (a.deviceModel || '?') + '»' + (a.current ? ' это' : '') + (a.unconfirmed ? ' неподтв.' : '') + (a.passwordPending ? ' незаверш.' : '') + ' с ' + day(a.dateCreated)).join(', ');
+  if (line !== lastLoginsLine) { lastLoginsLine = line; log(line); }
   const all = (r.authorizations || []).filter((a) => /^Vinyl · /.test(a.deviceModel || ''));
   // незавершённые попытки (застряли на облачном пароле) — это не подключения: убираем.
   // «Неподтверждённые» — это рабочие свежие входы (ключ индексатора, новые родные): их подтверждаем, а не удаляем
@@ -481,7 +491,7 @@ export async function catalogFiles() {
   log('каталог канала: файлов ' + out.length + (out.length ? ' (' + out.map((f) => f.kind + ' v' + f.v).join(', ') + ')' : ''));
   return out;
 }
-export async function catalogDownload(id, onProgress) {
+export async function catalogDownload(id, onProgress = () => {}) {
   return (await download('k', id, onProgress, { cancelled: false }, 8)).bytes;
 }
 

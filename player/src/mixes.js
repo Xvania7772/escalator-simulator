@@ -2,7 +2,7 @@
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
 import { lib } from './cloud.js';
 import { hash, store } from './util.js';
-import { plays, lastPlayed, hist, statsVer } from './stats.js';
+import { plays, lastPlayed, hist, skips, statsVer } from './stats.js';
 
 // ---------- профиль вкуса ----------
 let profKey = '', prof = null;
@@ -15,13 +15,29 @@ function profile() {
   const own = ownerNow();
   const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own;
   if (prof && key === profKey) return prof;
-  // вес артиста для вас: лайки + дослушанное; у владельца ещё и его группа.
+  // Вес артиста для вас. Главное — что вы слушаете сейчас, а не что когда-то легло в группу:
+  //   группа владельца — только «стартовый» вес, растёт как корень из числа треков (300 треков ≈ 35, 10 треков ≈ 6);
+  //   ♥ — 3 за трек; дослушанное — 2 за раз (до 10 раз на трек);
+  //   последние ~600 прослушиваний — до +4 за трек, свежие весят больше (вкус меняется);
+  //   пропущенное в первые 30 с и не дослушанное ни разу — минус.
   // У родственника группа — не его вкус, поэтому его миксы строятся только по тому, что слушает он сам
   const aw = new Map();
   const add = (t, w) => { for (const a of t.ars) aw.set(a, (aw.get(a) || 0) + w); };
-  if (own) for (const t of C.tracks) if (t.src === 'g') add(t, 1);
+  if (own) {
+    const gc = new Map();
+    for (const t of C.tracks) if (t.src === 'g') for (const a of t.ars) gc.set(a, (gc.get(a) || 0) + 1);
+    for (const [a, n] of gc) aw.set(a, 2 * Math.sqrt(n));
+  }
   for (const t of likedTracks()) add(t, 3);
   for (const [k, n] of Object.entries(plays)) { const t = C.byKey.get(k); if (t) add(t, 2 * Math.min(n, 10)); }
+  const H = hist.length;
+  for (let i = Math.max(0, H - 600); i < H; i++) { const t = C.byKey.get(hist[i]); if (t) add(t, 4 * Math.pow(0.5, (H - 1 - i) / 150)); }
+  for (const [k, n] of Object.entries(skips)) {
+    if (n <= (plays[k] || 0)) continue;
+    const t = C.byKey.get(k); if (t) add(t, -1.5 * Math.min(n - (plays[k] || 0), 4));
+  }
+  const skipA = new Set();
+  for (const [a, w] of aw) if (w <= 0) { aw.delete(a); skipA.add(a); }
   // жанры артистов — из подписей альбомов канала
   const ag = new Map();
   for (const al of C.albums.values()) {
@@ -41,10 +57,18 @@ function profile() {
     let tot = 0; for (const c of g.values()) tot += c;
     for (const [gn, c] of g) gw.set(gn, (gw.get(gn) || 0) + (w * c) / tot);
   }
-  prof = { aw, ag, at, gw };
+  prof = { aw, ag, at, gw, skipA };
   profKey = key;
   relMemo.clear();
   return prof;
+}
+
+// Насколько вам нравится артист — множитель для перемешки в миксах: 0.4 (пропускаете) … 1 (нейтрально) … 2.5 (любимый)
+export function affinity(an) {
+  const p = profile();
+  const w = p.aw.get(an);
+  if (w == null) return p.skipA && p.skipA.has(an) ? 0.4 : 1;
+  return Math.min(2.5, 1 + Math.sqrt(w) / 5);
 }
 
 function cos(a, b) {
@@ -125,7 +149,7 @@ export function myTopArtists(n = 15) {
   const p = profile();
   const own = ownerNow();
   return [...p.aw.entries()]
-    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.main && (own ? a.mine : w >= 4); })
+    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.main && (a.mine && own || w >= 6); })
     .sort((a, b) => b[1] - a[1]).slice(0, n).map(([an]) => C.artists.get(an));
 }
 
@@ -199,19 +223,24 @@ export function forgotten() {
 }
 
 // ---------- что показать на главной ----------
-// Главная не должна прыгать: пока каталог читается с диска — заглушки (null), потом выбор фиксируется
-// на весь день (localStorage `pick:home`, `pick:genres` — по одному короткому списку, см. CACHE.md).
+// Главная не должна прыгать: пока каталог читается — заглушки (null), потом выбор фиксируется до конца запуска.
+// При следующем запуске он пересчитывается, если вы с тех пор что-то слушали или лайкали (иначе — тот же весь день).
+// Хранится в localStorage `pick:home`, `pick:genres` — по одному короткому списку, см. CACHE.md.
+// Считаем только когда прочитаны жанры каталога канала (без них «похожие» пустые и миксы выходят бедными),
+// но не ждём дольше 20 с.
 const dayKey = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
 const picks = {};
+const tasteSig = () => hist.length + ':' + (hist[hist.length - 1] || '') + ':' + lib.likes.length;
 function stable(name, compute, ok) {
   if (!C.full) return null;
   const own = ownerNow() ? 1 : 0;
   let p = picks[name];
   if (!p || p.own !== own) { // за один запуск выбор не меняется (даже после полуночи)
     const s = store.json('pick:' + name, null);
-    if (s && s.day === dayKey() && s.own === own && s.list.some(ok)) p = s;
+    if (s && s.day === dayKey() && s.own === own && s.sig === tasteSig() && s.list.some(ok)) p = s;
     else {
-      p = { day: dayKey(), own, list: compute() };
+      if (!C.genres.size && performance.now() < 20000) return null;
+      p = { day: dayKey(), own, sig: tasteSig(), list: compute() };
       if (p.list.length) store.setJson('pick:' + name, p);
     }
     if (p.list.length) picks[name] = p; // пустой не фиксируем: появятся, когда будет из чего
@@ -222,7 +251,7 @@ function computeHome() {
   const p = profile();
   const own = ownerNow();
   const artists = [...p.aw.entries()]
-    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.tracks.length >= 5 && (own ? a.mine : w >= 4); })
+    .filter(([an, w]) => { const a = C.artists.get(an); return a && a.tracks.length >= 5 && (a.mine && own || w >= 6); })
     .sort((a, b) => b[1] - a[1]).map((x) => x[0]);
   const chosen = [], covered = new Set();
   for (const an of artists) {

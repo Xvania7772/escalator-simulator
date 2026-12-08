@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary } from './mixes.js';
@@ -54,8 +54,9 @@ function cover(x, cls = '', label = '') {
   const el = h('div', { class: 'cov ' + cls, style: { background: 'linear-gradient(135deg, hsl(' + hu + ',45%,42%), hsl(' + ((hu + 50) % 360) + ',50%,22%))' } },
     h('span', null, (name.replace(/[^\p{L}\p{N}]/gu, '')[0] || '♪').toUpperCase()));
   if (x && hasCover(x)) {
-    coverTarget.set(el, x);
-    if (io) io.observe(el); else loadCover(el);
+    const u = coverNowUrl(x); // уже загружена — сразу, без плашки с буквой (иначе перерисовка мигает)
+    if (u) { el.style.backgroundImage = 'url(' + u + ')'; el.classList.add('has'); }
+    else { coverTarget.set(el, x); if (io) io.observe(el); else loadCover(el); }
   }
   return el;
 }
@@ -127,10 +128,10 @@ function updateBack() {
 
 // ---------- общие блоки ----------
 const inTG = !!(tg && tg.initData);
-function header(title, sub, right) {
+function header(title, sub, right, subId) {
   return h('div', { class: 'hdr' },
     stacks[tab].length > 1 && !inTG ? ibtn('down', back, 'backb', 26, 'Назад') : null,
-    h('div', { class: 'hdr-t' }, h('h1', null, title), sub ? h('div', { class: 'sub' }, sub) : null),
+    h('div', { class: 'hdr-t' }, h('h1', null, title), sub ? h('div', { class: 'sub', 'data-sub': subId || '' }, sub) : null),
     right || null);
 }
 function section(title, ...kids) { return h('section', null, title ? h('h2', null, title) : null, ...kids); }
@@ -252,6 +253,7 @@ function memo(key, fn) {
 }
 // ---------- виды ----------
 let homeAlbums = null;
+let mixWait = 0;
 const VIEWS = {
   home() {
     const st = indexStats();
@@ -264,13 +266,15 @@ const VIEWS = {
     const ready = mine.length || C.tracks.length;
     // null — каталог ещё читается с диска: показываем заглушки того же размера, чтобы главная не прыгала
     const mixes = ready ? homeMixes() : C.full ? [] : null;
+    // миксы ждут жанров каталога (не дольше минуты) — проверим ещё раз сами, даже если каталог молчит
+    if (!mixes && C.full) { clearTimeout(mixWait); mixWait = setTimeout(() => { if (top().v === 'home') rerender(true); }, 5000); }
     const gmixes = ready ? genreMixes() : C.full ? [] : null;
     const fresh = newAlbums(20);
     const forgot = ready ? forgotten() : [];
     const myArtists = ready ? myTopArtists(15) : [];
     const pop = own ? [] : popularTracks();
     return h('div', { class: 'view' },
-      header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки')),
+      header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
       h('div', { class: 'cards' },
         card('Моя волна', own ? 'ваше + немного нового · бесконечно' : 'под ваш вкус · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
         own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24))
@@ -973,6 +977,7 @@ export function startUI(b) {
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
   let pend = null;
   onCatalog(() => { clearTimeout(pend); pend = setTimeout(() => rerender(true), 150); });
+  onStage((text) => { const el = viewsEl.querySelector('[data-sub="stage"]'); if (el) el.textContent = text; });
   // латиница для поиска досчиталась — повторяем поиск, если он был неполным
   onWarm(() => { if (top().v === 'search' && lastSearchPartial && searchInput && searchInput.value.trim()) runSearch(); });
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });

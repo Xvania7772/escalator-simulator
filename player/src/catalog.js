@@ -168,7 +168,16 @@ async function dropOldChannelPages(src = 'c', top = idxTop()) {
   log('каталог канала: старые страницы удалены');
 }
 
-export function setStage(text) { C.status.stage = text; C.background = true; emit(); }
+// Строка «что сейчас делаю» меняется часто (проценты загрузки): перерисовываем только её, а не весь экран —
+// иначе главная мигает обложками на каждый процент
+const stageListeners = new Set();
+export function onStage(fn) { stageListeners.add(fn); }
+export function setStage(text) {
+  const was = C.status.stage;
+  C.status.stage = text; C.background = true;
+  if (!was !== !text) emit(); // строка появилась или исчезла — меняется высота шапки, тут уже весь экран
+  else stageListeners.forEach((f) => { try { f(text); } catch (e) {} });
+}
 
 // Запрос с обработкой ограничений Telegram (FLOOD_WAIT): ждём и пробуем снова, с записью в лог
 async function page(src, args) {
@@ -900,6 +909,7 @@ export function trackByKey(k) { return C.byKey.get(k) || temp.get(k) || null; }
 
 // ---------- обложки ----------
 const covMem = new Map(); // ключ -> Promise<url|null>
+const covNow = new Map(); // ключ -> готовая ссылка (те же записи, что в covMem): обложку рисуем сразу, без мигания
 let covErrs = 0;
 let active = 0;
 const waiters = [];
@@ -962,7 +972,7 @@ export async function clearCovers() {
   await db.clear('covers');
   for (const k in covIdx) delete covIdx[k];
   covTotal = 0; covSave();
-  covMem.clear();
+  covMem.clear(); covNow.clear();
 }
 // в памяти (ОЗУ) держим ссылки не больше чем на COV_MEM обложек — старые освобождаем
 const COV_MEM = 600;
@@ -971,9 +981,14 @@ function covMemTrim() {
   let n = covMem.size - Math.round(COV_MEM * 0.75);
   for (const [k, p] of covMem) {
     if (n-- <= 0) break;
-    covMem.delete(k);
+    covMem.delete(k); covNow.delete(k);
     p.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 10000); });
   }
+}
+// уже загруженная обложка — сразу строкой (или null)
+export function coverNowUrl(x) {
+  const s = coverSource(x);
+  return (s && covNow.get(s.k)) || null;
 }
 export function coverUrl(x) {
   const s = coverSource(x);
@@ -989,7 +1004,9 @@ export function coverUrl(x) {
       finally { release(); }
       if (blob) { await db.put('covers', s.k, blob); covTouch(s.k, blob.size); covEvict(); }
     }
-    return blob ? URL.createObjectURL(blob) : null;
+    const u = blob ? URL.createObjectURL(blob) : null;
+    if (u && covMem.get(s.k) === p) covNow.set(s.k, u);
+    return u;
   })();
   covMem.set(s.k, p);
   covMemTrim();

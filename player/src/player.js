@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
-import { resolveMix, filterTracks, popularTracks } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity } from './mixes.js';
 import * as off from './offline.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
 
@@ -78,9 +78,11 @@ export function artistTracks(a) {
 
 // ---------- умная перемешка ----------
 // Вес трека: 1/√(число треков артиста) — чтобы большой артист не забивал эфир,
-// ×1.8 за лайк, ÷(1+пропуски), ×1.25 если ни разу не дослушан.
+// ×1.8 за лайк, ÷(1+пропуски), ×1.25 если ни разу не дослушан;
+// в миксах и «Моей музыке» ещё × любовь к артисту (affinity: 0.4 пропускаете … 2.5 слушаете постоянно).
 // Нельзя: треки из недавней истории, тот же артист, что в последних K треках.
 // strict — только без повторов (иначе null); K — сколько последних артистов не повторять (по умолчанию — по этому списку)
+const TASTE_TYPES = ['wave', 'all', 'amix', 'gmix', 'radio', 'popular'];
 function pick(list, { strict = false, K: Kc } = {}) {
   if (!list.length) return null;
   const cnt = new Map();
@@ -94,6 +96,9 @@ function pick(list, { strict = false, K: Kc } = {}) {
   const ctxFav = P.ctx && P.ctx.type === 'likes';
   const veryRecent = new Set(qKeys.slice(-Math.min(list.length - 1, 20)));
   const last = P.queue.length ? P.queue[P.queue.length - 1].t : null;
+  const byTaste = P.ctx && TASTE_TYPES.includes(P.ctx.type);
+  const aff = new Map();
+  if (byTaste) for (const a of cnt.keys()) aff.set(a, affinity(a));
   for (const relax of [0, 1, 2]) {
     const cand = [], ws = [];
     let sum = 0;
@@ -105,6 +110,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
       if (!ctxFav && isLiked(t)) w *= 1.8;
       w /= 1 + (skips[t.key] || 0);
       if (!plays[t.key]) w *= 1.25;
+      if (byTaste) w *= aff.get(t.pa);
       cand.push(t); ws.push(w); sum += w;
     }
     if (!cand.length) { if (strict) return null; continue; }
