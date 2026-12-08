@@ -320,7 +320,8 @@ function prefetch() {
   if (store.get('prefetch') === '0') return;
   clearTimeout(quietT);
   const wait = quietUntil - Date.now();
-  if (wait > 0) { quietT = setTimeout(prefetch, wait); return; }
+  // в фоне (CarPlay, экран заблокирован) следующие качаем сразу: там важнее запас, чем плавность интерфейса
+  if (wait > 0 && !document.hidden) { quietT = setTimeout(prefetch, wait); return; }
   const cur = current();
   let prevDone = !!(cur && cache.get(cur.key) && cache.get(cur.key).done);
   for (let j = 1; j <= ahead() && prevDone; j++) {
@@ -404,7 +405,9 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   busy.loading = !ent.done;
   let url, partial = false, st = null;
   try {
-    if (ent.done || store.get('quick') === '0') url = await ent.p;
+    // экран заблокирован / CarPlay / Telegram свёрнут: iPhone может притормозить докачку — тогда песня встанет
+    // посреди. Поэтому в фоне играем только целиком скачанный файл (лучше пауза между песнями, чем внутри)
+    if (ent.done || store.get('quick') === '0' || document.hidden) url = await ent.p;
     else if (!seek && canStream()) {
       // играть из потока, как только впереди есть пара секунд звука; полный файл раньше — играем его
       st = openStream(ent);
@@ -459,8 +462,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     catch (e) { log('play(): ' + e.name + ' ' + e.message); }
   }
   if (partial) {
-    ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => {});
-  }
+    ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => resumeAfterBreak(t, my, url));
+  } else if (st) ent.p.catch(() => resumeAfterBreak(t, my, null));
   playStartedAt = Date.now();
   quietUntil = Date.now() + QUIET_MS;
   watchStart();
@@ -482,6 +485,45 @@ function watchStart() {
     if (now > end) clearInterval(watchT);
   }, 100);
 }
+
+// Песня уже играет (поток или начало файла), а докачка оборвалась — пропала связь (тоннель, трасса).
+// Раньше песня так и висела. Теперь качаем заново, сколько-то подождав, и продолжаем с того же места;
+// за ~5 минут не вышло — следующий трек.
+async function resumeAfterBreak(t, my, preUrl) {
+  if (my !== req || current() !== t) return;
+  const wasPlaying = !audio.paused;
+  log('докачка «' + t.t + '» оборвалась на ' + audio.currentTime.toFixed(1) + ' с — повторяю');
+  for (const d of [2, 3, 5, 8, 12, 15, 20, 30, 30, 30, 45, 45, 60]) {
+    await sleep(d * 1000);
+    if (my !== req || current() !== t) return;
+    try {
+      const full = await entry(t, true).p;
+      if (my !== req || current() !== t) return;
+      closeStream(curStream);
+      audio.disableRemotePlayback = false;
+      waitingFull = wasPlaying || waitingFull;
+      swapToFull(full, preUrl);
+      return;
+    } catch (e) { log('докачка снова не вышла: ' + (e.errorMessage || e.message || e)); }
+  }
+  log('«' + t.t + '» так и не докачался — следующий');
+  next(true);
+}
+
+// Сторож: звук стоит дольше 15 с, хотя файл уже скачан целиком (поток или начало файла не подхватили остаток) —
+// переключаемся на полный файл с того же места
+let stallAt = 0, stallPos = -1;
+setInterval(() => {
+  const t = current();
+  if (!t || audio.paused || P.loading || (!curStream && !P.partial)) { stallAt = 0; return; }
+  if (!stallAt || audio.currentTime !== stallPos) { stallPos = audio.currentTime; stallAt = Date.now(); return; }
+  const ent = cache.get(t.key);
+  if (stallAt && Date.now() - stallAt > 15000 && ent && ent.done) {
+    stallAt = 0;
+    log('звук стоит 15 с, а файл уже скачан — переключаюсь на полный');
+    ent.p.then((full) => { if (current() !== t) return; closeStream(curStream); audio.disableRemotePlayback = false; waitingFull = true; swapToFull(full, null); }).catch(() => {});
+  }
+}, 3000);
 
 // Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
 let waitingFull = false;
@@ -589,7 +631,7 @@ function persist() {
   });
 }
 setInterval(() => { if (!audio.paused) persist(); }, 5000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); prefetch(); } });
 
 export function restore() {
   const s = store.json(ukey('pstate'), null);

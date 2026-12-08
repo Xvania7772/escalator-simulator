@@ -1,6 +1,6 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
-import { lib } from './cloud.js';
+import { lib, remoteTaste, loadTaste, saveTaste } from './cloud.js';
 import { hash, store } from './util.js';
 import { plays, lastPlayed, hist, skips, statsVer } from './stats.js';
 
@@ -13,7 +13,7 @@ function inc(m, a, b, w = 1) {
 }
 function profile() {
   const own = ownerNow();
-  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own;
+  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own + ':' + remoteTaste.v;
   if (prof && key === profKey) return prof;
   // Вес артиста для вас. Главное — что вы слушаете сейчас, а не что когда-то легло в группу:
   //   группа владельца — только «стартовый» вес, растёт как корень из числа треков (300 треков ≈ 35, 10 треков ≈ 6);
@@ -29,13 +29,9 @@ function profile() {
     for (const [a, n] of gc) aw.set(a, 2 * Math.sqrt(n));
   }
   for (const t of likedTracks()) add(t, 3);
-  for (const [k, n] of Object.entries(plays)) { const t = C.byKey.get(k); if (t) add(t, 2 * Math.min(n, 10)); }
-  const H = hist.length;
-  for (let i = Math.max(0, H - 600); i < H; i++) { const t = C.byKey.get(hist[i]); if (t) add(t, 4 * Math.pow(0.5, (H - 1 - i) / 150)); }
-  for (const [k, n] of Object.entries(skips)) {
-    if (n <= (plays[k] || 0)) continue;
-    const t = C.byKey.get(k); if (t) add(t, -1.5 * Math.min(n - (plays[k] || 0), 4));
-  }
+  for (const [an, w] of listenWeights()) aw.set(an, (aw.get(an) || 0) + w);
+  // то же с других устройств этого человека (телефон ↔ ПК), из облака Telegram
+  for (const [an, w] of remoteTaste.aw) aw.set(an, (aw.get(an) || 0) + w);
   const skipA = new Set();
   for (const [a, w] of aw) if (w <= 0) { aw.delete(a); skipA.add(a); }
   // жанры артистов — из подписей альбомов канала
@@ -69,6 +65,35 @@ export function affinity(an) {
   const w = p.aw.get(an);
   if (w == null) return p.skipA && p.skipA.has(an) ? 0.4 : 1;
   return Math.min(2.5, 1 + Math.sqrt(w) / 5);
+}
+
+// Вес артистов по прослушиваниям на ЭТОМ устройстве (без лайков и группы — они общие и так):
+// дослушанное, последние ~600 прослушиваний (свежие весят больше), пропуски — минус
+function listenWeights() {
+  const aw = new Map();
+  const add = (t, w) => { for (const a of t.ars) aw.set(a, (aw.get(a) || 0) + w); };
+  for (const [k, n] of Object.entries(plays)) { const t = C.byKey.get(k); if (t) add(t, 2 * Math.min(n, 10)); }
+  const H = hist.length;
+  for (let i = Math.max(0, H - 600); i < H; i++) { const t = C.byKey.get(hist[i]); if (t) add(t, 4 * Math.pow(0.5, (H - 1 - i) / 150)); }
+  for (const [k, n] of Object.entries(skips)) {
+    if (n <= (plays[k] || 0)) continue;
+    const t = C.byKey.get(k); if (t) add(t, -1.5 * Math.min(n - (plays[k] || 0), 4));
+  }
+  return aw;
+}
+// Раз в 5 минут (и когда плеер сворачивают) — выжимку этого устройства в облако, если что-то слушали
+let tasteSaved = -1;
+function pushTaste() {
+  if (!C.full || !C.genres.size || statsVer.v === tasteSaved) return;
+  tasteSaved = statsVer.v;
+  const pairs = [...listenWeights().entries()].filter((x) => Math.abs(x[1]) >= 0.5)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 150).map(([an, w]) => [an, Math.round(w * 10) / 10]);
+  saveTaste(pairs);
+}
+export function startTasteSync() {
+  loadTaste();
+  setInterval(pushTaste, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pushTaste(); else loadTaste(); });
 }
 
 function cos(a, b) {

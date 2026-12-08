@@ -91,3 +91,46 @@ export function addToPlaylist(p, key) {
 export function removeFromPlaylist(p, key) { p.tracks = p.tracks.filter((k) => k !== key); saveLib(); }
 export function deletePlaylist(p) { lib.playlists = lib.playlists.filter((x) => x !== p); saveLib(); }
 export function renamePlaylist(p, name) { p.name = name; saveLib(); }
+
+// ---------- вкус с других устройств ----------
+// Каждое устройство (телефон, ПК) раз в несколько минут кладёт в облако Telegram свою выжимку прослушиваний:
+// до 150 артистов с весом (дослушанное, недавнее, пропуски) — ключ `tst-<id устройства>`, обычно 1–2 куска по 4000 знаков.
+// Остальные устройства этого же человека прибавляют её к своему профилю: телефон и ПК подстраиваются вместе,
+// а при переезде или переустановке вкус не теряется. Выжимки старше 120 дней удаляются при чтении.
+// У каждого человека своё облако (оно привязано к его Telegram), чужой вкус сюда не попадает.
+export const remoteTaste = { aw: new Map(), v: 0 };
+const TASTE_MAX_AGE = 120 * 86400;
+function devId() {
+  let d = store.get('dev_id');
+  if (!d || !/^[a-z0-9]{6,12}$/.test(d)) { d = Math.random().toString(36).slice(2, 10); store.set('dev_id', d); }
+  return d;
+}
+function csKeys() {
+  return new Promise((res) => { try { CS.getKeys((err, k) => res(err ? [] : k || [])); } catch (e) { res([]); } });
+}
+export async function loadTaste() {
+  if (!CS) return;
+  try {
+    const me = 'tst-' + devId();
+    const names = (await csKeys()).filter((k) => /^tst-[a-z0-9]+$/.test(k) && k !== me);
+    const now = Date.now() / 1000;
+    const aw = new Map();
+    let n = 0;
+    for (const name of names.slice(0, 20)) {
+      const s = await cloudRead(name);
+      let j = null;
+      try { j = s ? JSON.parse(s) : null; } catch (e) {}
+      if (!j || !Array.isArray(j.a)) continue;
+      if (now - (j.t || 0) > TASTE_MAX_AGE) { await cloudWrite(name, ''); await csDel([name]); continue; }
+      for (const [an, w] of j.a) if (typeof an === 'string' && typeof w === 'number') aw.set(an, (aw.get(an) || 0) + w);
+      n++;
+    }
+    remoteTaste.aw = aw; remoteTaste.v++;
+    if (n) log('вкус с других устройств: ' + n + ' шт., ' + aw.size + ' артистов');
+  } catch (e) { log('вкус из облака: ' + e.message); }
+}
+export async function saveTaste(pairs) {
+  if (!CS || !pairs.length) return;
+  try { await cloudWrite('tst-' + devId(), JSON.stringify({ t: Math.floor(Date.now() / 1000), a: pairs })); }
+  catch (e) { log('вкус в облако: ' + e.message); }
+}

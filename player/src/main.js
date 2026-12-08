@@ -5,6 +5,7 @@ import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './cat
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
+import { startTasteSync } from './mixes.js';
 import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
 
 if (tg) {
@@ -81,6 +82,7 @@ window.alert = (m) => log('alert: ' + m);
   })();
   conn.catch(() => {}); // ошибку разбираем ниже, после загрузки каталога
   await local;
+  startTasteSync();
   setTimeout(covCheck, 8000);
   restore();
   try {
