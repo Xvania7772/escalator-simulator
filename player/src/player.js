@@ -397,6 +397,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.loading = true; P.progress = 0; curCountedPlay = false;
   audio.pause();
   closeStream(curStream);
+  if (autoplay && !holdPlay) setPlaying(true);
   setMeta(t);
   emit();
   cleanup();
@@ -457,7 +458,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     if (seek) { try { audio.currentTime = seek; } catch (e) {} }
   }
   P.loading = false;
-  if (autoplay) {
+  if (autoplay && holdPlay) { holdPlay = false; log('на паузе — не включаю'); }
+  else if (autoplay) {
     try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : st ? ', поток' : '') + ')'); }
     catch (e) { log('play(): ' + e.name + ' ' + e.message); }
   }
@@ -543,10 +545,38 @@ function swapToFull(full, preUrl) {
   emit();
 }
 
+// «Играть» и «пауза» — отдельно (кнопки CarPlay, наушников, экрана блокировки шлют именно их, а не «переключить»).
+// Раньше обе шли через toggle: если песня зависла (телефон считал, что она играет), Play в CarPlay ставил паузу.
+let holdPlay = false; // нажали паузу, пока трек качался, — когда докачается, не включать
+export function play() {
+  const t = current();
+  if (!t) return;
+  holdPlay = false;
+  if (P.loading) { setPlaying(true); return; } // качается — заиграет сам
+  const pos = audio.currentTime || pendingSeek;
+  // файла нет или он сломан — загрузить заново с того же места
+  if (!audio.src || audio.error) { log('play: перезапускаю «' + t.t + '» с ' + pos.toFixed(1) + ' с'); playAt(P.qi, { seek: pos }); pendingSeek = 0; return; }
+  // играет, но звук стоит (ждёт данных) — полный файл уже есть: на него; нет — заново с того же места
+  if (!audio.paused && audio.readyState < 3) {
+    const ent = cache.get(t.key);
+    if (ent && ent.done) { ent.p.then((full) => { if (current() !== t) return; closeStream(curStream); audio.disableRemotePlayback = false; waitingFull = true; swapToFull(full, null); }).catch(() => {}); }
+    else { log('play: звук стоит — перезапускаю с ' + pos.toFixed(1) + ' с'); playAt(P.qi, { seek: pos }); }
+    return;
+  }
+  audio.play().catch((e) => { log('play(): ' + e.name + ' ' + e.message + ' — перезапускаю'); playAt(P.qi, { seek: pos }); });
+}
+export function pause() {
+  if (P.loading) holdPlay = true;
+  waitingFull = false;
+  audio.pause();
+  setPlaying(false);
+}
+function setPlaying(on) { try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {} }
 export function toggle() {
   if (!current()) return;
   if (!audio.src && !P.loading) { playAt(P.qi, { seek: pendingSeek }); pendingSeek = 0; return; }
-  if (audio.paused) audio.play().catch((e) => log('play(): ' + e.message)); else audio.pause();
+  if (P.loading) { if (holdPlay) play(); else pause(); return; }
+  if (audio.paused) play(); else pause();
 }
 export function next(auto = false) {
   if (P.repeat === 'one' && auto) { audio.currentTime = 0; audio.play(); return; }
@@ -579,7 +609,8 @@ for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener
   if (ev === 'waiting' && !P.loading && !audio.seeking && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : curStream ? ', поток' : '') + ')');
   emit();
   if (ev === 'pause') persist();
-  try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing'; } catch (e) {}
+  // пока следующий трек качается, для CarPlay мы «играем» (иначе он покажет паузу посреди очереди)
+  setPlaying(!audio.paused || (P.loading && !holdPlay));
 });
 audio.addEventListener('error', () => {
   if (curStream && curStream.alive()) { curStream.fail('ошибка аудио: код ' + (audio.error && audio.error.code)); return; }
@@ -613,8 +644,9 @@ function setMeta(t) {
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession;
   const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
-  set('play', () => toggle());
-  set('pause', () => audio.pause());
+  set('play', () => play());
+  set('pause', () => pause());
+  set('stop', () => pause());
   set('nexttrack', () => next());
   set('previoustrack', () => prev());
   set('seekto', (d) => seek(d.seekTime));
