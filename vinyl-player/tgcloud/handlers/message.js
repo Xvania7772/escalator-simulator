@@ -1,9 +1,9 @@
 // handlers/message.js — ответ бота в личке: на /start и на любое сообщение — кнопка, открывающая плеер.
-// Плеер живёт на GitHub Pages; бот сам ничего не хранит.
+// Плеер живёт на Cloudflare (vinyl-player.vinylmusic.workers.dev); бот сам ничего не хранит.
 
 import { api } from 'sdk';
 
-const APP = 'https://xvania7772.github.io/escalator-simulator/';
+const APP = 'https://vinyl-player.vinylmusic.workers.dev/';
 const openBtn = { reply_markup: { inline_keyboard: [[{ text: '▶️ Открыть плеер', web_app: { url: APP } }]] } };
 
 export default async function (message) {
