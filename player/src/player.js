@@ -347,6 +347,7 @@ function openStream(ent) {
   const st = createStream(audio, log);
   st.ent = ent;
   curStream = st; // ошибка аудио ещё до старта — тоже через st.fail
+  endSilence();
   audio.src = st.url;
   ent.sink = (b, end, fin) => st.push(b, end, fin);
   if (ent.last) st.push(ent.last[0], ent.last[1], ent.last[2]);
@@ -370,6 +371,32 @@ function streamFailed(st, why, t, ent, my) {
   ent.p.then((full) => { if (my === req && current() === t && curStream === st) { closeStream(st); audio.disableRemotePlayback = false; swapToFull(full, null); } }).catch(() => {});
 }
 
+// ---------- тишина вместо паузы ----------
+// Экран заблокирован (CarPlay, карман): если между песнями звук останавливается, iPhone через несколько секунд
+// усыпляет Telegram — докачка встаёт, и музыка молчит, пока не откроешь телефон. Поэтому, пока следующий трек
+// качается (или связь пропала посреди песни), тот же аудиоканал играет тишину по кругу: для iPhone музыка идёт.
+// Тишина — WAV на 1 секунду (16 КБ в памяти, один на всё время работы).
+let silenceUrl = null, silent = false;
+function silenceSrc() {
+  if (silenceUrl) return silenceUrl;
+  const rate = 8000, n = rate * 2, b = new ArrayBuffer(44 + n), v = new DataView(b);
+  const str = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n, true);
+  silenceUrl = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  return silenceUrl;
+}
+function keepAlive() {
+  if (silent) return;
+  silent = true;
+  audio.loop = true;
+  audio.disableRemotePlayback = false;
+  audio.src = silenceSrc();
+  audio.play().then(() => log('экран заблокирован — пока качается, играю тишину'), (e) => { silent = false; audio.loop = false; log('тишина не включилась: ' + e.message); });
+}
+function endSilence() { if (silent) { silent = false; audio.loop = false; } }
+
 // ---------- воспроизведение ----------
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0;
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
@@ -387,7 +414,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
   if (t && autoplay && isGone(t.key)) {
     ++req;
-    if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); P.loading = false; emit(); return; }
+    if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); endSilence(); audio.pause(); P.loading = false; emit(); return; }
     log('«' + t.t + '» удалён из канала, пропускаю');
     setTimeout(() => next(true), 0);
     return;
@@ -395,8 +422,10 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   const my = ++req;
   quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
   P.loading = true; P.progress = 0; curCountedPlay = false;
-  audio.pause();
+  const ready0 = cache.get(t.key);
   closeStream(curStream);
+  if (autoplay && !holdPlay && document.hidden && !(ready0 && ready0.done)) keepAlive();
+  else { endSilence(); audio.pause(); }
   if (autoplay && !holdPlay) setPlaying(true);
   setMeta(t);
   emit();
@@ -453,6 +482,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (st) {
     st.failed.then((why) => streamFailed(st, why, t, ent, my));
   } else {
+    endSilence();
     audio.disableRemotePlayback = false;
     audio.src = url;
     if (seek) { try { audio.currentTime = seek; } catch (e) {} }
@@ -494,7 +524,10 @@ function watchStart() {
 async function resumeAfterBreak(t, my, preUrl) {
   if (my !== req || current() !== t) return;
   const wasPlaying = !audio.paused;
-  log('докачка «' + t.t + '» оборвалась на ' + audio.currentTime.toFixed(1) + ' с — повторяю');
+  const pos = audio.currentTime;
+  log('докачка «' + t.t + '» оборвалась на ' + pos.toFixed(1) + ' с — повторяю');
+  // в фоне звук вот-вот встанет и iPhone усыпит Telegram — сразу на тишину, место в песне помним
+  if (document.hidden && wasPlaying) { closeStream(curStream); keepAlive(); }
   for (const d of [2, 3, 5, 8, 12, 15, 20, 30, 30, 30, 45, 45, 60]) {
     await sleep(d * 1000);
     if (my !== req || current() !== t) return;
@@ -503,12 +536,13 @@ async function resumeAfterBreak(t, my, preUrl) {
       if (my !== req || current() !== t) return;
       closeStream(curStream);
       audio.disableRemotePlayback = false;
-      waitingFull = wasPlaying || waitingFull;
-      swapToFull(full, preUrl);
+      if (holdPlay) { holdPlay = false; waitingFull = false; } else waitingFull = wasPlaying || waitingFull; // пока ждали, нажали паузу
+      swapToFull(full, preUrl, pos);
       return;
     } catch (e) { log('докачка снова не вышла: ' + (e.errorMessage || e.message || e)); }
   }
   log('«' + t.t + '» так и не докачался — следующий');
+  if (!silent) audio.pause();
   next(true);
 }
 
@@ -529,9 +563,10 @@ setInterval(() => {
 
 // Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
 let waitingFull = false;
-function swapToFull(full, preUrl) {
-  const pos = audio.currentTime;
+function swapToFull(full, preUrl, at) {
+  const pos = at != null ? at : audio.currentTime;
   const wasPlaying = !audio.paused || waitingFull;
+  endSilence();
   P.partial = false; waitingFull = false; P.loading = false;
   const onMeta = () => {
     audio.removeEventListener('loadedmetadata', onMeta);
@@ -566,8 +601,9 @@ export function play() {
   audio.play().catch((e) => { log('play(): ' + e.name + ' ' + e.message + ' — перезапускаю'); playAt(P.qi, { seek: pos }); });
 }
 export function pause() {
-  if (P.loading) holdPlay = true;
+  if (P.loading || silent) holdPlay = true;
   waitingFull = false;
+  endSilence();
   audio.pause();
   setPlaying(false);
 }
@@ -613,6 +649,7 @@ for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener
   setPlaying(!audio.paused || (P.loading && !holdPlay));
 });
 audio.addEventListener('error', () => {
+  if (silent) { silent = false; audio.loop = false; log('тишина: ошибка аудио'); return; }
   if (curStream && curStream.alive()) { curStream.fail('ошибка аудио: код ' + (audio.error && audio.error.code)); return; }
   if (P.partial) { waitingFull = true; P.loading = true; log('начало файла не играется, жду докачку'); emit(); return; }
   log('ошибка аудио: код ' + (audio.error && audio.error.code));
@@ -622,7 +659,7 @@ audio.addEventListener('error', () => {
 let posT = 0;
 function posState() {
   const n = Date.now();
-  if (n - posT < 2000 || !('mediaSession' in navigator) || !audio.duration) return;
+  if (n - posT < 2000 || !('mediaSession' in navigator) || !audio.duration || silent) return;
   posT = n;
   try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) {}
 }
