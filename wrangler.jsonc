@@ -1,0 +1,7 @@
+// Cloudflare (Workers, только статика): сайт плеера = папка docs. Скриптов нет — запросы к файлам бесплатны и без лимита.
+// Имя должно совпадать с именем проекта в Cloudflare.
+{
+  "name": "vinyl-player",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./docs" }
+}
