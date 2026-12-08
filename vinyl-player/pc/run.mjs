@@ -27,7 +27,7 @@ if (process.argv.includes('--pause')) {
 }
 
 // ---------- настройки и ключи ----------
-const env = { ...process.env, ARCH_PIPELINE: '1', ARCH_LIMIT: '400', ARCH_MINUTES: '120', ARCH_KEEP_GB: '10', ARCH_DIR: path.join(DIR, 'work'), ARCH_PAUSE_FILE: PAUSE, MAX_MINUTES: '45' };
+const env = { ...process.env, ARCH_PIPELINE: '1', ARCH_LIMIT: '400', ARCH_MINUTES: '120', ARCH_KEEP_GB: '10', ARCH_DIR: path.join(DIR, 'work'), ARCH_PAUSE_FILE: PAUSE, ARCH_SKIP_FILE: path.join(DIR, 'skip.txt'), MAX_MINUTES: '45' };
 const keysPath = path.join(DIR, 'keys.txt');
 if (fs.existsSync(keysPath)) {
   for (const line of fs.readFileSync(keysPath, 'utf8').split(/\r?\n/)) {

@@ -76,6 +76,16 @@ say('бот видит канал: ' + (bChan ? 'да' : 'нет'));
 // Альбом, залитый не до конца (запуск оборвали посреди заливки), удаляем целиком и заливаем заново:
 // после обложки с «src:» идут треки; их должно быть столько, сколько написано в «Треков: N».
 const done = new Set();
+// Пропуск навсегда (только на ПК, файл ARCH_SKIP_FILE): тома наборов, которые нельзя распаковать поодиночке, и архивы без
+// аудио. Без этого их заново качали при каждом запуске (~20 мин на большой том). Только номера сообщений, не больше 20 тыс.
+const SKIP_FILE = process.env.ARCH_SKIP_FILE || '';
+const skip = new Set();
+try { if (SKIP_FILE) for (const l of fs.readFileSync(SKIP_FILE, 'utf8').split(/\r?\n/)) if (/^\d+/.test(l)) skip.add(+l.split(/\s/)[0]); } catch (e) {}
+function skipForever(id, why) {
+  if (!SKIP_FILE || skip.has(id)) return;
+  skip.add(id);
+  try { if (skip.size <= 20000) fs.appendFileSync(SKIP_FILE, id + ' ' + why + '\n'); } catch (e) {}
+}
 let posts = 0, loose = [];
 const bySrc = new Map(); // src → { ok, ids }
 for await (const m of tw.iterMessages(chan, {})) { // от новых к старым
@@ -180,7 +190,7 @@ async function scan() {
         continue;
       }
       const ext = (/\.(rar|zip|7z)$/i.exec(fn) || [, ''])[1].toLowerCase();
-      if (!ext || done.has(m.id)) continue;
+      if (!ext || done.has(m.id) || skip.has(m.id)) continue;
       if (Number(doc.size) > MAX_MB * 1048576) { skBig++; continue; }
       todo.push({ src: m.id, m, doc, size: Number(doc.size), ext });
     }
@@ -414,6 +424,35 @@ say('7-Zip: ' + (SEVEN === '7z' ? '7z' : 'найден') + ', unrar: ' + (UNRAR 
 say('свободно на диске: ' + Math.round(freeB() / 1073741824) + ' ГБ');
 const pdir = path.join(WORK, 'p'), dir = path.join(WORK, 'x');
 const items = todo.filter((x) => !done.has(x.src));
+// Том набора узнаём по заголовку, не скачивая весь архив: первые 64 КБ (у zip — ещё и последний кусок).
+async function chunk(doc, offset, limit) {
+  const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+  const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), doc.dcId), 60000, 'заголовок');
+  return Buffer.from(r.bytes);
+}
+export function volumeByHead(b, size, tail) {
+  const vint = (o) => { let v = 0, k = 0; for (;;) { const c = b[o.i++]; v += (c & 0x7f) * 2 ** k; k += 7; if (!(c & 0x80) || k > 63) return v; } };
+  if (b.length >= 13 && b.slice(0, 7).equals(Buffer.from('526172211a0700', 'hex'))) return b[9] === 0x73 && !!(b.readUInt16LE(10) & 1); // RAR 1.5–4: флаг «том»
+  if (b.length >= 32 && b.slice(0, 8).equals(Buffer.from('526172211a070100', 'hex'))) { // RAR5
+    const o = { i: 12 };
+    vint(o); if (vint(o) !== 1) return false;
+    const fl = vint(o); if (fl & 1) vint(o); if (fl & 2) vint(o);
+    return !!(vint(o) & 1);
+  }
+  if (b.length >= 32 && b.slice(0, 6).equals(Buffer.from('377abcaf271c', 'hex'))) { // 7z, разрезанный на куски: оглавление дальше конца файла
+    const end = 32 + Number(b.readBigUInt64LE(12)) + Number(b.readBigUInt64LE(20));
+    return end > size;
+  }
+  if (b.length >= 4 && b.readUInt32LE(0) === 0x08074b50) return true; // zip: первый кусок разбитого (x.z01)
+  if (tail) { const e = tail.lastIndexOf(Buffer.from('504b0506', 'hex')); if (e >= 0 && e + 6 <= tail.length) { const disk = tail.readUInt16LE(e + 4); return disk !== 0 && disk !== 0xffff; } }
+  return false;
+}
+async function isVolume(x) {
+  const size = Number(x.doc.size);
+  const head = await chunk(x.doc, 0, 65536);
+  const tail = x.ext === 'zip' && size > 22 ? await chunk(x.doc, Math.floor((size - 1) / 1048576) * 1048576, 1048576) : null;
+  return volumeByHead(head, size, tail);
+}
 const partsList = (x) => (x.set ? x.set.list : [{ doc: x.doc, name: 'set.' + x.ext }]);
 function fetchArch(x) {
   fs.rmSync(pdir, { recursive: true, force: true });
@@ -421,6 +460,7 @@ function fetchArch(x) {
   const t0 = Date.now();
   return (async () => {
     await refresh(x);
+    if (!x.set && (await isVolume(x).catch(() => false))) return 'vol';
     for (const p of partsList(x)) await download(p.doc, path.join(pdir, p.name));
     return (Date.now() - t0) / 1000;
   })().catch(() => null);
@@ -457,6 +497,7 @@ for (let j = 0; j < items.length; j++) {
   pre = null;
   const size = x.size;
   if (dl === null) { failed('не скачался'); say('#' + i + ': не скачался'); continue; }
+  if (dl === 'vol') { failed('том набора'); skipForever(x.src, 'том'); say('#' + i + ': это часть многотомного — пропускаю, не скачивая'); continue; }
   N.arch++; N.archMB += size / 1048576; N.dlSec += dl;
   if (x.set) N.sets = (N.sets || 0) + 1;
   fs.rmSync(dir, { recursive: true, force: true });
@@ -476,7 +517,7 @@ for (let j = 0; j < items.length; j++) {
   fs.rmSync(pdir, { recursive: true, force: true });
   let albums = null;
   // одиночный файл оказался томом набора («нет следующего тома») — его зальёт набор, частично не берём
-  if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); say('#' + i + ': это часть многотомного — пропускаю'); }
+  if (!r.ok && !x.set && /volume|том|Unexpected end|Can ?not open/i.test(r.out)) { failed('том набора'); skipForever(x.src, 'том'); say('#' + i + ': это часть многотомного — пропускаю (больше не возьму)'); }
   else if (!r.ok && !walk(dir).length) {
     failed('не распаковался (пароль?)');
     // на своём ПК показываем, что сказал 7-Zip; в публичных логах GitHub — только номер
@@ -485,7 +526,7 @@ for (let j = 0; j < items.length; j++) {
   }
   else {
     try { albums = albumsOf(dir); } catch (e) { failed('разбор'); say('#' + i + ': разбор не удался'); }
-    if (albums && !albums.length) { failed('нет аудио'); say('#' + i + ': нет аудио'); albums = null; }
+    if (albums && !albums.length) { failed('нет аудио'); skipForever(x.src, 'нет аудио'); say('#' + i + ': нет аудио (больше не возьму)'); albums = null; }
   }
   const unp = (Date.now() - t0) / 1000;
   // следующий архив — качать уже сейчас, если поместится рядом с распакованным
