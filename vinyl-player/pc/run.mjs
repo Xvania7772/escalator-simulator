@@ -1,5 +1,5 @@
-// Архивы с ПК: качает архив из чата → распаковывает → заливает в «Vinyl · архивы» → удаляет. По одному, на диске
-// одновременно только текущий архив. Раз в ~2 часа и в конце обновляет каталог плеера (как индексатор на GitHub).
+// Архивы с ПК: качает архив из чата → распаковывает → заливает в «Vinyl · архивы» → удаляет. Пока заливается
+// текущий, уже качается следующий: на диске одновременно не больше двух архивов. Раз в ~2 часа и в конце обновляет каталог плеера (как индексатор на GitHub).
 //   node run.mjs          — работать, пока все архивы не будут залиты
 //   node run.mjs --check  — только проверить программы, ключи и место
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
@@ -27,7 +27,7 @@ if (process.argv.includes('--pause')) {
 }
 
 // ---------- настройки и ключи ----------
-const env = { ...process.env, ARCH_PIPELINE: '0', ARCH_LIMIT: '400', ARCH_MINUTES: '120', ARCH_KEEP_GB: '10', ARCH_DIR: path.join(DIR, 'work'), ARCH_PAUSE_FILE: PAUSE, MAX_MINUTES: '45' };
+const env = { ...process.env, ARCH_PIPELINE: '1', ARCH_LIMIT: '400', ARCH_MINUTES: '120', ARCH_KEEP_GB: '10', ARCH_DIR: path.join(DIR, 'work'), ARCH_PAUSE_FILE: PAUSE, MAX_MINUTES: '45' };
 const keysPath = path.join(DIR, 'keys.txt');
 if (fs.existsSync(keysPath)) {
   for (const line of fs.readFileSync(keysPath, 'utf8').split(/\r?\n/)) {

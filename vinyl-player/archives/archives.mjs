@@ -498,7 +498,8 @@ for (let j = 0; j < items.length; j++) {
   catch (e) { failed('заливка'); say('#' + i + ': заливка не удалась (' + String(e.errorMessage || e.message).replace(/[^A-Z_0-9 ]/g, '').slice(0, 40) + ')'); }
   const up = (Date.now() - t0) / 1000;
   say('#' + i + ': ' + (x.set ? 'частей ' + x.set.list.length + ', ' : '') + MB(size) + ' МБ, скачан за ' + Math.round(dl) + ' с (' + (size / 1048576 / Math.max(1, dl)).toFixed(1) + ' МБ/с), распакован и разобран за ' + Math.round(unp) + ' с, альбомов ' + albums.length + ', треков ' + albums.reduce((s, a) => s + a.tracks.length, 0) +
-    ', залито ' + Math.round(N.upMB - up0) + ' МБ за ' + Math.round(up) + ' с (' + ((N.upMB - up0) / Math.max(1, up)).toFixed(1) + ' МБ/с)');
+    ', залито ' + Math.round(N.upMB - up0) + ' МБ за ' + Math.round(up) + ' с (' + ((N.upMB - up0) / Math.max(1, up)).toFixed(1) + ' МБ/с)' +
+    ' · за проход ' + (j + 1) + ' из ' + items.length + ', в среднем ' + ((Date.now() - T0) / 60000 / (j + 1)).toFixed(1) + ' мин на архив');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 const min = Math.round((Date.now() - T0) / 60000);
