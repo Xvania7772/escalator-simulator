@@ -599,7 +599,7 @@ function indexerSection() {
   const st = h('div', { class: 'sub' }, 'Проверяю…');
   backend.indexerStatus().then((x) => fill(st, [x ? 'Индексатор подключён, последний раз работал ' + new Date(x.active * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : 'Индексатор ещё не подключён.'])).catch(() => fill(st, ['']));
   return section('Весь канал',
-    h('div', { class: 'sub' }, 'Каталог всего канала собирает сервер GitHub и кладёт его в закрытый канал твинка «Vinyl · каталог». Для этого нужен ключ: нажмите кнопку, затем на github.com откройте репозиторий → Settings → Secrets and variables → Actions → New repository secret, имя TG_INDEXER, вставьте ключ. Новый ключ отключает старый.'),
+    h('div', { class: 'sub' }, 'Каталог всего канала собирает компьютер и кладёт его в закрытый канал твинка «Vinyl · каталог». Для этого нужен ключ: нажмите кнопку, скопируйте ключ и вставьте его в файл keys.txt на компьютере в строку TG_INDEXER=. Новый ключ отключает старый.'),
     st,
     h('div', { class: 'pbtns' }, h('button', { class: 'btn', onclick: async () => {
       if (!(await confirmBox('Сделать новый ключ для индексатора? Старый перестанет работать.'))) return;
@@ -611,7 +611,6 @@ function indexerSection() {
 }
 
 // Ключ показываем в окне с кнопкой: на iPhone копировать можно только прямо по нажатию
-const SECRET_URL = 'https://github.com/Xvania7772/escalator-simulator/settings/secrets/actions/TG_INDEXER';
 function copyText(v) {
   try { if (navigator.clipboard) return navigator.clipboard.writeText(v).then(() => true, () => copyOld(v)); } catch (e) {}
   return Promise.resolve(copyOld(v));
@@ -628,13 +627,12 @@ function showKey(code) {
   const box = h('textarea', { class: 'keybox', readonly: '', rows: '4' });
   box.value = code;
   $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Ключ для индексатора'),
-    h('div', { class: 'sub' }, '1. Скопируйте ключ. 2. Откройте GitHub → карандаш у TG_INDEXER → вставьте → Update secret. Никому его не отправляйте.'),
+    h('div', { class: 'sub' }, '1. Скопируйте ключ. 2. На компьютере откройте keys.txt и вставьте его после TG_INDEXER=. Никому его не отправляйте.'),
     box,
     h('div', { class: 'opts' },
       h('button', { class: 'btn wide pri', onclick: async () => {
         if (await copyText(code)) toast('Ключ скопирован'); else { box.focus(); box.select(); toast('Выделил — нажмите «Скопировать»'); }
       } }, 'Скопировать ключ'),
-      h('button', { class: 'btn wide', onclick: () => { if (tg && tg.openLink) tg.openLink(SECRET_URL); else window.open(SECRET_URL); } }, 'Открыть GitHub'),
       h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
   $('modal').classList.add('open');
 }
