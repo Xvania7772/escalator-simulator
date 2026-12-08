@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity, related } from './mixes.js';
 import * as off from './offline.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
 
@@ -83,6 +83,30 @@ export function artistTracks(a) {
 // Нельзя: треки из недавней истории, тот же артист, что в последних K треках.
 // strict — только без повторов (иначе null); K — сколько последних артистов не повторять (по умолчанию — по этому списку)
 const TASTE_TYPES = ['wave', 'all', 'amix', 'gmix', 'radio', 'popular'];
+
+// ---------- волна слушает вас прямо сейчас ----------
+// За этот запуск: пропустили трек в первые 30 с — его артиста (и чуть меньше — похожих) реже;
+// дослушали — чуть чаще; ♥ — заметно чаще. Только в памяти, до закрытия плеера.
+// После пропуска или ♥ уже набранные наперёд треки выбираются заново — реакция сразу, а не через 4 трека.
+const sess = new Map();
+const sessW = (an) => { const v = sess.get(an); return v ? Math.min(4, Math.max(0.15, Math.exp(0.35 * v))) : 1; };
+function nudge(t, v) {
+  if (!t) return;
+  const ars = t.ars || [t.pa];
+  for (const a of ars) sess.set(a, Math.max(-6, Math.min(6, (sess.get(a) || 0) + v)));
+  try { for (const r of related(t.pa, 4)) if (!ars.includes(r)) sess.set(r, Math.max(-6, Math.min(6, (sess.get(r) || 0) + v / 2))); } catch (e) {}
+}
+function repickAhead() {
+  if (!P.ctx || !P.shuffle || !TASTE_TYPES.includes(P.ctx.type)) return;
+  const keep = P.queue.slice(0, P.qi + 2); // следующий уже мог начать скачиваться — его оставляем
+  P.queue = keep.concat(P.queue.slice(P.qi + 2).filter((x) => x.manual));
+  ensureAhead();
+}
+// ♥ / снять ♥ из интерфейса
+export function feedback(t, liked) {
+  nudge(t, liked ? 3 : -1);
+  if (liked && P.ctx && TASTE_TYPES.includes(P.ctx.type)) { repickAhead(); emit(); }
+}
 function pick(list, { strict = false, K: Kc } = {}) {
   if (!list.length) return null;
   const cnt = new Map();
@@ -110,7 +134,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
       if (!ctxFav && isLiked(t)) w *= 1.8;
       w /= 1 + (skips[t.key] || 0);
       if (!plays[t.key]) w *= 1.25;
-      if (byTaste) w *= aff.get(t.pa);
+      if (byTaste) w *= aff.get(t.pa) * sessW(t.pa);
       cand.push(t); ws.push(w); sum += w;
     }
     if (!cand.length) { if (strict) return null; continue; }
@@ -350,10 +374,13 @@ let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (i < 0 || i >= P.queue.length) return;
   const prev = current();
+  let skipped = false;
   if (prev && i !== P.qi && audio.currentTime < 30 && audio.currentTime > 0 && !curCountedPlay && P.qi >= 0) {
     markSkipped(prev.key);
+    nudge(prev, -2); skipped = i > P.qi;
   }
   P.qi = i;
+  if (skipped) repickAhead();
   ensureAhead();
   const t = current();
   // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
@@ -496,7 +523,7 @@ export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, 
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
-  if (t) { if (!curCountedPlay) markListened(t.key); markFinished(t.key); curCountedPlay = true; }
+  if (t) { if (!curCountedPlay) markListened(t.key); markFinished(t.key); curCountedPlay = true; nudge(t, 1); }
   log('трек закончился → следующий');
   next(true);
 });

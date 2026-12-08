@@ -167,8 +167,13 @@ export function resolveMix(desc) {
         const disc = [];
         for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!myArtists.has(t.pa)) disc.push(t);
         const discovery = uniq(disc);
-        const parts = [{ list: library, p: 0.62 }, { list: liked, p: 0.25 }, { list: discovery, p: 0.13 }].filter((x) => x.list.length);
-        return { list: uniq(library.concat(liked, discovery)), parts };
+        // похожее на то, что вы слушали в последнее время (последние 150 прослушиваний), в том числе не из группы
+        const rc = new Map();
+        for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
+        const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
+        const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(related(an, 4).flatMap((r) => artistPool(r, 25)))));
+        const parts = [{ list: library, p: 0.5 }, { list: liked, p: 0.2 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length);
+        return { list: uniq(library.concat(liked, near, discovery)), parts };
       }
       // родственник: своё + похожее на своё; пока своего нет — популярные жанры канала и популярное
       const mineL = personalTracks();

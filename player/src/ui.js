@@ -6,7 +6,7 @@ import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searc
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -795,6 +795,7 @@ function toggleLike(t) {
     lib.likes.push(t.key);
     toast('Добавлено в любимое');
   }
+  feedback(t, isLiked(t));
   haptic('light');
   saveLib();
 }
