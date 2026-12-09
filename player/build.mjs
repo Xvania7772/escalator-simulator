@@ -10,6 +10,9 @@ const out = process.argv[3] || '../docs/player.js';
 await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
   outfile: out, inject: ['src/shim.js'], plugins: [stub], minify: true, sourcemap: false, logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"' } });
+// фоновый поток выравнивания громкости — отдельный файл
+if (!process.argv[2]) await build({ entryPoints: ['src/flacw.js'], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
+  outfile: '../docs/flacw.js', minify: true, logLevel: 'warning' });
 // страница: подставляем версию
 import { readFileSync, writeFileSync } from 'fs';
 if (!process.argv[2]) {

@@ -4,6 +4,7 @@ import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, related } from './mixes.js';
 import * as off from './offline.js';
+import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
 
 let B = null;
@@ -263,18 +264,49 @@ const QUICK_WAIT = 8, QUICK_SLOW = 20;
 // первые секунды песни телефон не качает следующие треки (расшифровка — тяжёлая работа для телефона)
 const QUIET_MS = 6000;
 let quietUntil = 0, quietT = null;
+// файл из памяти телефона — в фоновый поток кусками по 2 МБ (сразу целиком — лишняя копия в памяти)
+async function feedAll(lv, blob, bytes) {
+  if (bytes) { lv.feed(bytes, bytes.length, true); return; }
+  const n = blob.size, step = 2 * 1048576;
+  for (let o = 0; o < n && !lv.failed; o += step) {
+    const u = new Uint8Array(await blob.slice(o, Math.min(n, o + step)).arrayBuffer());
+    lv.feedPart(u, o + u.length >= n);
+  }
+}
 function entry(t, isCurrent) {
   if (cache.has(t.key)) return cache.get(t.key);
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
-  if (isCurrent && store.get('quick') !== '0' && !canStream()) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
+  // «начало файла» играло бы без выравнивания громкости — с выравниванием ждём файл (или поток)
+  if (isCurrent && store.get('quick') !== '0' && !canStream() && !levelOn()) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false, last: null, sink: null };
-  // скачанное подряд начало — для потокового воспроизведения (и тем, кто подключится позже)
-  ctl.onContig = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
+  // скачанное подряд начало — для потокового воспроизведения (и тем, кто подключится позже).
+  // С выравниванием громкости поток получает уже исправленные байты из фонового потока.
+  const toSink = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
+  let lv, raw = null;
+  const mkLevel = (size) => {
+    lv = levelJob(t.key, t.t, size, toSink, (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); });
+    ent.lv = lv;
+  };
+  ctl.onContig = (b, end, fin) => {
+    raw = [b, end, fin];
+    if (lv === undefined) mkLevel(b.length);
+    if (lv && !lv.failed) lv.feed(b, end, fin); else toSink(b, end, fin);
+  };
+  // готовый файл: с выравниванием — исправленный (подождём фоновый поток, но не вечно)
+  const finalUrl = async (blob, bytes) => {
+    if (lv === undefined && levelOn()) { mkLevel(bytes ? bytes.length : blob.size); if (lv) await feedAll(lv, blob, bytes); }
+    if (lv && !lv.failed) {
+      const out = await Promise.race([lv.done, sleep(60000).then(() => null)]);
+      if (out) return URL.createObjectURL(new Blob([out], { type: 'audio/flac' }));
+      if (!lv.failed) { log('громкость «' + t.t + '»: не успела за 60 с — играю как есть'); lv.cancel(); }
+    }
+    return URL.createObjectURL(blob);
+  };
   ent.p = (async () => {
     const cb = await off.getBlob(t.key);
-    if (cb) { log('«' + t.t + '» — из памяти телефона'); return URL.createObjectURL(cb); }
+    if (cb) { log('«' + t.t + '» — из памяти телефона'); return finalUrl(cb, null); }
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
@@ -285,9 +317,12 @@ function entry(t, isCurrent) {
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
     off.save(t.key, blob).catch(() => {});
-    return URL.createObjectURL(blob);
+    return finalUrl(blob, r.bytes);
   })();
-  ent.p.then(() => { ent.done = true; preRes(null); if (current() === t) busy.loading = false; onDownloaded(t); }, (e) => {
+  ent.p.then(() => {
+    // файл готов — копии байтов для потока больше не нужны (память телефона: иначе +1 файл на каждый трек в запасе)
+    ent.last = null; raw = null; ent.lv = null; lv = null;
+    ent.done = true; preRes(null); if (current() === t) busy.loading = false; onDownloaded(t); }, (e) => {
     preRes(null);
     if (current() === t) busy.loading = false;
     if (cache.get(t.key) === ent) cache.delete(t.key);
@@ -308,6 +343,7 @@ function cleanup() {
   for (const [k, v] of cache) {
     if (!keep.has(k)) {
       v.ctl.cancelled = true;
+      if (v.lv) v.lv.cancel();
       v.p.then((u) => setTimeout(() => URL.revokeObjectURL(u), 3000)).catch(() => {});
       cache.delete(k);
     }
@@ -656,6 +692,25 @@ export function prev() {
   if (audio.currentTime > 4 || P.qi <= 0) { audio.currentTime = 0; return; }
   playAt(P.qi - 1);
 }
+// ---------- громкость (компьютер) ----------
+// iPhone не даёт странице менять громкость (только кнопками телефона) — там регулятора нет
+export const canVolume = () => !/^(ios|android)$/.test((window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.platform) || '') && !/iPhone|iPad|Android/.test(navigator.userAgent);
+export function getVolume() { const v = parseFloat(store.get('vol')); return isNaN(v) ? 1 : Math.max(0, Math.min(1, v)); }
+let volT = null;
+export function setVolume(v) {
+  v = Math.max(0, Math.min(1, v));
+  if (v > 0) store.set('vol_last', String(v));
+  audio.volume = v * v; // на слух ровнее, чем прямая шкала
+  clearTimeout(volT); volT = setTimeout(() => store.set('vol', String(v)), 300);
+  emitVol();
+}
+export function toggleMute() { const v = getVolumeNow(); setVolume(v > 0 ? 0 : parseFloat(store.get('vol_last')) || 1); }
+let volNow = null;
+export const getVolumeNow = () => (volNow == null ? getVolume() : volNow);
+const volL = new Set();
+export function onVolume(f) { volL.add(f); return () => volL.delete(f); }
+function emitVol() { volNow = Math.sqrt(audio.volume); volL.forEach((f) => f(volNow)); }
+if (canVolume()) { audio.volume = getVolume() ** 2; volNow = getVolume(); }
 export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, sec)); }
 
 audio.addEventListener('ended', () => {
@@ -752,4 +807,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, playAt, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });

@@ -1,0 +1,85 @@
+// Выравнивание громкости: все треки — к одной громкости (−16 LUFS, как Apple Music).
+// Работа идёт в фоновом потоке (flacw.js) прямо над байтами FLAC, без Web Audio — звук играет обычный <audio>,
+// поэтому экран блокировки и CarPlay ведут себя как раньше.
+import { store, log } from './util.js';
+
+export const levelOn = () => store.get('level') !== '0';
+
+// Громкость уже измеренных треков: ключ трека → [LUFS×10, пик×1000]. Не больше MAX записей, старые вытесняются.
+const MAX = 5000;
+const MAX_BYTES = 100 * 1048576;
+let known = null, saveT = null;
+function loadKnown() { if (!known) { known = new Map(Object.entries(store.json('lufs', {}))); } return known; }
+function remember(key, lufs, peak) {
+  const k = loadKnown();
+  k.delete(key);
+  k.set(key, [Math.round(lufs * 10), Math.round(peak * 1000)]);
+  while (k.size > MAX) k.delete(k.keys().next().value);
+  clearTimeout(saveT);
+  saveT = setTimeout(() => store.setJson('lufs', Object.fromEntries(k)), 3000);
+}
+function knownOf(key) { const v = loadKnown().get(key); return v ? [v[0] / 10, v[1] / 1000] : null; }
+
+let W = null, broken = false, seq = 0;
+const jobs = new Map();
+function worker() {
+  if (W || broken) return W;
+  try {
+    W = new Worker('flacw.js?v=' + (window.APP_VER || ''));
+    W.onmessage = (e) => { const j = jobs.get(e.data.id); if (j) j.msg(e.data); };
+    W.onerror = (e) => { log('громкость: фоновый поток не работает (' + (e.message || 'ошибка') + ') — играю как есть'); broken = true; W = null; for (const j of jobs.values()) j.msg({ err: 'поток упал' }); };
+  } catch (e) { broken = true; W = null; log('громкость: фоновый поток не запустился — играю как есть'); }
+  return W;
+}
+
+// Задание на один трек. onOut(buf, len, fin) — готовые байты (растущий буфер, как у загрузки).
+// done — Promise с итоговыми байтами (Uint8Array) или null, если не вышло (тогда играем как есть).
+export function levelJob(key, title, size, onOut, onFail) {
+  if (!levelOn()) return null;
+  // огромный файл (hi-res) — ещё одна его копия в памяти iPhone не по силам, играем как есть
+  if (size > MAX_BYTES) { log('громкость «' + title + '»: файл ' + Math.round(size / 1048576) + ' МБ — слишком большой, играю как есть'); return null; }
+  if (!worker()) return null;
+  const id = ++seq, kn = knownOf(key);
+  let sent = 0, obuf = new Uint8Array(Math.ceil(size * 1.15) + 65536), olen = 0, finished = false, doneRes;
+  const t0 = performance.now();
+  const j = { failed: false, done: new Promise((r) => { doneRes = r; }), get len() { return olen; } };
+  j.msg = (m) => {
+    if (j.failed || finished) return;
+    if (m.err) {
+      j.failed = true; jobs.delete(id);
+      log('громкость «' + title + '»: ' + m.err + ' — играю как есть');
+      doneRes(null); onFail && onFail(olen);
+      return;
+    }
+    const u = new Uint8Array(m.out);
+    if (olen + u.length > obuf.length) { const nb = new Uint8Array(Math.max(olen + u.length, Math.ceil(obuf.length * 1.3))); nb.set(obuf.subarray(0, olen)); obuf = nb; }
+    obuf.set(u, olen); olen += u.length;
+    if (m.fin) {
+      finished = true; jobs.delete(id);
+      remember(key, m.lufs, m.peak);
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      log('громкость «' + title + '»: ' + m.lufs.toFixed(1) + ' LUFS → поправка ' + (m.gain > 0 ? '+' : '') + m.gain.toFixed(1) + ' дБ' +
+        (kn ? '' : m.first != null ? ' (по началу было ' + m.first.toFixed(1) + ')' : '') + (m.clip ? ', срезано ' + m.clip + ' сэмплов' : '') + ' — ' + sec + ' с');
+      doneRes(obuf.subarray(0, olen));
+    }
+    onOut(obuf, olen, m.fin);
+  };
+  jobs.set(id, j);
+  W.postMessage({ op: 'open', id, known: kn, size });
+  j.feed = (b, end, fin) => {
+    if (j.failed || finished) return;
+    if (end > sent || fin) {
+      const chunk = b.slice(sent, end).buffer;
+      sent = end;
+      W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
+    }
+  };
+  // кусок целиком (файл из памяти телефона читается частями)
+  j.feedPart = (u, fin) => {
+    if (j.failed || finished) return;
+    const chunk = u.byteOffset === 0 && u.byteLength === u.buffer.byteLength ? u.buffer : u.slice().buffer;
+    W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
+  };
+  j.cancel = () => { if (!finished && !j.failed) { j.failed = true; jobs.delete(id); try { W.postMessage({ op: 'close', id }); } catch (e) {} doneRes(null); } };
+  return j;
+}

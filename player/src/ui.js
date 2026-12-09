@@ -4,9 +4,10 @@ import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
+import { levelOn } from './level.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -26,6 +27,8 @@ const I = {
   gear: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6l1.8 1.4-2 3.5-2.2-.8c-.6.5-1.3.9-2 1.2l-.3 2.3h-4l-.4-2.3c-.7-.3-1.4-.7-2-1.2l-2.2.8-2-3.5 1.8-1.4a7 7 0 0 1 0-2.2L3 9.5l2-3.5 2.2.8c.6-.5 1.3-.9 2-1.2L9.6 3.3h4l.4 2.3c.7.3 1.4.7 2 1.2l2.2-.8 2 3.5-1.8 1.4a7 7 0 0 1 0 2.2z',
   plus: 'M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z',
   dl: 'M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z',
+  vol: 'M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
+  mute: 'M3 9v6h4l5 5V4L7 9zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
 function icon(name, size = 24, cls = '') {
@@ -553,7 +556,11 @@ const VIEWS = {
 function soundSection() {
   const ap = h('input', { type: 'checkbox', onchange: (e) => store.set(ukey('autoplay'), e.target.checked ? '1' : '0') });
   ap.checked = autoplayOn();
+  const lv = h('input', { type: 'checkbox', onchange: (e) => { store.set('level', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Включено — со следующего трека' : 'Выключено — со следующего трека'); } });
+  lv.checked = levelOn();
   return section('Звук',
+    h('label', { class: 'kv' }, lv, ' Все треки одной громкости'),
+    h('div', { class: 'kv', style: { color: 'var(--mut)', fontSize: '13px' } }, 'Тихие записи становятся громче, громкие — тише. Громкость меряется по всему треку и запоминается.'),
     h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'));
 }
 
@@ -880,6 +887,30 @@ export function toast(text) {
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('open'), 1800);
 }
 
+// ---------- громкость (компьютер) ----------
+function volBox(cls) {
+  const r = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Громкость' });
+  const b = h('button', { class: 'ib', 'aria-label': 'Без звука', onclick: (e) => { e.stopPropagation(); toggleMute(); } });
+  const show = (v) => { r.value = String(Math.round(v * 100)); b.replaceChildren(icon(v > 0 ? 'vol' : 'mute', 22)); r.style.setProperty('--p', Math.round(v * 100) + '%'); };
+  r.addEventListener('input', () => setVolume(r.value / 100));
+  r.addEventListener('click', (e) => e.stopPropagation());
+  const box = h('div', { class: 'vol ' + cls, onwheel: (e) => { e.preventDefault(); setVolume(getVolumeNow() + (e.deltaY < 0 ? 0.05 : -0.05)); } }, b, r);
+  show(getVolumeNow());
+  const un = onVolume((v) => { if (!box.isConnected) { un(); return; } show(v); });
+  return box;
+}
+// клавиши на компьютере: пробел — пауза, ↑/↓ — громкость, ←/→ — перемотка на 10 с
+document.addEventListener('keydown', (e) => {
+  if (!canVolume() || e.ctrlKey || e.metaKey || e.altKey || !current()) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (/INPUT|TEXTAREA|SELECT/.test(tag) && !(e.target.type === 'range')) return;
+  if (e.code === 'Space') { e.preventDefault(); toggle(); }
+  else if (e.code === 'ArrowUp') { e.preventDefault(); setVolume(getVolumeNow() + 0.05); }
+  else if (e.code === 'ArrowDown') { e.preventDefault(); setVolume(getVolumeNow() - 0.05); }
+  else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime + 10); }
+  else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime - 10); }
+});
+
 // ---------- мини-плеер и полный плеер ----------
 let fullOpen = false, showQueue = false;
 function renderMini() {
@@ -893,7 +924,8 @@ function renderMini() {
       h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
         h('button', { class: 'ib', id: 'miniPlay', onclick: (e) => { e.stopPropagation(); toggle(); } }),
-        ibtn('next', (e) => { e.stopPropagation(); next(); }, '', 26, 'Следующий')),
+        ibtn('next', (e) => { e.stopPropagation(); next(); }, '', 26, 'Следующий'),
+        canVolume() ? volBox('mini-vol') : null),
       h('div', { class: 'mini-bar' }, h('div', { id: 'miniFill' })));
   }
   $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', 28));
@@ -927,7 +959,8 @@ function renderFull(force) {
         ibtn('prev', prev, '', 38, 'Назад'),
         h('button', { class: 'ib big', id: 'fpPlay', onclick: toggle }),
         ibtn('next', () => next(), '', 38, 'Вперёд'),
-        h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)));
+        h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)),
+      canVolume() ? volBox('fp-vol') : null);
   }
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
   $('fpLoad').textContent = P.loading ? 'Загрузка ' + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
