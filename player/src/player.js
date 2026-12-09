@@ -497,6 +497,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   const willStream = !seek && !document.hidden && store.get('quick') !== '0' && canStream();
   if (levelOn() && !willStream && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
   const ent = entry(t, true, !willStream);
+  if (willStream && !ent.done) ent.ctl.headFirst = true; // сначала начало файла — поток заиграет раньше
   busy.loading = !ent.done;
   let url, partial = false, st = null;
   try {
@@ -555,7 +556,13 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.loading = false;
   if (autoplay && holdPlay) { holdPlay = false; log('на паузе — не включаю'); }
   else if (autoplay) {
-    try { await audio.play(); log('играет «' + t.t + '» (ожидание ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : st ? ', поток' : '') + ')'); }
+    const tp = performance.now();
+    try {
+      await audio.play();
+      const now = performance.now(), inPlay = (now - tp) / 1000;
+      log('играет «' + t.t + '» (ожидание ' + ((now - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : st ? ', поток' : '') + steps(ent.ctl, t0) +
+        (inPlay >= 0.3 ? ', из них запуск звука ' + inPlay.toFixed(1) + ' с' : '') + ')');
+    }
     catch (e) { log('play(): ' + e.name + ' ' + e.message); }
   }
   if (partial) {
@@ -567,6 +574,13 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   prefetch();
   emit();
   persist();
+}
+
+// из чего сложилось ожидание: пост найден → первый кусок → начало файла (2 МБ) → звук
+function steps(c, t0) {
+  const f = (x) => (x && x >= t0 ? ((x - t0) / 1000).toFixed(1) : null);
+  const a = [['пост', f(c.tMsg)], ['1-й кусок', f(c.tFirst)], ['2 МБ', f(c.tHead)]].filter((x) => x[1] != null);
+  return a.length ? ': ' + a.map((x) => x[0] + ' ' + x[1]).join(', ') : '';
 }
 
 // Диагностика запинок: первые 15 с песни следим, не замирает ли интерфейс (тогда это видно в логе с позицией)

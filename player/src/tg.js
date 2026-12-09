@@ -2,6 +2,9 @@
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
+import { CTR as TgCTR } from 'telegram/crypto/crypto';
+import { IGE as TgIGE } from 'telegram/crypto/IGE';
+import { patchCtr, patchIge } from './fastctr.js';
 import { store, log, sleep, withTimeout, UNAME, isGone, markGone, unGone, tg } from './util.js';
 import * as inv from './invite.js';
 import { db } from './db.js';
@@ -9,6 +12,7 @@ import { db } from './db.js';
 const GROUP_ID = '-1004332714902';
 const CHANNEL = 'clubfanlossless';
 const CHANNEL_M = 'musicbox161'; // второй канал: его треки приходят только из каталога индексатора
+patchCtr(TgCTR); patchIge(TgIGE);
 let client = null;
 const peers = {};
 
@@ -725,6 +729,7 @@ setInterval(() => {
 const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connected/i.test((e && (e.errorMessage || e.message)) || String(e));
 
 const CHUNK = 512 * 1024;
+const HEAD = 2 * 1048576, HEAD_THREADS = 4;
 async function getPart(loc, dcId, offset, limit) {
   let attempt = 0;
   lastUse.set(dcId || 0, Date.now());
@@ -829,6 +834,7 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
     }
   }
   const tm = performance.now() - t0;
+  ctl.tMsg = performance.now();
   if (tm > 2000) log('трек: сообщение получено за ' + (tm / 1000).toFixed(1) + ' с');
   const doc = m.media.document;
   const size = Number(doc.size);
@@ -852,7 +858,8 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       bytes += b.length;
       // потоковое воспроизведение: отдаём плееру всё, что скачано подряд от начала
       if (ctl.onContig && contig > c0) ctl.onContig(out, Math.min(size, contig * CHUNK), contig >= parts, doc.mimeType || '');
-      if (!tFirst) { tFirst = performance.now(); bFirst = bytes; }
+      if (!tFirst) { tFirst = ctl.tFirst = performance.now(); bFirst = bytes; }
+      if (!ctl.tHead && (contig >= parts || contig * CHUNK >= HEAD)) { ctl.tHead = performance.now(); ramp(); }
       onProgress(bytes, size);
       // начало файла скачано подряд — можно начинать играть, не дожидаясь конца
       if (ctl.onPrefix && !prefixSent && contig < parts && contig * CHUNK >= (ctl.prefixBytes || 2097152)) {
@@ -868,7 +875,17 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(32, threads)) }, worker));
+  // Поток (трек играет, пока качается): сначала только начало файла — HEAD_THREADS кусков, чтобы они не делили
+  // канал с остальными, а как начало пришло — все потоки. Иначе первые 2 МБ приходили вместе с 6 МБ остального.
+  const all = Math.max(1, Math.min(32, threads));
+  const ws = [];
+  let ramped = false;
+  function ramp() { if (ramped) return; ramped = true; while (ws.length < all) ws.push(worker()); }
+  const first = ctl.headFirst ? Math.min(all, HEAD_THREADS) : all;
+  for (let k = 0; k < first; k++) ws.push(worker());
+  const rampT = first < all ? setTimeout(ramp, 4000) : 0; // начало застряло — всё равно качаем остальное
+  if (first >= all) ramped = true;
+  try { await Promise.all(ws); ramp(); await Promise.all(ws); } finally { clearTimeout(rampT); }
   if (ctl.cancelled) throw new Error('отменено');
   return { bytes: out, mime: doc.mimeType || 'audio/flac' };
 }
