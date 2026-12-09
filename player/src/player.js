@@ -561,13 +561,17 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (autoplay && holdPlay) { holdPlay = false; log('на паузе — не включаю'); }
   else if (autoplay) {
     const tp = performance.now();
+    // play() в фоне может зависнуть навсегда (iPhone не дал запустить звук) — тогда хотя бы видно в логе
+    const playWarn = setTimeout(() => { if (my === req) log('звук не запустился за 6 с (' + (document.hidden ? 'экран заблокирован' : 'на виду') + ', готовность ' + audio.readyState + ')'); }, 6000);
     try {
       await audio.play();
+      clearTimeout(playWarn);
+      mediaButtons();
       const now = performance.now(), inPlay = (now - tp) / 1000;
       log('играет «' + t.t + '» (ожидание ' + ((now - t0) / 1000).toFixed(1) + ' с' + (partial ? ', быстрый старт' : st ? ', поток' : '') + steps(ent.ctl, t0) +
         (inPlay >= 0.3 ? ', из них запуск звука ' + inPlay.toFixed(1) + ' с' : '') + ')');
     }
-    catch (e) { log('play(): ' + e.name + ' ' + e.message); }
+    catch (e) { clearTimeout(playWarn); log('play(): ' + e.name + ' ' + e.message); }
   }
   if (partial) {
     ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => resumeAfterBreak(t, my, url));
@@ -823,9 +827,15 @@ function setMeta(t) {
     if (current() === t) navigator.mediaSession.metadata = new MediaMetadata({ ...md, artwork: [{ src, sizes: '320x320', type: 'image/jpeg' }] });
   });
 }
-if ('mediaSession' in navigator) {
+// Кнопки экрана блокировки / CarPlay / наушников. Каждое нажатие — в лог (в фоне иначе не понять,
+// дошло ли оно до плеера). iPhone может «забыть» кнопки при смене источника звука (поток ↔ файл ↔ тишина) —
+// поэтому они ставятся заново при каждом запуске трека и при блокировке экрана
+const BTN = { play: 'играть', pause: 'пауза', stop: 'стоп', nexttrack: 'вперёд', previoustrack: 'назад', seekto: 'перемотка' };
+function btn(a, f) { return (d) => { if (document.hidden || a !== 'seekto') log('кнопка «' + BTN[a] + '» (экран блокировки / наушники)'); f(d); }; }
+function mediaButtons() {
+  if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
-  const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
+  const set = (a, f) => { try { ms.setActionHandler(a, btn(a, f)); } catch (e) {} };
   set('play', () => play());
   set('pause', () => pause());
   set('stop', () => pause());
@@ -833,6 +843,7 @@ if ('mediaSession' in navigator) {
   set('previoustrack', () => prev());
   set('seekto', (d) => seek(d.seekTime));
 }
+mediaButtons();
 
 // ---------- сохранение и восстановление ----------
 let pendingSeek = 0;
@@ -847,14 +858,27 @@ function persist() {
 setInterval(() => { aliveMark(!audio.paused); if (!audio.paused) persist(); }, 5000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
-  persist(); prefetch();
+  persist(); prefetch(); mediaButtons();
   // что было в момент блокировки — чтобы по логу понять паузы в фоне
   const t = current();
   if (!t || audio.paused) return;
   const ce = cache.get(t.key), nx = P.queue[P.qi + 1], ne = nx && cache.get(nx.t.key);
   log('свернули: «' + t.t + '» ' + (curStream ? 'потоком' : P.partial ? 'началом файла' : 'файлом') + (ce && !ce.done ? ', ещё качается' : '') +
     '; следующий ' + (!nx ? '— нет' : ne && ne.done ? 'готов' : ne ? 'качается' : 'ещё не начат'));
+  if (curStream && ce) bgToFile(t, ce);
 });
+// Экран заблокирован, трек играет потоком. Поток держит впереди лишь 30–60 с звука и живёт, только пока
+// работает скрипт; если iPhone его усыпит — звук встанет посреди песни. Полный файл играет сам до конца.
+// Поэтому в фоне, как только файл скачан, — переходим на него (запинка ~0,2 с один раз, а не тишина)
+function bgToFile(t, ent) {
+  const st = curStream;
+  ent.p.then((full) => {
+    if (!document.hidden || current() !== t || curStream !== st || !st || st.toFull || audio.paused) return;
+    st.toFull = true;
+    log('экран заблокирован — «' + t.t + '» дальше из скачанного файла (позиция ' + audio.currentTime.toFixed(1) + ' с)');
+    closeStream(st); audio.disableRemotePlayback = false; waitingFull = true; swapToFull(full, null);
+  }, () => {});
+}
 
 export function restore() {
   const s = store.json(ukey('pstate'), null);

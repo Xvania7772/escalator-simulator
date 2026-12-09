@@ -746,7 +746,7 @@ async function getPart(loc, dcId, offset, limit) {
       if (++attempt > 6) throw e;
       const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       const wait = fw ? (parseInt(fw[1], 10) + 1) * 1000 : 600 * attempt;
-      if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m);
+      if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m + (fw ? ' (Telegram просит подождать ' + fw[1] + ' с)' : ''));
       if (isTimeout(e)) { await revive('кусок файла'); continue; }
       await sleep(wait);
     }
