@@ -801,6 +801,29 @@ function go(j) {
   };
   ent.p.then(fire, fire);
 }
+// ---------- таймер сна ----------
+// Через N минут — пауза (или в конце текущего трека). Проверяется и по таймеру, и по ходу песни: в фоне
+// таймеры iPhone редки, а timeupdate идёт, пока играет звук. Только в памяти: после перезапуска плеера выключен.
+let sleepAt = 0, sleepTrack = false;
+const sleepL = new Set();
+export function onSleep(f) { sleepL.add(f); return () => sleepL.delete(f); }
+const sleepEmit = () => sleepL.forEach((f) => f());
+export function setSleep(min) { // 0 — выключить, -1 — в конце трека
+  sleepTrack = min === -1;
+  sleepAt = min > 0 ? Date.now() + min * 60000 : 0;
+  log(min > 0 ? 'таймер сна: пауза через ' + min + ' мин' : min === -1 ? 'таймер сна: пауза в конце трека' : 'таймер сна выключен');
+  sleepEmit();
+}
+export const sleepLeft = () => (sleepTrack ? -1 : sleepAt ? Math.max(0, sleepAt - Date.now()) : 0);
+function sleepCheck() {
+  if (!sleepAt || Date.now() < sleepAt) return;
+  sleepAt = 0;
+  log('таймер сна: пауза');
+  pause();
+  sleepEmit();
+}
+setInterval(sleepCheck, 1000);
+
 // ---------- громкость (компьютер) ----------
 // iPhone не даёт странице менять громкость (только кнопками телефона) — там регулятора нет
 export const canVolume = () => !/^(ios|android)$/.test((window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.platform) || '') && !/iPhone|iPad|Android/.test(navigator.userAgent);
@@ -826,12 +849,14 @@ audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
   if (t) { if (!curCountedPlay) markListened(t.key); markFinished(t.key); curCountedPlay = true; nudge(t, 1); }
+  if (sleepTrack) { sleepTrack = false; log('таймер сна: трек закончился — пауза'); dropPend(); setPlaying(false); sleepEmit(); emit(); return; }
   log('трек закончился → следующий');
   next(true);
 });
 audio.addEventListener('timeupdate', () => {
   const t = current();
   if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key); }
+  if (sleepAt) sleepCheck();
   posState();
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {

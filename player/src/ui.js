@@ -7,7 +7,7 @@ import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, de
 import { levelOn } from './level.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -29,6 +29,7 @@ const I = {
   dl: 'M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z',
   vol: 'M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
   mute: 'M3 9v6h4l5 5V4L7 9zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z',
+  moon: 'M14.6 3.1A9 9 0 1 0 20.9 16 7.5 7.5 0 0 1 14.6 3.1z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
 function icon(name, size = 24, cls = '') {
@@ -1017,6 +1018,7 @@ function renderFull(force) {
     fill(el,
       h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
         h('div', { class: 'fp-ctx' }, h('div', { class: 'ts' }, 'Играет из'), h('b', null, P.ctx ? P.ctx.title || '' : '')),
+        h('button', { class: 'ib sleepb', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }),
         ibtn('list', () => { showQueue = !showQueue; renderFull(true); }, showQueue ? 'acc' : '', 26, 'Очередь')),
       showQueue ? queueView() : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
@@ -1032,9 +1034,30 @@ function renderFull(force) {
         h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)),
       canVolume() ? volBox('fp-vol') : null);
   }
+  sleepIcon();
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
   $('fpLoad').textContent = P.loading ? (P.lvl ? 'Выравниваю громкость ' : 'Загрузка ') + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
 }
+// таймер сна: луна в полноэкранном плеере, рядом — сколько осталось
+function sleepIcon() {
+  const b = $('fpSleep');
+  if (!b) return;
+  const l = sleepLeft();
+  b.classList.toggle('acc', l !== 0);
+  b.replaceChildren(icon('moon', 24), l > 0 ? h('small', null, String(Math.ceil(l / 60000))) : l === -1 ? h('small', null, '♪') : null);
+}
+function sleepMenu() {
+  haptic('light');
+  const l = sleepLeft();
+  const set = (m, txt) => () => { setSleep(m); toast(txt); };
+  sheet(l > 0 ? 'Таймер сна: осталось ' + Math.ceil(l / 60000) + ' мин' : l === -1 ? 'Таймер сна: в конце трека' : 'Таймер сна', [
+    ...[15, 30, 45, 60, 90].map((m) => [m + ' минут', set(m, 'Пауза через ' + m + ' мин')]),
+    ['В конце трека', set(-1, 'Пауза в конце этого трека')],
+    l !== 0 ? ['Выключить таймер', set(0, 'Таймер сна выключен'), 'danger'] : null,
+  ]);
+}
+setInterval(() => { if (fullOpen) sleepIcon(); }, 15000);
+onSleep(sleepIcon);
 function queueView() {
   const box = h('div', { class: 'queue' });
   const nowT = current();
