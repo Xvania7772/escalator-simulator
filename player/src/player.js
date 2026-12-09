@@ -495,8 +495,12 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   // Выравнивание громкости никогда не задерживает старт: если трек пойдёт не потоком (перемотка, фон,
   // телефон без потока), он играет как есть, а выравниваются следующие — пока играет этот.
   const willStream = !seek && !document.hidden && store.get('quick') !== '0' && canStream();
-  if (levelOn() && !willStream && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
-  const ent = entry(t, true, !willStream);
+  // В фоне (экран заблокирован, CarPlay) трек и так играет только целиком скачанным, а выравнивание идёт
+  // параллельно загрузке и кончается через ~1 с после неё — поэтому там выравниваем: громкость в машине
+  // не должна прыгать на +10 дБ. «Как есть» — только на виду, когда иначе пришлось бы ждать
+  const noLevel = !willStream && !document.hidden;
+  if (levelOn() && noLevel && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
+  const ent = entry(t, true, noLevel);
   if (willStream && !ent.done) ent.ctl.headFirst = true; // сначала начало файла — поток заиграет раньше
   busy.loading = !ent.done;
   let url, partial = false, st = null;
@@ -634,7 +638,8 @@ function onStarve() {
   const t = current();
   if (!t || silent || starve || audio.paused || P.loading || audio.seeking || (!curStream && !P.partial)) return;
   const ent = cache.get(t.key);
-  if (!ent || ent.done) return;
+  if (!ent) return;
+  if (ent.done) { streamToFull(t, ent); return; }
   const my = req, wasStream = !!curStream;
   starve = { t, pos: audio.currentTime };
   log('экран заблокирован, а «' + t.t + '» ещё качается — звук встал на ' + starve.pos.toFixed(1) + ' с; играю тишину, место помню');
@@ -642,6 +647,17 @@ function onStarve() {
   keepAlive();
   // начало файла и так ждёт полный файл (swapToFull в playAt); поток — ждём здесь, ошибки ловит resumeAfterBreak
   if (wasStream) ent.p.then((full) => { if (my !== req || current() !== t || !starve) return; waitingFull = !holdPlay; holdPlay = false; swapToFull(full, null); }, () => {});
+}
+
+// Экран заблокирован, звук потока встал, а файл уже скачан целиком. Буфер потока iPhone держит недолго
+// (30–60 с вперёд), а дописывать его в фоне телефон может не дать — раньше тут ждали 15 с сторожа,
+// и за это время iOS успевала усыпить Telegram. Теперь сразу — на полный файл с того же места
+function streamToFull(t, ent) {
+  const st = curStream;
+  if (!st || st.toFull) return;
+  st.toFull = true;
+  log('экран заблокирован: поток «' + t.t + '» встал на ' + audio.currentTime.toFixed(1) + ' с, файл уже скачан — играю его');
+  ent.p.then((full) => { if (current() !== t || curStream !== st) return; closeStream(st); audio.disableRemotePlayback = false; waitingFull = true; swapToFull(full, null); }).catch(() => {});
 }
 
 // Сторож: звук стоит дольше 15 с, хотя файл уже скачан целиком (поток или начало файла не подхватили остаток) —
@@ -652,7 +668,7 @@ setInterval(() => {
   if (!t || audio.paused || P.loading || (!curStream && !P.partial)) { stallAt = 0; return; }
   if (!stallAt || audio.currentTime !== stallPos) { stallPos = audio.currentTime; stallAt = Date.now(); return; }
   const ent = cache.get(t.key);
-  if (document.hidden && Date.now() - stallAt > 4000 && ent && !ent.done) { stallAt = 0; onStarve(); return; }
+  if (document.hidden && Date.now() - stallAt > (ent && ent.done ? 1500 : 4000) && ent) { stallAt = 0; onStarve(); return; }
   if (stallAt && Date.now() - stallAt > 15000 && ent && ent.done) {
     stallAt = 0;
     log('звук стоит 15 с, а файл уже скачан — переключаюсь на полный');
@@ -829,7 +845,16 @@ function persist() {
   });
 }
 setInterval(() => { aliveMark(!audio.paused); if (!audio.paused) persist(); }, 5000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); prefetch(); } });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  persist(); prefetch();
+  // что было в момент блокировки — чтобы по логу понять паузы в фоне
+  const t = current();
+  if (!t || audio.paused) return;
+  const ce = cache.get(t.key), nx = P.queue[P.qi + 1], ne = nx && cache.get(nx.t.key);
+  log('свернули: «' + t.t + '» ' + (curStream ? 'потоком' : P.partial ? 'началом файла' : 'файлом') + (ce && !ce.done ? ', ещё качается' : '') +
+    '; следующий ' + (!nx ? '— нет' : ne && ne.done ? 'готов' : ne ? 'качается' : 'ещё не начат'));
+});
 
 export function restore() {
   const s = store.json(ukey('pstate'), null);
