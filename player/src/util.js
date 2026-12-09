@@ -72,6 +72,8 @@ const GONE_MAX = 3000;
 const goneArr = store.json('gone', []);
 const goneSet = new Set(goneArr);
 export const isGone = (k) => goneSet.has(k);
+// номера удалённых постов одного источника — для сборки каталога (без склейки строки на каждый трек)
+export function goneIds(src) { const out = new Set(); for (const k of goneSet) if (k[0] === src && k.length > 1) out.add(+k.slice(1)); return out; }
 export function markGone(k) {
   if (goneSet.has(k)) return;
   goneSet.add(k); goneArr.push(k);
@@ -98,8 +100,13 @@ export function ukey(k) {
 }
 
 // ---------- строки ----------
+// Простые имена (латиница/кириллица/цифры через одиночные пробелы) — без тяжёлой юникод-замены:
+// при сборке каталога norm зовут сотни тысяч раз. Результат тот же, что у общего пути.
+const NORM_SIMPLE = /^[a-z0-9а-яё]+(?: [a-z0-9а-яё]+)*$/;
 export function norm(s) {
-  return (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  s = (s || '').toLowerCase();
+  if (NORM_SIMPLE.test(s)) return s.indexOf('ё') < 0 ? s : s.replace(/ё/g, 'е');
+  return s.replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 export function fmtDur(s) {
   s = Math.max(0, Math.floor(s || 0));

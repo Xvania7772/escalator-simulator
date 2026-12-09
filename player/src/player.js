@@ -276,6 +276,16 @@ async function feedAll(lv, blob, bytes) {
   }
 }
 // noLevel — трек включают прямо сейчас и играть будут файлом (не потоком): не выравниваем, чтобы не ждать
+// формат файла для лога: по первым байтам (подпись файла), иначе по типу из Telegram
+function fmtName(mime, b) {
+  const s4 = b && b.length > 4 ? String.fromCharCode(b[0], b[1], b[2], b[3]) : '';
+  if (s4 === 'fLaC') return 'FLAC';
+  if (s4.slice(0, 3) === 'ID3' || (b && b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'MP3';
+  if (s4 === 'RIFF') return 'WAV';
+  if (s4 === 'OggS') return 'OGG';
+  if (b && b.length > 8 && String.fromCharCode(b[4], b[5], b[6], b[7]) === 'ftyp') return 'M4A';
+  return (mime || '?').replace(/^audio\//, '');
+}
 function entry(t, isCurrent, noLevel) {
   if (cache.has(t.key)) return cache.get(t.key);
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
@@ -328,7 +338,7 @@ function entry(t, isCurrent, noLevel) {
     }, ctl, threads);
     ent.dl = false;
     const sec = (performance.now() - t0) / 1000;
-    log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
+    log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ ' + fmtName(r.mime, r.bytes) + ' за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
     off.save(t.key, blob).catch(() => {});
     return finalUrl(blob, r.bytes);

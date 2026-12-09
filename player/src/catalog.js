@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { norm, log, sleep, busy, store, isGone } from './util.js';
+import { norm, log, sleep, busy, store, isGone, goneIds } from './util.js';
 import { lib, onLib } from './cloud.js';
 
 let B = null; // бэкенд (tg или mock)
@@ -64,9 +64,8 @@ async function parseIndex(blob, src) {
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
   const A = raw[src].audio, P = raw[src].photo;
-  const row = (line) => {
-    if (!line) return;
-    const r = JSON.parse(line);
+  const row = (line) => { if (line) rec(JSON.parse(line)); };
+  const rec = (r) => {
     if (!head) {
       head = r;
       // посты, удалённые из канала (индексатор их проверяет) — выкидываем из уже прочитанного
@@ -87,7 +86,15 @@ async function parseIndex(blob, src) {
     if (value) {
       const lines = (rest + value).split('\n');
       rest = lines.pop();
-      for (const l of lines) row(l);
+      // строки разбираем пачкой — один JSON.parse на кусок вместо сотен тысяч мелких (заметно быстрее на телефоне)
+      let i = 0;
+      while (!head && i < lines.length) row(lines[i++]);
+      if (i < lines.length) {
+        const part = i ? lines.slice(i) : lines;
+        let arr = null;
+        try { arr = JSON.parse('[' + part.filter(Boolean).join(',') + ']'); } catch (e) { arr = null; }
+        if (arr) for (const r of arr) rec(r); else for (const l of part) row(l); // битая строка — по одной, как раньше
+      }
       if ((n += lines.length) > 20000) { n = 0; await yieldNow(); } // даём интерфейсу дышать
     }
     if (done) break;
@@ -435,7 +442,8 @@ export function rebuild(background = false) {
   })();
   return building;
 }
-const SLICE_MS = 30;
+// кусок работы между паузами: на iPhone каждая пауза стоит ~7 мс, при 30 мс их было ~150 (1 с ожидания)
+const SLICE_MS = 50;
 // Пауза, чтобы интерфейс не замирал. Через MessageChannel, а не setTimeout(0): таймеры iOS под нагрузкой
 // (и в режиме энергосбережения) откладывает, и сотни пауз сборки превращаются в секунды ожидания.
 const mch = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
@@ -472,12 +480,13 @@ async function rebuildOnce(background) {
   // порядок важен: при совпадении трека основным остаётся первый (группа, clubfanlossless, musicbox161, чат)
   for (const src of SRCS) {
     // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
-    const photos = [...raw[src].photo.values()].filter((p) => !isGone(src + p.id)).sort((a, b) => a.id - b.id);
+    const gone = goneIds(src);
+    const photos = [...raw[src].photo.values()].filter((p) => !gone.has(p.id)).sort((a, b) => a.id - b.id);
     await pause();
     // огромные файлы каналов (WAV/hi-res по 0,5–1 ГБ) iPhone не удержит в памяти — их не показываем
     const audio = [];
     for (const r of raw[src].audio.values()) {
-      if (isGone(src + r.id)) continue;
+      if (gone.size && gone.has(r.id)) continue;
       if (src !== 'g' && r.s > MAX_TRACK_BYTES) { nBig++; continue; }
       audio.push(r);
     }

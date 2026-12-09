@@ -8,7 +8,8 @@ const stub = { name: 'stub-node', setup(b) {
 const entry = process.argv[2] || 'src/main.js';
 const out = process.argv[3] || '../docs/player.js';
 await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
-  outfile: out, inject: ['src/shim.js'], plugins: [stub], minify: true, sourcemap: false, logLevel: 'info',
+  outfile: out, inject: ['src/shim.js'], plugins: [stub], minify: !process.env.NOMIN, // NOMIN=1 — несжатая сборка для профилирования
+  sourcemap: false, logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"' } });
 // фоновый поток выравнивания громкости — отдельный файл
 if (!process.argv[2]) await build({ entryPoints: ['src/flacw.js'], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
