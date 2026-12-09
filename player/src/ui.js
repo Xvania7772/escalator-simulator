@@ -894,7 +894,8 @@ function volBox(cls) {
   const show = (v) => { r.value = String(Math.round(v * 100)); b.replaceChildren(icon(v > 0 ? 'vol' : 'mute', 22)); r.style.setProperty('--p', Math.round(v * 100) + '%'); };
   r.addEventListener('input', () => setVolume(r.value / 100));
   r.addEventListener('click', (e) => e.stopPropagation());
-  const box = h('div', { class: 'vol ' + cls, onwheel: (e) => { e.preventDefault(); setVolume(getVolumeNow() + (e.deltaY < 0 ? 0.05 : -0.05)); } }, b, r);
+  // колёсико мыши громкость не трогает: прокрутка страницы над мини-плеером незаметно её убавляла
+  const box = h('div', { class: 'vol ' + cls }, b, r);
   show(getVolumeNow());
   const un = onVolume((v) => { if (!box.isConnected) { un(); return; } show(v); });
   return box;
@@ -963,7 +964,7 @@ function renderFull(force) {
       canVolume() ? volBox('fp-vol') : null);
   }
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
-  $('fpLoad').textContent = P.loading ? 'Загрузка ' + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
+  $('fpLoad').textContent = P.loading ? (P.lvl ? 'Выравниваю громкость ' : 'Загрузка ') + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
 }
 function queueView() {
   const box = h('div', { class: 'queue' });

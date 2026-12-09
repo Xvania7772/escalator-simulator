@@ -261,6 +261,8 @@ const blobType = (m) => (/flac/i.test(m) ? 'audio/flac' : m);
 // Поэтому ждём полный файл до QUICK_WAIT секунд от нажатия (обычно трек целиком качается за 3–5 с);
 // начало играем сразу, только если загрузка явно медленная (по оценке — дольше QUICK_SLOW секунд).
 const QUICK_WAIT = 8, QUICK_SLOW = 20;
+// сколько текущий трек ждёт выравнивания громкости уже скачанного файла (потом играет как есть)
+const LEVEL_WAIT = 8;
 // первые секунды песни телефон не качает следующие треки (расшифровка — тяжёлая работа для телефона)
 const QUIET_MS = 6000;
 let quietUntil = 0, quietT = null;
@@ -286,7 +288,8 @@ function entry(t, isCurrent) {
   const toSink = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
   let lv, raw = null;
   const mkLevel = (size) => {
-    lv = levelJob(t.key, t.t, size, toSink, (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); });
+    lv = levelJob(t.key, t.t, size, (b, end, fin) => { if (!ent.dl && current() === t) { P.progress = Math.min(1, end / size); P.lvl = !fin; emitProgress(); } toSink(b, end, fin); },
+      (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); }, isCurrent);
     ent.lv = lv;
   };
   ctl.onContig = (b, end, fin) => {
@@ -298,9 +301,16 @@ function entry(t, isCurrent) {
   const finalUrl = async (blob, bytes) => {
     if (lv === undefined && levelOn()) { mkLevel(bytes ? bytes.length : blob.size); if (lv) await feedAll(lv, blob, bytes); }
     if (lv && !lv.failed) {
-      const out = await Promise.race([lv.done, sleep(60000).then(() => null)]);
-      if (out) return URL.createObjectURL(new Blob([out], { type: 'audio/flac' }));
-      if (!lv.failed) { log('громкость «' + t.t + '»: не успела за 60 с — играю как есть'); lv.cancel(); }
+      // трек, который ждут прямо сейчас, ждёт не дольше LEVEL_WAIT: лучше сыграть как есть, чем молчать.
+      // (предзагрузка может стать текущим треком посреди ожидания — поэтому проверяем каждую секунду)
+      const TICK = {};
+      let all = 0, mine = 0, out = TICK;
+      while (out === TICK && all < 60 && mine < LEVEL_WAIT) {
+        out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
+        all++; if (current() === t) mine++;
+      }
+      if (out && out !== TICK) return URL.createObjectURL(new Blob([out], { type: 'audio/flac' }));
+      if (!lv.failed) { log('громкость «' + t.t + '»: не успела за ' + all + ' с — играю как есть'); lv.cancel(); }
     }
     return URL.createObjectURL(blob);
   };
@@ -310,9 +320,11 @@ function entry(t, isCurrent) {
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
+    ent.dl = true; // пока качается — полоса показывает загрузку, потом — выравнивание громкости
     const r = await B.download(t.src, t.id, (done, total) => {
       if (current() === t) { P.progress = done / total; emitProgress(); }
     }, ctl, threads);
+    ent.dl = false;
     const sec = (performance.now() - t0) / 1000;
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
@@ -457,7 +469,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   }
   const my = ++req;
   quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
-  P.loading = true; P.progress = 0; curCountedPlay = false;
+  P.loading = true; P.progress = 0; P.lvl = false; curCountedPlay = false;
   const ready0 = cache.get(t.key);
   starve = null;
   closeStream(curStream);

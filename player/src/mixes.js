@@ -262,8 +262,14 @@ const dayKey = () => { const d = new Date(); return d.getFullYear() + '-' + (d.g
 const picks = {};
 const tasteSig = () => hist.length + ':' + (hist[hist.length - 1] || '') + ':' + lib.likes.length;
 function stable(name, compute, ok) {
-  if (!C.full) return null;
   const own = ownerNow() ? 1 : 0;
+  if (!C.full) {
+    // каталог ещё читается с диска (секунды): сегодняшний выбор уже сохранён — показываем его сразу,
+    // если все его артисты уже известны (обычно это артисты группы — она читается первой)
+    if (picks[name]) return picks[name].list.filter(ok);
+    const s = store.json('pick:' + name, null);
+    return s && s.day === dayKey() && s.own === own && s.sig === tasteSig() && s.list.length && s.list.every(ok) ? s.list : null;
+  }
   let p = picks[name];
   if (!p || p.own !== own) { // за один запуск выбор не меняется (даже после полуночи)
     const s = store.json('pick:' + name, null);

@@ -20,29 +20,35 @@ function remember(key, lufs, peak) {
 }
 function knownOf(key) { const v = loadKnown().get(key); return v ? [v[0] / 10, v[1] / 1000] : null; }
 
-let W = null, broken = false, seq = 0;
+// Два фоновых потока: [0] — только для трека, который сейчас включают, [1] — для предзагрузки следующих.
+// Иначе текущий трек ждёт в очереди, пока перекодируются следующие (было до минуты тишины).
+const WS = [null, null];
+let broken = false, seq = 0;
 const jobs = new Map();
-function worker() {
-  if (W || broken) return W;
+function worker(n) {
+  if (broken) return null;
+  if (WS[n]) return WS[n];
   try {
-    W = new Worker('flacw.js?v=' + (window.APP_VER || ''));
+    const W = new Worker('flacw.js?v=' + (window.APP_VER || ''));
     W.onmessage = (e) => { const j = jobs.get(e.data.id); if (j) j.msg(e.data); };
-    W.onerror = (e) => { log('громкость: фоновый поток не работает (' + (e.message || 'ошибка') + ') — играю как есть'); broken = true; W = null; for (const j of jobs.values()) j.msg({ err: 'поток упал' }); };
-  } catch (e) { broken = true; W = null; log('громкость: фоновый поток не запустился — играю как есть'); }
-  return W;
+    W.onerror = (e) => { log('громкость: фоновый поток не работает (' + (e.message || 'ошибка') + ') — играю как есть'); broken = true; WS[0] = WS[1] = null; for (const j of [...jobs.values()]) j.msg({ err: 'поток упал' }); };
+    WS[n] = W;
+  } catch (e) { broken = true; log('громкость: фоновый поток не запустился — играю как есть'); }
+  return WS[n];
 }
 
 // Задание на один трек. onOut(buf, len, fin) — готовые байты (растущий буфер, как у загрузки).
 // done — Promise с итоговыми байтами (Uint8Array) или null, если не вышло (тогда играем как есть).
-export function levelJob(key, title, size, onOut, onFail) {
+export function levelJob(key, title, size, onOut, onFail, cur) {
   if (!levelOn()) return null;
   // огромный файл (hi-res) — ещё одна его копия в памяти iPhone не по силам, играем как есть
   if (size > MAX_BYTES) { log('громкость «' + title + '»: файл ' + Math.round(size / 1048576) + ' МБ — слишком большой, играю как есть'); return null; }
-  if (!worker()) return null;
+  const W = worker(cur ? 0 : 1);
+  if (!W) return null;
   const id = ++seq, kn = knownOf(key);
   let sent = 0, obuf = new Uint8Array(Math.ceil(size * 1.15) + 65536), olen = 0, finished = false, doneRes;
   const t0 = performance.now();
-  const j = { failed: false, done: new Promise((r) => { doneRes = r; }), get len() { return olen; } };
+  const j = { size, failed: false, done: new Promise((r) => { doneRes = r; }), get len() { return olen; } };
   j.msg = (m) => {
     if (j.failed || finished) return;
     if (m.err) {
