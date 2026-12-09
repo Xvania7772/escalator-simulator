@@ -315,6 +315,51 @@ export function genreMixes() {
   }));
 }
 // только clubfanlossless: номера постов разных каналов несравнимы, а musicbox161 давно не пополняется
+// ---------- подписки на артистов ----------
+// Самый свежий пост каждого источника — «отметка»: всё, что выше неё, появилось после (id постов растут).
+let hiVer = -1, hiMemo = {};
+export function catalogHi() {
+  if (hiVer === C.version) return hiMemo;
+  const m = {};
+  for (const t of C.tracks) if (!(m[t.src] >= t.id)) m[t.src] = t.id;
+  hiVer = C.version; hiMemo = m;
+  return m;
+}
+const isNewPost = (src, id) => lib.fseen[src] != null && id > lib.fseen[src];
+// Лента подписок: альбомы и отдельные треки артистов, на которых подписаны. Сначала новое (появилось после
+// последнего просмотра ленты), потом — по году альбома, свежие сверху. {al | t, a: артист, isNew}
+let feedKey = '', feedMemo = [];
+export function followFeed(limit = 60) {
+  const k = C.version + '|' + lib.follows.map((f) => f.an).join(',') + '|' + JSON.stringify(lib.fseen);
+  if (k !== feedKey) {
+    const out = [], seen = new Set();
+    for (const f of lib.follows) {
+      const a = artistByKey(f.an);
+      if (!a) continue;
+      const inAl = new Set();
+      for (const al of a.albums) {
+        if (seen.has(al)) continue;
+        seen.add(al);
+        let top = 0;
+        for (const t of al.tracks) { inAl.add(t); if (t.id > top) top = t.id; }
+        out.push({ al, a, isNew: isNewPost(al.src, top), year: +al.year || 0, top });
+      }
+      // треки без альбома (из группы, из чата); трек из чужого сборника и так виден в том альбоме
+      for (const t of a.tracks) if (!inAl.has(t) && !t.al && !seen.has(t)) { seen.add(t); out.push({ t, a, isNew: isNewPost(t.src, t.id), year: 0, top: t.id }); }
+    }
+    out.sort((x, y) => y.isNew - x.isNew || y.year - x.year || y.top - x.top);
+    feedKey = k; feedMemo = out;
+  }
+  return feedMemo.slice(0, limit);
+}
+export const followNewCount = () => followFeed(100000).filter((x) => x.isNew).length;
+// для «Слушать новинки»: сначала новое, потом свежие альбомы — не больше 300 треков
+export function followTracks() {
+  const out = [];
+  for (const x of followFeed(200)) { for (const t of x.al ? x.al.tracks : [x.t]) out.push(t); if (out.length >= 300) break; }
+  return out;
+}
+
 export function newAlbums(n = 20) {
   return [...C.albums.values()].filter((a) => a.src === 'c').sort((a, b) => b.pid - a.pid).slice(0, n);
 }

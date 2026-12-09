@@ -5,7 +5,8 @@ import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './cat
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
-import { startTasteSync } from './mixes.js';
+import { startTasteSync, followNewCount, followFeed } from './mixes.js';
+import { lib } from './cloud.js';
 import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
 
 if (tg) {
@@ -105,10 +106,22 @@ window.alert = (m) => log('alert: ' + m);
     return;
   }
   await sync();
+  // новое у подписок — сказать один раз за запуск (лента — на главной и в «Подписках»)
+  const tellFollows = () => {
+    if (!lib.follows.length || store.get('ftold') === String(followNewCount())) return;
+    const n = followNewCount();
+    store.set('ftold', String(n));
+    if (!n) return;
+    const x = followFeed(1)[0];
+    const what = x.al ? x.a.name + ' — ' + x.al.title : x.a.name + ' — ' + x.t.t;
+    log('новое у подписок: ' + n);
+    toast('Новое у подписок: ' + what + (n > 1 ? ' и ещё ' + (n - 1) : ''));
+  };
+  setTimeout(tellFollows, 3000);
   // догоняем новые посты, пока приложение открыто
   let lastSync = Date.now();
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - lastSync > 10 * 60 * 1000) { lastSync = Date.now(); sync(); }
   });
-  for (;;) { await sleep(15 * 60 * 1000); lastSync = Date.now(); await sync(); }
+  for (;;) { await sleep(15 * 60 * 1000); lastSync = Date.now(); await sync(); tellFollows(); }
 })();

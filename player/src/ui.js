@@ -3,10 +3,10 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
-import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist } from './cloud.js';
+import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
 // ---------- иконки ----------
@@ -216,6 +216,30 @@ function albumTile(a) {
   return h('div', { class: 'tile', onclick: () => go('album', { key: a.key }) }, cover(a, 'big'),
     h('div', { class: 'tt' }, a.title), h('div', { class: 'ts' }, [a.artist, a.year].filter(Boolean).join(' · ')));
 }
+// плитка ленты подписок: альбом или отдельный трек, с меткой «новое»
+function feedTile(x, list) {
+  const mark = x.isNew ? h('span', { class: 'newb' }, 'новое') : null;
+  if (x.al) return h('div', { class: 'tile', onclick: () => go('album', { key: x.al.key }) }, cover(x.al, 'big'),
+    h('div', { class: 'tt' }, mark, x.al.title), h('div', { class: 'ts' }, [x.al.artist, x.al.year].filter(Boolean).join(' · ')));
+  return h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Подписки', list }, x.t) }, cover(x.t, 'big'),
+    h('div', { class: 'tt' }, mark, x.t.t), h('div', { class: 'ts' }, x.t.a));
+}
+function followBtn(a) {
+  const b = h('button', { class: 'btn' });
+  const upd = () => { const on = isFollowed(a.an); b.classList.toggle('pri', !on); fill(b, on ? '✓ Вы подписаны' : '+ Подписаться'); };
+  b.onclick = () => {
+    haptic('light');
+    if (isFollowed(a.an)) { unfollow(a.an); toast('Подписка на «' + a.name + '» отменена'); }
+    else {
+      const r = follow(a.an, a.name, catalogHi());
+      if (r === null) { toast('Подписок уже ' + FOLLOW_MAX + ' — отпишитесь от кого-нибудь'); return; }
+      toast('Новое у «' + a.name + '» — на главной, в «Подписках»');
+    }
+    upd();
+  };
+  upd();
+  return b;
+}
 function artistTile(a) {
   return h('div', { class: 'tile', onclick: () => go('artist', { an: a.an }) }, cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name),
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(a.tracks.length, 'трек', 'трека', 'треков')));
@@ -257,6 +281,26 @@ function memo(key, fn) {
   if (!sortedMemo.has(k)) { if (sortedMemo.size > 8) sortedMemo.clear(); sortedMemo.set(k, fn()); }
   return sortedMemo.get(k);
 }
+// главная: лента подписок (новое — первым)
+function followsSection() {
+  const feed = followFeed(20);
+  const nNew = feed.filter((x) => x.isNew).length;
+  const list = followTracks();
+  return h('section', null,
+    h('div', { class: 'h2row', onclick: () => go('follows') }, h('h2', null, 'Подписки', nNew ? h('span', { class: 'cnt' }, String(nNew)) : null), h('span', { class: 'more-link' }, 'Все ›')),
+    feed.length ? hscroll(feed.map((x) => feedTile(x, list))) : h('div', { class: 'sub' }, 'У ваших артистов пока ничего нет в каталоге'));
+}
+// Похожие артисты (общие жанры и подборки) — внизу страницы артиста; считаются после показа, чтобы не тормозить открытие
+function simBox(a) {
+  const box = h('div');
+  setTimeout(() => {
+    if (!box.isConnected) return;
+    let rel = [];
+    try { rel = related(a.an, 15).map((k) => artistByKey(k)).filter((x) => x && x !== a); } catch (e) {}
+    if (rel.length) fill(box, section('Похожие', hscroll(rel.map(artistTile))));
+  }, 60);
+  return box;
+}
 // ---------- виды ----------
 let homeAlbums = null;
 let mixWait = 0;
@@ -290,6 +334,7 @@ const VIEWS = {
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
       own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
       !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
+      lib.follows.length ? followsSection() : null,
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
@@ -361,7 +406,7 @@ const VIEWS = {
       fillList();
       add(body, chips, flt, out);
     }
-    return h('div', { class: 'view' }, header('Медиатека'), segs, body);
+    return h('div', { class: 'view' }, header('Медиатека', null, lib.follows.length ? h('button', { class: 'btn', onclick: () => go('follows') }, 'Подписки · ' + lib.follows.length) : null), segs, body);
   },
 
   artist({ an }) {
@@ -371,12 +416,33 @@ const VIEWS = {
     const list = artistTracks(a);
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name), h('h1', null, a.name),
-        h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · '))),
+        h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · ')),
+        h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
       playButtons(desc, list),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
         hscroll(discog(a).flat().slice(0, 20).map(albumTile))) : null,
-      section('Треки', trackList(list, desc, { limit: 50 })));
+      section('Треки', trackList(list, desc, { limit: 50 })),
+      simBox(a));
+  },
+
+  // Подписки: лента новых альбомов и треков артистов, на которых подписаны
+  follows() {
+    const feed = followFeed(150);
+    const nNew = feed.filter((x) => x.isNew).length;
+    const arts = lib.follows.map((f) => artistByKey(f.an)).filter(Boolean);
+    const list = followTracks();
+    const desc = { type: 'follows', title: 'Новинки подписок' };
+    // то, что сейчас на экране, — «увидено»: на главной метка «новое» с них снимется
+    if (nNew) setTimeout(() => markFollowsSeen(catalogHi()), 1500);
+    if (!arts.length) return h('div', { class: 'view' }, header('Подписки'),
+      h('div', { class: 'empty' }, 'Вы ещё ни на кого не подписаны. Откройте артиста и нажмите «Подписаться» — его новые альбомы появятся здесь и на главной.'));
+    const fresh = feed.filter((x) => x.isNew), rest = feed.filter((x) => !x.isNew);
+    return h('div', { class: 'view' }, header('Подписки', plural(arts.length, 'артист', 'артиста', 'артистов') + (nNew ? ' · новых релизов: ' + nNew : '')),
+      playButtons(desc, list),
+      section('Артисты', hscroll(arts.map(artistTile))),
+      fresh.length ? section('Новое', h('div', { class: 'grid' }, fresh.map((x) => feedTile(x, list)))) : null,
+      rest.length ? section(fresh.length ? 'Раньше' : 'Релизы', h('div', { class: 'grid' }, rest.map((x) => feedTile(x, list)))) : null);
   },
 
   // Дискография списком, как в Spotify: свои альбомы (новые сверху), потом сборники, где он есть

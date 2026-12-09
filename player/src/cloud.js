@@ -42,15 +42,18 @@ export const lib = {
   likes: [],      // ключи треков
   unlikes: [],    // треки из темы «Любимое», которые сняли с лайка
   playlists: [],  // {id, name, tracks:[ключи], created}
+  follows: [],    // подписки на артистов: {an: ключ артиста, name, at: когда подписались (мс)}
+  fseen: {},      // до какого поста (по источникам: c, m, h, a, g) новинки подписок уже видели
 };
 const listeners = new Set();
 export function onLib(fn) { listeners.add(fn); }
 function emit() { listeners.forEach((f) => f()); }
 
-function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists }); }
+function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists, follows: lib.follows, fseen: lib.fseen }); }
 function apply(j) {
   if (!j || j.v !== 1) return false;
   lib.likes = j.likes || []; lib.unlikes = j.unlikes || []; lib.playlists = j.playlists || [];
+  lib.follows = j.follows || []; lib.fseen = j.fseen || {};
   return true;
 }
 
@@ -91,6 +94,30 @@ export function addToPlaylist(p, key) {
 export function removeFromPlaylist(p, key) { p.tracks = p.tracks.filter((k) => k !== key); saveLib(); }
 export function deletePlaylist(p) { lib.playlists = lib.playlists.filter((x) => x !== p); saveLib(); }
 export function renamePlaylist(p, name) { p.name = name; saveLib(); }
+
+// ---------- подписки на артистов ----------
+// Хранятся вместе с лайками в облаке Telegram (у каждого человека своё): ~60 байт на подписку,
+// не больше FOLLOW_MAX — чтобы запись «lib» не разрасталась (облако даёт 1024 ключа по 4 КБ).
+export const FOLLOW_MAX = 300;
+export const isFollowed = (an) => lib.follows.some((f) => f.an === an);
+export function follow(an, name, hi) {
+  if (isFollowed(an)) return false;
+  if (lib.follows.length >= FOLLOW_MAX) return null;
+  // первая подписка: «новым» считается то, что появится с этой минуты (а не весь каталог)
+  if (!Object.keys(lib.fseen).length && hi) lib.fseen = { ...hi };
+  lib.follows.unshift({ an, name, at: Date.now() });
+  saveLib();
+  return true;
+}
+export function unfollow(an) { lib.follows = lib.follows.filter((f) => f.an !== an); saveLib(); }
+// «видели» — тихо, без перерисовки: метки «новое» на открытой ленте не должны пропасть у человека на глазах
+export function markFollowsSeen(hi) {
+  lib.fseen = { ...lib.fseen, ...hi };
+  const v = serialize();
+  store.set(ukey('lib'), v);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => cloudWrite('lib', v).catch(() => {}), 800);
+}
 
 // ---------- вкус с других устройств ----------
 // Каждое устройство (телефон, ПК) раз в несколько минут кладёт в облако Telegram свою выжимку прослушиваний:

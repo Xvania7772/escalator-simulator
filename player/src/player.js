@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity, related } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
@@ -63,6 +63,7 @@ export function ctxList(desc) {
     case 'offline': return off.cachedKeys().map(trackByKey).filter(Boolean);
     case 'genre': { const g = C.genres.get(desc.id); return g ? g.albums.flatMap((a) => a.tracks) : []; }
     case 'popular': return popularTracks();
+    case 'follows': return followTracks();
     case 'filter': {
       // огромный результат (весь канал) — случайные 20 тыс.: выбор следующего трека проходит весь список, на iPhone это заметно
       let l; try { l = filterTracks(JSON.parse(desc.id)); } catch (e) { return []; }
@@ -945,4 +946,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, playAt, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, playAt, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });
