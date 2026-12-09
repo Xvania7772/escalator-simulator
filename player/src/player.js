@@ -363,6 +363,7 @@ function cleanup() {
   const keep = new Set();
   const cur = current();
   if (cur) keep.add(cur.key);
+  if (pend) keep.add(pend.t.key);
   for (let j = 1; j <= Math.max(1, ahead()); j++) { const x = P.queue[P.qi + j]; if (x) keep.add(x.t.key); }
   for (const [k, v] of cache) {
     if (!keep.has(k)) {
@@ -458,9 +459,11 @@ function keepAlive() {
 function endSilence() { if (silent) { silent = false; audio.loop = false; } }
 
 // ---------- воспроизведение ----------
+let pend = null; // переключение, ждущее скачивания (см. go): { x: элемент очереди, t: трек, cur: загрузка текущего на паузе }
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0;
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (i < 0 || i >= P.queue.length) return;
+  dropPend();
   const prev = current();
   let skipped = false;
   if (prev && i !== P.qi && audio.currentTime < 30 && audio.currentTime > 0 && !curCountedPlay && P.qi >= 0) {
@@ -609,7 +612,7 @@ function watchStart() {
 // Раньше песня так и висела. Теперь качаем заново, сколько-то подождав, и продолжаем с того же места;
 // за ~5 минут не вышло — следующий трек.
 async function resumeAfterBreak(t, my, preUrl) {
-  if (my !== req || current() !== t) return;
+  if (my !== req || current() !== t || pend) return;
   const wasPlaying = !audio.paused;
   const pos = starve && starve.t === t ? starve.pos : audio.currentTime;
   log('докачка «' + t.t + '» оборвалась на ' + pos.toFixed(1) + ' с — повторяю');
@@ -640,7 +643,7 @@ async function resumeAfterBreak(t, my, preUrl) {
 let starve = null;
 function onStarve() {
   const t = current();
-  if (!t || silent || starve || audio.paused || P.loading || audio.seeking || (!curStream && !P.partial)) return;
+  if (!t || pend || silent || starve || audio.paused || P.loading || audio.seeking || (!curStream && !P.partial)) return;
   const ent = cache.get(t.key);
   if (!ent) return;
   if (ent.done) { streamToFull(t, ent); return; }
@@ -729,7 +732,7 @@ export function play() {
   audio.play().catch((e) => { log('play(): ' + e.name + ' ' + e.message + ' — перезапускаю'); playAt(P.qi, { seek: pos }); });
 }
 export function pause() {
-  if (P.loading || silent) holdPlay = true;
+  if (P.loading || silent || pend) holdPlay = true;
   waitingFull = false;
   endSilence();
   audio.pause();
@@ -743,16 +746,59 @@ export function toggle() {
   if (audio.paused) play(); else pause();
 }
 export function next(auto = false) {
+  // трек кончился, пока ждали скачивания выбранного с экрана блокировки, — сразу к нему
+  if (pend && auto) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) return playAt(k); }
   if (P.repeat === 'one' && auto) { audio.currentTime = 0; audio.play(); return; }
-  if (P.qi + 1 < P.queue.length) return playAt(P.qi + 1);
-  if (P.repeat === 'all' && P.queue.length) return playAt(0);
+  const base = pendIdx();
+  if (base + 1 < P.queue.length) return go(base + 1);
+  if (P.repeat === 'all' && P.queue.length) return go(0);
   autoContinue();
-  if (P.qi + 1 < P.queue.length) return playAt(P.qi + 1);
+  if (base + 1 < P.queue.length) return go(base + 1);
   if (auto) { log('очередь закончилась'); emit(); }
 }
 export function prev() {
+  if (pend) { const b = pendIdx(); return go(Math.max(0, b - 1)); }
   if (audio.currentTime > 4 || P.qi <= 0) { audio.currentTime = 0; return; }
-  playAt(P.qi - 1);
+  go(P.qi - 1);
+}
+
+// ---------- «вперёд» / «назад» на заблокированном экране ----------
+// В фоне iPhone держит Telegram живым, только пока звучит музыка. Раньше «вперёд» сразу глушил песню и, пока
+// следующий трек качается, ставил тишину-заглушку. На iPhone в фоне она не запускается ни разу (во всех логах),
+// звук пропадает — и iOS тут же усыпляет плеер: докачка встаёт до разблокировки (лог: нажатие дошло в 46 с,
+// следующая строка — только в 64 с, когда открыли телефон). Работает в фоне только одно: смена песни на уже
+// скачанный файл (так идут все переходы «трек закончился → следующий»). Поэтому: выбранный трек уже скачан —
+// переключаем сразу; ещё нет — текущая песня продолжает звучать (на экране блокировки уже новое название),
+// её докачка ставится на паузу (весь канал — новому), и как только новый скачан — переключаемся.
+function pendIdx() { if (!pend) return P.qi; const k = P.queue.indexOf(pend.x); return k >= 0 ? k : P.qi; }
+function dropPend() { if (!pend) return; for (const e of pend.held) e.ctl.paused = false; pend = null; }
+function go(j) {
+  const x = P.queue[j];
+  if (!x) return;
+  const had = !!pend, oldT = pend && cache.get(pend.t.key);
+  dropPend();
+  if (j === P.qi && had) { setMeta(current()); log('вернулся к «' + current().t + '» — играет дальше'); return; }
+  const e = cache.get(x.t.key);
+  if (!document.hidden || audio.paused || silent || P.loading || j === P.qi || (e && e.done)) return playAt(j);
+  pend = { x, t: x.t, held: [] };
+  // весь канал — выбранному: докачка текущего и ранее выбранного (нажали «вперёд» несколько раз) — на паузу
+  const hold = (e2) => { if (e2 && !e2.done && !e2.ctl.paused) { e2.ctl.paused = true; pend.held.push(e2); } };
+  hold(cache.get(current().key));
+  log('экран заблокирован: «' + x.t.t + '» ещё не скачан — пока звучит текущая, качаю его и сразу переключу');
+  setMeta(x.t, 'загружается…');
+  const ent = entry(x.t, true);
+  ent.ctl.paused = false;
+  if (oldT !== ent) hold(oldT);
+  const t0 = performance.now();
+  const fire = () => {
+    if (!pend || pend.x !== x) return;
+    dropPend();
+    const k = P.queue.indexOf(x);
+    if (k < 0) return;
+    log('«' + x.t.t + '» готов через ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с — переключаю');
+    playAt(k);
+  };
+  ent.p.then(fire, fire);
 }
 // ---------- громкость (компьютер) ----------
 // iPhone не даёт странице менять громкость (только кнопками телефона) — там регулятора нет
@@ -808,13 +854,13 @@ audio.addEventListener('error', () => {
 let posT = 0;
 function posState() {
   const n = Date.now();
-  if (n - posT < 2000 || !('mediaSession' in navigator) || !audio.duration || silent) return;
+  if (n - posT < 2000 || !('mediaSession' in navigator) || !audio.duration || silent || pend) return;
   posT = n;
   try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) {}
 }
-function setMeta(t) {
+function setMeta(t, note) {
   if (!('mediaSession' in navigator) || !t) return;
-  const md = { title: t.t, artist: t.a, album: t.al ? t.al.title : '' };
+  const md = { title: t.t, artist: note ? note + ' ' + (t.a || '') : t.a, album: t.al ? t.al.title : '' };
   navigator.mediaSession.metadata = new MediaMetadata(md);
   coverUrl(t).then(async (u) => {
     if (!u || current() !== t) return;
@@ -857,6 +903,7 @@ function persist() {
 }
 setInterval(() => { aliveMark(!audio.paused); if (!audio.paused) persist(); }, 5000);
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && pend) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) playAt(k); return; }
   if (!document.hidden) return;
   persist(); prefetch(); mediaButtons();
   // что было в момент блокировки — чтобы по логу понять паузы в фоне

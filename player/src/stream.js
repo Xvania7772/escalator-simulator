@@ -211,7 +211,7 @@ export function createStream(audio, log) {
   const ms = new MS();
   const ff = new FlacFrames();
   let sb = null, buf = null, avail = 0, final = false, dead = false, initDone = false, durSet = false;
-  let appendedTo = 0, seq = 1, ahead = learnedAhead, eos = false, readyRes, failRes, readyDone = false;
+  let quotaUntil = 0, appendedTo = 0, seq = 1, ahead = learnedAhead, eos = false, readyRes, failRes, readyDone = false;
   const s = {};
   s.ready = new Promise((r) => { readyRes = r; });
   s.failed = new Promise((r) => { failRes = r; });
@@ -258,6 +258,8 @@ export function createStream(audio, log) {
       ff.feed(buf, avail, final);
     } catch (e) { fail(e.message); return; }
     if (!ff.info) return;
+    if (quotaUntil && audio.currentTime < quotaUntil && !audio.seeking && rangeAt(audio.currentTime)) { checkReady(); return; }
+    quotaUntil = 0;
     try {
       if (!initDone) { initDone = true; sb.appendBuffer(initSegment(ff.info)); return; }
       if (!durSet && ff.info.total && ms.readyState === 'open') { durSet = true; ms.duration = ff.info.total / rate(); }
@@ -285,11 +287,17 @@ export function createStream(audio, log) {
     } catch (e) {
       if (e && e.name === 'QuotaExceededError') {
         // память буфера кончилась: убираем сыгранное, вперёд держим меньше
+        // (раньше тут был замкнутый круг: убрать уже убранное → updateend → снова дописать → снова «полон» —
+        // по 10 раз в секунду, сотни строк в логе и занятый процессор)
         const t = audio.currentTime;
-        ahead = learnedAhead = Math.max(30, Math.min(ahead, 120) / 2);
-        log('поток: буфер полон, держу вперёд ' + ahead + ' с');
-        try { if (t > 15) { sb.remove(0, t - 10); return; } } catch (e2) {}
-        setTimeout(pump, 2000);
+        const was = ahead;
+        ahead = learnedAhead = Math.max(20, Math.min(ahead, 120) / 2);
+        if (ahead !== was) log('поток: буфер полон, держу вперёд ' + ahead + ' с');
+        const r0 = sb.buffered.length ? sb.buffered.start(0) : t;
+        try { if (t > 15 && r0 < t - 10.5) { sb.remove(0, t - 10); return; } } catch (e2) {}
+        // убирать нечего — дописываем, когда сыграется ещё немного
+        quotaUntil = t + 5;
+        setTimeout(pump, 5000);
         return;
       }
       fail((e && (e.name + ' ' + e.message)) || String(e));

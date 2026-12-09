@@ -74,6 +74,7 @@ export async function download(src, id, onProgress, ctl) {
   for (let i = 1; i <= 4; i++) {
     if (ctl.cancelled) throw new Error('отменено');
     await sleep(window.__mockSlow || 150);
+    while (ctl.paused && !ctl.cancelled) await sleep(100);
     // тест обрыва связи посреди песни: window.__mockBreak = сколько раз оборвать на 3/4 файла
     // тест «звук встал в фоне»: window.__mockHang = на сколько мс зависнуть на середине файла
     if (i === 3 && window.__mockHang > 0) { const h = window.__mockHang; window.__mockHang = 0; await sleep(h); }

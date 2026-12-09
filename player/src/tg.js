@@ -847,6 +847,8 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   let tFirst = 0, bFirst = 0;
   async function worker() {
     while (!ctl.cancelled) {
+      // на паузе (с экрана блокировки переключили на другой трек — весь канал ему): ждём, не отменяя
+      while (ctl.paused && !ctl.cancelled) await sleep(250);
       const i = next++;
       if (i >= parts) return;
       const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
