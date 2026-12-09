@@ -1,4 +1,4 @@
-import { log, store, sleep, busy, ukey, isGone } from './util.js';
+import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
@@ -423,6 +423,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
   P.loading = true; P.progress = 0; curCountedPlay = false;
   const ready0 = cache.get(t.key);
+  starve = null;
   closeStream(curStream);
   if (autoplay && !holdPlay && document.hidden && !(ready0 && ready0.done)) keepAlive();
   else { endSilence(); audio.pause(); }
@@ -524,7 +525,7 @@ function watchStart() {
 async function resumeAfterBreak(t, my, preUrl) {
   if (my !== req || current() !== t) return;
   const wasPlaying = !audio.paused;
-  const pos = audio.currentTime;
+  const pos = starve && starve.t === t ? starve.pos : audio.currentTime;
   log('докачка «' + t.t + '» оборвалась на ' + pos.toFixed(1) + ' с — повторяю');
   // в фоне звук вот-вот встанет и iPhone усыпит Telegram — сразу на тишину, место в песне помним
   if (document.hidden && wasPlaying) { closeStream(curStream); keepAlive(); }
@@ -546,6 +547,25 @@ async function resumeAfterBreak(t, my, preUrl) {
   next(true);
 }
 
+// Экран заблокирован, песня играет потоком (или началом файла), а докачка не успевает — звук встал.
+// Тогда iPhone через несколько секунд считает, что музыка кончилась, и усыпляет Telegram: кнопки на экране
+// блокировки перестают работать, а потом iOS закрывает плеер. Поэтому сразу — тишина, место в песне помним,
+// когда файл докачается — продолжаем с того же места (не докачается — resumeAfterBreak).
+let starve = null;
+function onStarve() {
+  const t = current();
+  if (!t || silent || starve || audio.paused || P.loading || audio.seeking || (!curStream && !P.partial)) return;
+  const ent = cache.get(t.key);
+  if (!ent || ent.done) return;
+  const my = req, wasStream = !!curStream;
+  starve = { t, pos: audio.currentTime };
+  log('экран заблокирован, а «' + t.t + '» ещё качается — звук встал на ' + starve.pos.toFixed(1) + ' с; играю тишину, место помню');
+  closeStream(curStream);
+  keepAlive();
+  // начало файла и так ждёт полный файл (swapToFull в playAt); поток — ждём здесь, ошибки ловит resumeAfterBreak
+  if (wasStream) ent.p.then((full) => { if (my !== req || current() !== t || !starve) return; waitingFull = !holdPlay; holdPlay = false; swapToFull(full, null); }, () => {});
+}
+
 // Сторож: звук стоит дольше 15 с, хотя файл уже скачан целиком (поток или начало файла не подхватили остаток) —
 // переключаемся на полный файл с того же места
 let stallAt = 0, stallPos = -1;
@@ -554,6 +574,7 @@ setInterval(() => {
   if (!t || audio.paused || P.loading || (!curStream && !P.partial)) { stallAt = 0; return; }
   if (!stallAt || audio.currentTime !== stallPos) { stallPos = audio.currentTime; stallAt = Date.now(); return; }
   const ent = cache.get(t.key);
+  if (document.hidden && Date.now() - stallAt > 4000 && ent && !ent.done) { stallAt = 0; onStarve(); return; }
   if (stallAt && Date.now() - stallAt > 15000 && ent && ent.done) {
     stallAt = 0;
     log('звук стоит 15 с, а файл уже скачан — переключаюсь на полный');
@@ -564,8 +585,9 @@ setInterval(() => {
 // Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
 let waitingFull = false;
 function swapToFull(full, preUrl, at) {
-  const pos = at != null ? at : audio.currentTime;
+  const pos = at != null ? at : starve && starve.t === current() ? starve.pos : audio.currentTime;
   const wasPlaying = !audio.paused || waitingFull;
+  starve = null;
   endSilence();
   P.partial = false; waitingFull = false; P.loading = false;
   const onMeta = () => {
@@ -588,6 +610,14 @@ export function play() {
   if (!t) return;
   holdPlay = false;
   if (P.loading) { setPlaying(true); return; } // качается — заиграет сам
+  if (starve && starve.t === t) { // звук встал в фоне и ждём докачку — продолжим с того же места
+    const ent = cache.get(t.key);
+    if (ent && ent.done) { waitingFull = true; ent.p.then((full) => { if (current() === t) swapToFull(full, null); }).catch(() => {}); }
+    else if (document.hidden) keepAlive();
+    else { const pos = starve.pos; starve = null; endSilence(); playAt(P.qi, { seek: pos }); }
+    setPlaying(true);
+    return;
+  }
   const pos = audio.currentTime || pendingSeek;
   // файла нет или он сломан — загрузить заново с того же места
   if (!audio.src || audio.error) { log('play: перезапускаю «' + t.t + '» с ' + pos.toFixed(1) + ' с'); playAt(P.qi, { seek: pos }); pendingSeek = 0; return; }
@@ -645,6 +675,8 @@ for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener
   if (ev === 'waiting' && !P.loading && !audio.seeking && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : curStream ? ', поток' : '') + ')');
   emit();
   if (ev === 'pause') persist();
+  if (ev === 'play' || ev === 'pause') aliveMark(!audio.paused);
+  if (ev === 'waiting' && document.hidden) onStarve();
   // пока следующий трек качается, для CarPlay мы «играем» (иначе он покажет паузу посреди очереди)
   setPlaying(!audio.paused || (P.loading && !holdPlay));
 });
@@ -695,11 +727,11 @@ function persist() {
   const from = Math.max(0, P.qi - 20);
   store.setJson(ukey('pstate'), {
     q: P.queue.slice(from, P.qi + 40).map((x) => x.t.key), qi: P.qi - from,
-    pos: audio.currentTime || 0,
+    pos: starve && starve.t === current() ? starve.pos : silent ? 0 : (audio.currentTime || 0),
     ctx: P.ctx ? { type: P.ctx.type, id: P.ctx.id, title: P.ctx.title } : null,
   });
 }
-setInterval(() => { if (!audio.paused) persist(); }, 5000);
+setInterval(() => { aliveMark(!audio.paused); if (!audio.paused) persist(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); prefetch(); } });
 
 export function restore() {

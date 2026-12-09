@@ -75,6 +75,8 @@ export async function download(src, id, onProgress, ctl) {
     if (ctl.cancelled) throw new Error('отменено');
     await sleep(window.__mockSlow || 150);
     // тест обрыва связи посреди песни: window.__mockBreak = сколько раз оборвать на 3/4 файла
+    // тест «звук встал в фоне»: window.__mockHang = на сколько мс зависнуть на середине файла
+    if (i === 3 && window.__mockHang > 0) { const h = window.__mockHang; window.__mockHang = 0; await sleep(h); }
     if (i === 3 && window.__mockBreak > 0) { window.__mockBreak--; throw new Error('mock: связь пропала'); }
     onProgress((b.length * i) / 4, b.length);
     if (ctl.onContig) ctl.onContig(b, Math.floor((b.length * i) / 4), i === 4, 'audio/flac');
