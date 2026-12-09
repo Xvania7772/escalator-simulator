@@ -7,7 +7,7 @@ import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
 import { startTasteSync, followNewCount, followFeed } from './mixes.js';
 import { lib } from './cloud.js';
-import { startUI, prompt, toast, choose, showQr, hideQr } from './ui.js';
+import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
   try { tg.ready(); tg.expand(); } catch (e) {}
@@ -84,6 +84,9 @@ window.alert = (m) => log('alert: ' + m);
   conn.catch(() => {}); // ошибку разбираем ниже, после загрузки каталога
   await local;
   startTasteSync();
+  // открыли по ссылке «поделиться» (трек, альбом, артист)
+  { const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param; if (sp && /^(t|al|ar)_/.test(sp)) openShared(sp); }
+  if (isMock && /[?&]share=([^&]+)/.test(location.search)) openShared(decodeURIComponent(RegExp.$1));
   setTimeout(covCheck, 8000);
   restore();
   try {
