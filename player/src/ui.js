@@ -220,7 +220,10 @@ function artistTile(a) {
   return h('div', { class: 'tile', onclick: () => go('artist', { an: a.an }) }, cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name),
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(a.tracks.length, 'трек', 'трека', 'треков')));
 }
-const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false && k !== ''));
+const clean = (kids) => kids.flat().filter((k) => k != null && k !== false && k !== '');
+// replaceChildren/append пишут null текстом «null» — всё с условными кусками только через fill/add
+const fill = (el, ...kids) => el.replaceChildren(...clean(kids));
+const add = (el, ...kids) => el.append(...clean(kids));
 // пустые плитки на время загрузки каталога
 const ghostTiles = (n = 3) => Array.from({ length: n }, () => h('div', { class: 'tile ghost' }, h('div', { class: 'cov big' }), h('div', { class: 'tt' }, '\u00a0'), h('div', { class: 'ts' }, '\u00a0')));
 function mixTile(m) {
@@ -318,7 +321,7 @@ const VIEWS = {
       h('button', { class: seg === k ? 'on' : '', onclick: () => setSeg(k) }, n)));
     const body = h('div');
     if (seg === 'pl') {
-      body.append(
+      add(body,
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
@@ -356,7 +359,7 @@ const VIEWS = {
       };
       let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(fillList, 150); });
       fillList();
-      body.append(chips, flt, out);
+      add(body, chips, flt, out);
     }
     return h('div', { class: 'view' }, header('Медиатека'), segs, body);
   },
@@ -783,7 +786,7 @@ function runSearch() {
 let sheetOpen = false;
 function sheet(title, items) {
   const el = $('sheet');
-  el.replaceChildren(h('div', { class: 'sh-bg', onclick: closeSheet }),
+  fill(el, h('div', { class: 'sh-bg', onclick: closeSheet }),
     h('div', { class: 'sh' }, title ? h('div', { class: 'sh-h' }, title) : null,
       items.filter(Boolean).map(([label, fn, cls]) => h('button', { class: 'sh-i ' + (cls || ''), onclick: () => { closeSheet(); fn && fn(); } }, label)),
       h('button', { class: 'sh-i cancel', onclick: closeSheet }, 'Отмена')));
@@ -921,7 +924,7 @@ function renderMini() {
   el.classList.add('show');
   if (el.dataset.k !== t.key) {
     el.dataset.k = t.key;
-    el.replaceChildren(
+    fill(el,
       h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
         h('button', { class: 'ib', id: 'miniPlay', onclick: (e) => { e.stopPropagation(); toggle(); } }),
@@ -945,7 +948,7 @@ function renderFull(force) {
     range.addEventListener('pointerdown', () => { seeking = true; });
     range.addEventListener('input', () => { seeking = true; $('tCur').textContent = fmtDur((range.value / 1000) * (audio.duration || t.d)); });
     range.addEventListener('change', () => { seek((range.value / 1000) * (audio.duration || t.d)); seeking = false; });
-    el.replaceChildren(
+    fill(el,
       h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
         h('div', { class: 'fp-ctx' }, h('div', { class: 'ts' }, 'Играет из'), h('b', null, P.ctx ? P.ctx.title || '' : '')),
         ibtn('list', () => { showQueue = !showQueue; renderFull(true); }, showQueue ? 'acc' : '', 26, 'Очередь')),

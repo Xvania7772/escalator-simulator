@@ -262,7 +262,7 @@ const blobType = (m) => (/flac/i.test(m) ? 'audio/flac' : m);
 // начало играем сразу, только если загрузка явно медленная (по оценке — дольше QUICK_SLOW секунд).
 const QUICK_WAIT = 8, QUICK_SLOW = 20;
 // сколько текущий трек ждёт выравнивания громкости уже скачанного файла (потом играет как есть)
-const LEVEL_WAIT = 8;
+const LEVEL_WAIT = 4;
 // первые секунды песни телефон не качает следующие треки (расшифровка — тяжёлая работа для телефона)
 const QUIET_MS = 6000;
 let quietUntil = 0, quietT = null;
@@ -275,13 +275,15 @@ async function feedAll(lv, blob, bytes) {
     lv.feedPart(u, o + u.length >= n);
   }
 }
-function entry(t, isCurrent) {
+// noLevel — трек включают прямо сейчас и играть будут файлом (не потоком): не выравниваем, чтобы не ждать
+function entry(t, isCurrent, noLevel) {
   if (cache.has(t.key)) return cache.get(t.key);
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
   // «начало файла» играло бы без выравнивания громкости — с выравниванием ждём файл (или поток)
-  if (isCurrent && store.get('quick') !== '0' && !canStream() && !levelOn()) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
+  const levelling = levelOn() && !noLevel;
+  if (isCurrent && store.get('quick') !== '0' && !canStream() && !levelling) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false, last: null, sink: null };
   // скачанное подряд начало — для потокового воспроизведения (и тем, кто подключится позже).
   // С выравниванием громкости поток получает уже исправленные байты из фонового потока.
@@ -294,12 +296,12 @@ function entry(t, isCurrent) {
   };
   ctl.onContig = (b, end, fin) => {
     raw = [b, end, fin];
-    if (lv === undefined) mkLevel(b.length);
+    if (lv === undefined) { if (levelling) mkLevel(b.length); else lv = null; }
     if (lv && !lv.failed) lv.feed(b, end, fin); else toSink(b, end, fin);
   };
   // готовый файл: с выравниванием — исправленный (подождём фоновый поток, но не вечно)
   const finalUrl = async (blob, bytes) => {
-    if (lv === undefined && levelOn()) { mkLevel(bytes ? bytes.length : blob.size); if (lv) await feedAll(lv, blob, bytes); }
+    if (lv === undefined && levelling) { mkLevel(bytes ? bytes.length : blob.size); if (lv) await feedAll(lv, blob, bytes); }
     if (lv && !lv.failed) {
       // трек, который ждут прямо сейчас, ждёт не дольше LEVEL_WAIT: лучше сыграть как есть, чем молчать.
       // (предзагрузка может стать текущим треком посреди ожидания — поэтому проверяем каждую секунду)
@@ -480,7 +482,11 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   emit();
   cleanup();
   const t0 = performance.now();
-  const ent = entry(t, true);
+  // Выравнивание громкости никогда не задерживает старт: если трек пойдёт не потоком (перемотка, фон,
+  // телефон без потока), он играет как есть, а выравниваются следующие — пока играет этот.
+  const willStream = !seek && !document.hidden && store.get('quick') !== '0' && canStream();
+  if (levelOn() && !willStream && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
+  const ent = entry(t, true, !willStream);
   busy.loading = !ent.done;
   let url, partial = false, st = null;
   try {
