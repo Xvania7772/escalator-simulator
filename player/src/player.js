@@ -6,6 +6,7 @@ import { resolveMix, filterTracks, popularTracks, affinity, related, followTrack
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
+import { getLyrics, lineAt } from './lyrics.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -889,6 +890,7 @@ audio.addEventListener('timeupdate', () => {
   lastCT = ct;
   if (sleepAt) sleepCheck();
   posState();
+  carLyrTick();
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {
   // звук остановился посреди трека в ожидании данных — это и есть запинка
@@ -915,10 +917,23 @@ function posState() {
   posT = n;
   try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) {}
 }
+// Строчка песни во второй строке экрана блокировки / CarPlay (вместо исполнителя, пока звучат слова)
+export const carLyrOn = () => store.get('carLyr') !== '0';
+let meta = null; // { t, md, art, line } — что сейчас отдано системе
+function pushMeta() {
+  if (!meta) return;
+  const md = meta.line ? { ...meta.md, artist: meta.line } : meta.md;
+  try { navigator.mediaSession.metadata = new MediaMetadata(meta.art ? { ...md, artwork: meta.art } : md); } catch (e) {}
+  posT = 0; posState(); // iPhone после смены данных иногда сбрасывает полосу времени
+}
 function setMeta(t, note) {
   if (!('mediaSession' in navigator) || !t) return;
   const md = { title: t.t, artist: note ? note + ' ' + (t.a || '') : t.a, album: t.al ? t.al.title : '' };
-  navigator.mediaSession.metadata = new MediaMetadata(md);
+  const keep = meta && meta.t === t && meta.art;
+  meta = { t, md, art: keep ? meta.art : null, line: '', lines: meta && meta.t === t ? meta.lines : null };
+  pushMeta();
+  if (!note) carLyrLoad(t);
+  if (keep) return;
   coverUrl(t).then(async (u) => {
     if (!u || current() !== t) return;
     let src = u;
@@ -927,8 +942,35 @@ function setMeta(t, note) {
       const b = await (await fetch(u)).blob();
       src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(u); r.readAsDataURL(b); });
     } catch (e) {}
-    if (current() === t) navigator.mediaSession.metadata = new MediaMetadata({ ...md, artwork: [{ src, sizes: '320x320', type: 'image/jpeg' }] });
+    if (current() === t && meta && meta.t === t) { meta.art = [{ src, sizes: '320x320', type: 'image/jpeg' }]; pushMeta(); }
   });
+}
+let carN = 0, carLast = -2;
+function carLyrLoad(t) {
+  if (!carLyrOn() || !meta || meta.lines) return;
+  const ar = artistByKey(t.pa || t.an);
+  getLyrics(t, [...new Set([t.a, ar && ar.name].filter(Boolean))]).then((v) => {
+    if (!meta || meta.t !== t || !v.s || !v.s.length) return;
+    meta.lines = v.s; carLast = -2;
+    if (!carN++) log('текст на экране блокировки: строчки идут (' + v.s.length + ')');
+    carLyrTick();
+  }, () => {});
+}
+function carLyrTick() {
+  if (!meta || !meta.lines || meta.t !== current() || !carLyrOn()) return;
+  const i = lineAt(meta.lines, audio.currentTime + 0.25);
+  if (i === carLast) return;
+  carLast = i;
+  // до первой строки — исполнитель; паузы без слов — «♪»
+  const line = i < 0 ? '' : (meta.lines[i][1] || '♪');
+  if (line === meta.line) return;
+  meta.line = line;
+  pushMeta();
+}
+export function carLyrSet(on) {
+  store.set('carLyr', on ? '1' : '0');
+  if (!meta) return;
+  if (on) { carLast = -2; meta.lines ? carLyrTick() : carLyrLoad(meta.t); } else if (meta.line) { meta.line = ''; pushMeta(); }
 }
 // Кнопки экрана блокировки / CarPlay / наушников. Каждое нажатие — в лог (в фоне иначе не понять,
 // дошло ли оно до плеера). iPhone может «забыть» кнопки при смене источника звука (поток ↔ файл ↔ тишина) —

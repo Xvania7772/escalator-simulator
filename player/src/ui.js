@@ -14,7 +14,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -882,10 +882,14 @@ function soundSection() {
   ap.checked = autoplayOn();
   const lv = h('input', { type: 'checkbox', onchange: (e) => { store.set('level', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Включено — со следующего трека' : 'Выключено — со следующего трека'); } });
   lv.checked = levelOn();
+  const cl = h('input', { type: 'checkbox', onchange: (e) => carLyrSet(e.target.checked) });
+  cl.checked = carLyrOn();
   return section('Звук',
     h('label', { class: 'kv' }, lv, ' Все треки одной громкости'),
     h('div', { class: 'kv', style: { color: 'var(--mut)', fontSize: '13px' } }, 'Тихие записи становятся громче, громкие — тише. Громкость меряется по всему треку и запоминается.'),
-    h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'));
+    h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'),
+    h('label', { class: 'kv' }, cl, ' Текст песни на экране блокировки и в CarPlay'),
+    h('div', { class: 'kv', style: { color: 'var(--mut)', fontSize: '13px' } }, 'Под названием трека бежит строчка, которая сейчас звучит. Если слов нет — показывается исполнитель.'));
 }
 
 // ---------- память телефона ----------
