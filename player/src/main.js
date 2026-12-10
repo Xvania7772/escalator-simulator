@@ -1,3 +1,4 @@
+import { bootFrom, refreshLater } from './boot.js';
 import { tg, log, sleep, store, UID, fsOn, ukey } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
@@ -69,8 +70,13 @@ try {
     const kb = e.transferSize ? Math.round(e.transferSize / 1024) + ' КБ' : e.name.startsWith(location.origin) ? 'из кеша' : '';
     return name + ' ' + (e.duration / 1000).toFixed(1) + ' с' + (kb ? ' (' + kb + ')' : '');
   };
-  log('версия ' + (window.APP_VER || '?') + ', страница открылась за ' + (performance.now() / 1000).toFixed(1) + ' с: ' + [one(/app\.html/, 'app.html'), one(/telegram-web-app/, 'telegram.org'), one(/player\.js/, 'плеер')].filter(Boolean).join(', '));
+  const nav = performance.getEntriesByType('navigation')[0];
+  const first = nav ? 'загрузчик ' + (nav.responseEnd / 1000).toFixed(1) + ' с' : null;
+  const page = bootFrom === 'ls' ? 'app.html из памяти телефона' : one(/app\.html/, 'app.html');
+  log('версия ' + (window.APP_VER || '?') + ', страница открылась за ' + (performance.now() / 1000).toFixed(1) + ' с: ' + [first, page, one(/telegram-web-app/, 'telegram.org'), one(/player\.js/, 'плеер')].filter(Boolean).join(', '));
 } catch (e) {}
+
+refreshLater(log); // свежая версия плеера — в фоне, к следующему открытию
 
 // библиотека Telegram на непонятный ответ сервера показывает окно alert() — сам ответ она пропускает, работе это не мешает
 window.alert = (m) => log('alert: ' + m);

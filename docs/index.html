@@ -5,19 +5,27 @@
 <style>body{margin:0;padding:16px;background:#17212b;color:#fff;font:16px -apple-system,system-ui,sans-serif}</style></head>
 <body><p id="m">Загрузка…</p>
 <script>
-// Загрузчик: никогда не меняется. Каждый раз берёт свежий app.html мимо кеша.
+// Загрузчик. Страница плеера (app.html) берётся сразу из памяти телефона — без ожидания сети
+// (в машине связь бывает плохая). Свежую версию плеер сам скачивает в фоне (boot.js) — она включится
+// при следующем открытии. Из сети сейчас — только в первый раз или если плеер попросил (sessionStorage 'fresh').
 (async () => {
   const K = 'app-html-cache';
-  let html = null;
-  try {
-    const r = await fetch('app.html?ts=' + Date.now(), { cache: 'no-store' });
-    if (!r.ok) throw new Error(r.status);
-    html = await r.text();
-    try { localStorage.setItem(K, html); } catch (e) {}
-  } catch (e) {
-    try { html = localStorage.getItem(K); } catch (e2) {}
+  let html = null, how = 'net', fresh = false;
+  try { fresh = sessionStorage.getItem('fresh') === '1'; sessionStorage.removeItem('fresh'); } catch (e) {}
+  // только страница, чей код сам обновляет память (метка boot2); старую из памяти не берём — иначе застряли бы на ней
+  if (!fresh) { try { html = localStorage.getItem(K); if (html && html.indexOf('data-boot2') >= 0) how = 'ls'; else html = null; } catch (e) {} }
+  if (!html) {
+    try {
+      const r = await fetch('app.html?ts=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      html = await r.text();
+      try { localStorage.setItem(K, html); } catch (e) {}
+    } catch (e) {
+      try { html = localStorage.getItem(K); how = 'ls'; } catch (e2) {}
+    }
   }
   if (!html) { document.getElementById('m').textContent = 'Не удалось загрузить приложение. Проверьте интернет.'; return; }
+  try { sessionStorage.setItem('boot', how); } catch (e) {}
   document.open(); document.write(html); document.close();
 })();
 </script></body></html>

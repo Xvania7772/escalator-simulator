@@ -757,17 +757,19 @@ setInterval(() => {
 let fsAt = 0, fsPos = -1, fsFix = 0;
 setInterval(() => {
   const t = current();
-  // первые 12 с после смены файла за звуком следит swapCheck
-  if (!t || audio.paused || audio.ended || audio.seeking || P.loading || curStream || P.partial || silent || pend || (Date.now() - srcAt < 12000 && fsFix === 0)) { fsAt = 0; fsFix = 0; fsPos = -1; return; }
+  // первые 6 с после смены файла за звуком следит swapCheck (проверяет на 5-й). Раньше здесь было 12 с, и
+  // остановка сразу после «звук идёт» (так было 10.12 в 1922: стоп через ~4 с после проверки) ~13 с никем не ловилась
+  if (!t || audio.paused || audio.ended || audio.seeking || P.loading || curStream || P.partial || silent || pend || (Date.now() - srcAt < 6000 && fsFix === 0)) { fsAt = 0; fsFix = 0; fsPos = -1; return; }
   // пошло — если время ушло дальше, чем наш собственный толчок на 0,05 с
   if (Math.abs(audio.currentTime - fsPos) > 0.3) { fsPos = audio.currentTime; fsAt = Date.now(); fsFix = 0; return; }
-  if (Date.now() - fsAt < 6000 || fsFix > 2) return;
+  // на заблокированном экране ждём 4 с, а не 6: в машине каждая секунда тишины слышна
+  if (Date.now() - fsAt < (document.hidden ? 4000 : 6000) || fsFix > 2) return;
   fsAt = Date.now();
   const pos = audio.currentTime;
   const st = '«' + t.t + '» на ' + pos.toFixed(1) + ' с, готовность ' + audio.readyState + ', сеть ' + audio.networkState + (audio.error ? ', ошибка ' + audio.error.code : '') + (document.hidden ? ', экран заблокирован' : '');
   if (fsFix === 0) {
     fsFix = 1;
-    log('звук стоит 6 с (' + st + ') — ставлю место заново');
+    log('звук стоит ' + (document.hidden ? 4 : 6) + ' с (' + st + ') — ставлю место заново');
     try { audio.currentTime = pos + 0.05; } catch (e) {}
     audio.play().catch((e) => log('play(): ' + e.message));
   } else if (fsFix === 1) {
@@ -1182,6 +1184,25 @@ function persist() {
 }
 const mmss = (x) => (isFinite(x) ? Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0') : '?');
 setInterval(() => { const t = current(); aliveMark(!audio.paused, t ? '«' + t.t + '» ' + mmss(audio.currentTime) + ' из ' + mmss(audio.duration) : ''); if (!audio.paused) persist(); }, 5000);
+// Когда время трека последний раз двигалось — чтобы по логу было видно, в какой момент встал звук
+let moveAt = 0, movePos = -1, hidAt = 0;
+audio.addEventListener('timeupdate', () => { if (Math.abs(audio.currentTime - movePos) > 0.2) { movePos = audio.currentTime; moveAt = Date.now(); } });
+// в фоне — что сообщает сам звук (раньше при остановке в логе была тишина)
+const bgEv = new Set();
+audio.addEventListener('loadstart', () => bgEv.clear());
+for (const ev of ['waiting', 'stalled', 'emptied', 'abort']) audio.addEventListener(ev, () => {
+  if (!document.hidden || bgEv.has(ev) || !current()) return;
+  bgEv.add(ev);
+  log('звук: ' + ev + ' («' + current().t + '» на ' + audio.currentTime.toFixed(1) + ' с, готовность ' + audio.readyState + (curStream ? ', поток' : '') + ')');
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hidAt = Date.now(); return; }
+  const t = current();
+  if (!t || !hidAt) return;
+  const ago = moveAt ? (Date.now() - moveAt) / 1000 : -1;
+  log('развернули через ' + ((Date.now() - hidAt) / 1000).toFixed(0) + ' с: «' + t.t + '» ' + mmss(audio.currentTime) + ', ' + (audio.paused ? 'пауза' : 'играет') +
+    ', готовность ' + audio.readyState + (ago >= 0 ? ', время шло ' + (ago < 2 ? 'только что' : ago.toFixed(0) + ' с назад') : ''));
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && pend) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) playAt(k); return; }
   if (!document.hidden) return;

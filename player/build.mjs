@@ -5,19 +5,19 @@ const stub = { name: 'stub-node', setup(b) {
   b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: a.path === 'util' || a.path === 'node:util' ? 'export function promisify(f){return f}; export const inspect=()=>""; export default {promisify,inspect}' : 'export default {}; export const platform=()=>"browser"; export const homedir=()=>"/"; export const type=()=>"browser"; export const release=()=>"";', loader: 'js' }));
   b.onResolve({ filter: /^(node:)?crypto$/ }, () => ({ path: process.cwd() + '/node_modules/telegram/crypto/crypto.js' }));
 }};
+const ver = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
 const entry = process.argv[2] || 'src/main.js';
 const out = process.argv[3] || '../docs/player.js';
 await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
   outfile: out, inject: ['src/shim.js'], plugins: [stub], minify: !process.env.NOMIN, // NOMIN=1 — несжатая сборка для профилирования
   sourcemap: false, logLevel: 'info',
-  define: { 'process.env.NODE_ENV': '"production"' } });
+  define: { 'process.env.NODE_ENV': '"production"', __BUILD_VER__: process.argv[2] ? '""' : JSON.stringify(ver) } });
 // фоновый поток выравнивания громкости — отдельный файл
 if (!process.argv[2]) await build({ entryPoints: ['src/flacw.js'], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
   outfile: '../docs/flacw.js', minify: true, logLevel: 'warning' });
 // страница: подставляем версию
 import { readFileSync, writeFileSync } from 'fs';
 if (!process.argv[2]) {
-  const ver = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
   writeFileSync('../docs/app.html', readFileSync('app.html', 'utf8').replaceAll('__VER__', ver));
   console.log('app.html версия', ver);
 }
