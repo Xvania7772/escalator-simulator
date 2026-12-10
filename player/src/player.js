@@ -348,7 +348,8 @@ function entry(t, isCurrent, noLevel) {
       // (предзагрузка может стать текущим треком посреди ожидания — поэтому проверяем каждую секунду)
       const TICK = {};
       let all = 0, mine = 0, out = TICK;
-      while (out === TICK && all < 60 && mine < LEVEL_WAIT) {
+      // экран заблокирован: без звука iOS усыпляет плеер — ждём не больше секунды
+      while (out === TICK && all < 60 && mine < (document.hidden ? 1 : LEVEL_WAIT)) {
         out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
         all++; if (current() === t && !ent.patient) mine++; // patient — трек готовят заранее, его ещё никто не ждёт
       }
@@ -359,7 +360,7 @@ function entry(t, isCurrent, noLevel) {
   };
   ent.p = (async () => {
     const cb = await off.getBlob(t.key);
-    if (cb) { log('«' + t.t + '» — из памяти телефона'); return finalUrl(cb, null); }
+    if (cb) { ent.got = true; log('«' + t.t + '» — из памяти телефона'); return finalUrl(cb, null); }
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
@@ -370,6 +371,7 @@ function entry(t, isCurrent, noLevel) {
     ent.dl = false;
     const sec = (performance.now() - t0) / 1000;
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ ' + fmtName(r.mime, r.bytes) + ' за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
+    ent.got = true;
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
     off.save(t.key, blob).catch(() => {});
     return finalUrl(blob, r.bytes);
@@ -382,6 +384,10 @@ function entry(t, isCurrent, noLevel) {
     if (current() === t) busy.loading = false;
     if (cache.get(t.key) === ent) cache.delete(t.key);
     if (!ctl.cancelled) log('ошибка загрузки «' + t.t + '»: ' + (e.errorMessage || e.message || e));
+    // Предзагрузка сорвалась (тоннель, трасса) — раньше её больше никто не повторял, и когда песня кончалась
+    // на заблокированном экране, следующий качался при выключенном звуке: iOS усыплял плеер, музыка вставала.
+    // Теперь повторяем, пока звучит текущая
+    if (!ctl.cancelled && current() !== t) { clearTimeout(pfRetryT); pfRetryT = setTimeout(prefetch, 8000); }
   });
   cache.set(t.key, ent);
   return ent;
@@ -407,7 +413,11 @@ function cleanup() {
 }
 // Качаем строго по одному: текущий → следующий → через один. Так ничто не делит канал,
 // а в запасе лежат готовые треки на случай тоннеля или плохой связи
+let pfRetryT = null, pfCheckAt = 0;
 function prefetch() {
+  // очередь кончается (альбом, плейлист) — продолжение-радио добавляем заранее, а не в момент окончания:
+  // иначе первый трек радио ещё не скачан, а в фоне качать при выключенном звуке iPhone не даёт
+  if (P.queue.length && P.qi >= P.queue.length - 1 && (document.hidden || (audio.duration && audio.duration - audio.currentTime < 120))) autoContinue();
   cleanup();
   if (store.get('prefetch') === '0') return;
   clearTimeout(quietT);
@@ -440,7 +450,7 @@ function openStream(ent) {
   st.ent = ent;
   curStream = st; // ошибка аудио ещё до старта — тоже через st.fail
   endSilence();
-  audio.src = st.url;
+  srcAt = Date.now(); audio.src = st.url;
   ent.sink = (b, end, fin) => st.push(b, end, fin);
   if (ent.last) st.push(ent.last[0], ent.last[1], ent.last[2]);
   return st;
@@ -484,7 +494,7 @@ function keepAlive() {
   silent = true;
   audio.loop = true;
   audio.disableRemotePlayback = false;
-  audio.src = silenceSrc();
+  srcAt = Date.now(); audio.src = silenceSrc();
   audio.play().then(() => log('экран заблокирован — пока качается, играю тишину'), (e) => { silent = false; audio.loop = false; log('тишина не включилась: ' + e.message); });
 }
 function endSilence() { if (silent) { silent = false; audio.loop = false; } }
@@ -508,7 +518,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
   if (t && autoplay && isGone(t.key)) {
     ++req;
-    if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); endSilence(); audio.pause(); P.loading = false; emit(); return; }
+    if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); endSilence(); pausedAt = Date.now(); audio.pause(); P.loading = false; emit(); return; }
     log('«' + t.t + '» удалён из канала, пропускаю');
     setTimeout(() => next(true), 0);
     return;
@@ -520,7 +530,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   starve = null;
   closeStream(curStream);
   if (autoplay && !holdPlay && document.hidden && !(ready0 && ready0.done)) keepAlive();
-  else { endSilence(); audio.pause(); }
+  else { endSilence(); pausedAt = Date.now(); audio.pause(); }
   if (autoplay && !holdPlay) setPlaying(true);
   setMeta(t);
   emit();
@@ -532,11 +542,15 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   // В фоне (экран заблокирован, CarPlay) трек и так играет только целиком скачанным, а выравнивание идёт
   // параллельно загрузке и кончается через ~1 с после неё — поэтому там выравниваем: громкость в машине
   // не должна прыгать на +10 дБ. «Как есть» — только на виду, когда иначе пришлось бы ждать
-  const noLevel = !willStream && !document.hidden;
+  // в фоне ждать нельзя (без звука iOS усыпляет плеер): трек из памяти телефона, которого нет среди
+  // подготовленных, — сразу как есть; скачанный, но ещё выравниваемый, — тоже (см. ниже)
+  const bgNow = document.hidden && !cache.has(t.key) && off.isCached(t.key);
+  const noLevel = (!willStream && !document.hidden) || bgNow;
   if (levelOn() && noLevel && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
   const ent = entry(t, true, noLevel);
   // нажали ▶, пока трек из прошлого запуска ещё выравнивался заранее: не ждём — этот раз как есть
   if (ent.patient) { ent.patient = false; if (!ent.done && ent.lv && !ent.lv.failed) { log('громкость «' + t.t + '»: ещё не готова — этот раз как есть'); ent.lv.cancel(); } }
+  else if (document.hidden && ent.got && !ent.done && ent.lv && !ent.lv.failed) { log('экран заблокирован: громкость «' + t.t + '» ещё выравнивается — играю как есть, ждать нельзя'); ent.lv.cancel(); }
   if (willStream && !ent.done) ent.ctl.headFirst = true; // сначала начало файла — поток заиграет раньше
   busy.loading = !ent.done;
   let url, partial = false, st = null;
@@ -590,7 +604,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   } else {
     endSilence();
     audio.disableRemotePlayback = false;
-    audio.src = url;
+    srcAt = Date.now(); audio.src = url;
     if (seek) { try { audio.currentTime = seek; } catch (e) {} }
   }
   P.loading = false;
@@ -665,7 +679,7 @@ async function resumeAfterBreak(t, my, preUrl) {
     } catch (e) { log('докачка снова не вышла: ' + (e.errorMessage || e.message || e)); }
   }
   log('«' + t.t + '» так и не докачался — следующий');
-  if (!silent) audio.pause();
+  if (!silent) { pausedAt = Date.now(); audio.pause(); }
   next(true);
 }
 
@@ -730,7 +744,7 @@ function swapToFull(full, preUrl, at) {
     if (wasPlaying) audio.play().catch((e) => log('play(): ' + e.message));
   };
   audio.addEventListener('loadedmetadata', onMeta);
-  audio.src = full;
+  srcAt = Date.now(); audio.src = full;
   if (preUrl) setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
   log('переключился на полный файл (позиция ' + pos.toFixed(1) + ' с)');
   emit();
@@ -765,6 +779,7 @@ export function play() {
   audio.play().catch((e) => { log('play(): ' + e.name + ' ' + e.message + ' — перезапускаю'); playAt(P.qi, { seek: pos }); });
 }
 export function pause() {
+  pausedAt = Date.now(); sysPause = null;
   if (P.loading || silent || pend) holdPlay = true;
   waitingFull = false;
   endSilence();
@@ -786,7 +801,7 @@ export function next(auto = false) {
   // «Не нравится» в альбоме или плейлисте по порядку — перешагиваем (поставленное вручную играет)
   let j = base + 1;
   while (j < P.queue.length - 1 && !P.queue[j].manual && isBanned(P.queue[j].t)) j++;
-  if (j < P.queue.length) return go(j);
+  if (j < P.queue.length) return go(auto && document.hidden ? bgPick(j) : j);
   if (P.repeat === 'all' && P.queue.length) return go(0);
   autoContinue();
   if (base + 1 < P.queue.length) return go(base + 1);
@@ -796,6 +811,38 @@ export function prev() {
   if (pend) { const b = pendIdx(); return go(Math.max(0, b - 1)); }
   if (audio.currentTime > 4 || P.qi <= 0) { audio.currentTime = 0; return; }
   go(P.qi - 1);
+}
+
+// ---------- песня кончилась на заблокированном экране ----------
+// В фоне iPhone держит плеер живым, только пока звучит музыка: включить можно лишь то, что уже есть целиком.
+// Качать следующий при выключенном звуке — iOS усыпляет плеер, и музыка стоит до разблокировки (у папы в машине).
+// Поэтому, если следующий не готов: другой уже скачанный из очереди (неготовый сыграет после него),
+// а в миксе («Моя волна», радио) — трек этого микса из памяти телефона
+const readyNow = (t) => { const e = cache.get(t.key); return !!(e && (e.done || e.got)) || off.isCached(t.key); };
+function bgPick(j) {
+  const want = P.queue[j];
+  if (!want || readyNow(want.t)) return j;
+  for (let k = j + 1; k < Math.min(P.queue.length, j + 8); k++) {
+    if (!readyNow(P.queue[k].t) || (!P.queue[k].manual && isBanned(P.queue[k].t))) continue;
+    const [x] = P.queue.splice(k, 1);
+    P.queue.splice(j, 0, x);
+    log('экран заблокирован: «' + want.t.t + '» ещё не скачан — сначала «' + x.t.t + '» (уже скачан)');
+    return j;
+  }
+  if (P.ctx && P.ctx.list && MIX_TYPES.includes(P.ctx.type)) {
+    // не то, что уже впереди в очереди; недавно игравшее — только если другого нет
+    const ahead = new Set(P.queue.slice(P.qi).map((x) => x.t.key)), recent = new Set(P.queue.slice(Math.max(0, P.qi - 15), P.qi).map((x) => x.t.key));
+    const all = P.ctx.list.filter((t) => off.isCached(t.key) && !ahead.has(t.key) && !isBanned(t));
+    const fresh = all.filter((t) => !recent.has(t.key)), c = fresh.length ? fresh : all;
+    if (c.length) {
+      const t = c[Math.floor(Math.random() * c.length)];
+      P.queue.splice(j, 0, { t, manual: false });
+      log('экран заблокирован: «' + want.t.t + '» ещё не скачан — играю «' + t.t + '» из памяти телефона');
+      return j;
+    }
+  }
+  log('экран заблокирован: «' + want.t.t + '» ещё не скачан, а запасного в памяти телефона нет — качаю (iPhone может усыпить плеер)');
+  return j;
 }
 
 // ---------- «вперёд» / «назад» на заблокированном экране ----------
@@ -913,6 +960,8 @@ audio.addEventListener('timeupdate', () => {
   if (sleepAt) sleepCheck();
   posState();
   carLyrTick();
+  // раз в 20 с: следующие треки скачаны или качаются (сорвавшиеся — заново)
+  if (!audio.paused && !silent && Date.now() - pfCheckAt > 20000) { pfCheckAt = Date.now(); prefetch(); }
 });
 for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener(ev, () => {
   // звук остановился посреди трека в ожидании данных — это и есть запинка
@@ -930,6 +979,37 @@ audio.addEventListener('error', () => {
   if (curStream && curStream.alive()) { curStream.fail('ошибка аудио: код ' + (audio.error && audio.error.code)); return; }
   if (P.partial) { waitingFull = true; P.loading = true; log('начало файла не играется, жду докачку'); emit(); return; }
   log('ошибка аудио: код ' + (audio.error && audio.error.code));
+});
+
+// ---------- звук остановила система ----------
+// В машине звук перебивают подсказки навигатора, звонки, Siri: iOS ставит плеер на паузу, а веб-плеер сам
+// не продолжает — со стороны «зависло посреди песни». Прерывание видно по navigator.audioSession.state
+// ('interrupted'); когда оно кончилось — продолжаем. Если пауза не наша и не прерывание (отключили наушники
+// или CarPlay) — не продолжаем: иначе музыка заиграет из динамика в кармане.
+let srcAt = 0, pausedAt = 0, sysPause = null, sysT = null;
+const AS = navigator.audioSession || null;
+function sysResume(why) {
+  clearTimeout(sysT);
+  const sp = sysPause;
+  if (!sp) return;
+  if (current() !== sp.t || pausedAt > sp.at || !audio.paused) { sysPause = null; return; }
+  if (Date.now() - sp.at > 15 * 60000) { log('звук не вернулся за 15 мин после прерывания — жду нажатия'); sysPause = null; return; }
+  if (AS && AS.state === 'interrupted') { sysT = setTimeout(() => sysResume('проверка'), 3000); return; }
+  audio.play().then(() => { log('продолжаю после прерывания (' + why + ', через ' + Math.round((Date.now() - sp.at) / 1000) + ' с)'); sysPause = null; setPlaying(true); },
+    (e) => { if (++sp.tries <= 200) sysT = setTimeout(() => sysResume('повтор'), 3000); else { log('после прерывания звук не включается: ' + e.message); sysPause = null; } });
+}
+if (AS) {
+  try { AS.addEventListener('statechange', () => { log('аудиосессия: ' + AS.state + (document.hidden ? ' (экран заблокирован)' : '')); if (AS.state !== 'interrupted' && sysPause) sysResume('прерывание кончилось'); }); } catch (e) {}
+}
+audio.addEventListener('pause', () => {
+  const now = Date.now();
+  if (audio.ended || silent || P.loading || pend || !current() || now - pausedAt < 1500 || now - srcAt < 1500) return;
+  const where = ' на ' + audio.currentTime.toFixed(1) + ' с' + (document.hidden ? ', экран заблокирован' : '');
+  if (AS && AS.state === 'interrupted') {
+    log('звук прервала система (навигатор, звонок, Siri?)' + where + ' — продолжу, когда отпустит');
+    sysPause = { at: now, t: current(), tries: 0 };
+    sysT = setTimeout(() => sysResume('проверка'), 3000);
+  } else log('звук остановлен не кнопкой плеера' + where + (AS ? ' (аудиосессия: ' + AS.state + ' — похоже, отключили наушники или CarPlay)' : ' (iPhone не говорит почему)'));
 });
 
 // ---------- экран блокировки ----------
@@ -1091,7 +1171,7 @@ export async function warmRestored() {
   if (current() !== t || audio.src || P.loading || !ent.done) return;
   const pos = pendingSeek;
   audio.disableRemotePlayback = false;
-  audio.src = url;
+  srcAt = Date.now(); audio.src = url;
   if (pos) {
     const go = () => { try { if (audio.paused && current() === t) audio.currentTime = pos; } catch (e) {} };
     if (audio.readyState >= 1) go(); else audio.addEventListener('loadedmetadata', go, { once: true });
