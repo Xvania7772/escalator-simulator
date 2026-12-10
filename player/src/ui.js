@@ -1442,14 +1442,53 @@ function volBox(cls) {
   const un = onVolume((v) => { if (!box.isConnected) { un(); return; } show(v); });
   return box;
 }
+// В полном плеере громкость — кнопка в верхнем ряду и всплывающая плашка с ползунком (полоса под кнопками
+// мешала). Плашка закрывается кликом мимо, Esc, сворачиванием плеера и сама — через 3 с без движения.
+// Колёсико над плашкой меняет громкость (над мини-плеером — нет: там оно прокручивало страницу).
+let vpop = null, vpopT = null, vpopBtn = null;
+function volPop() {
+  const b = h('button', { class: 'ib', id: 'fpVol', 'aria-label': 'Громкость', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); if (vpop && vpop.classList.contains('open')) closeVolPop(); else openVolPop(b); } });
+  const show = (v) => b.replaceChildren(icon(v > 0 ? 'vol' : 'mute', 26));
+  show(getVolumeNow());
+  const un = onVolume((v) => { if (!b.isConnected) { un(); return; } show(v); });
+  return b;
+}
+function openVolPop(anchor, auto) {
+  if (!vpop) {
+    const r = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Громкость' });
+    const m = h('button', { class: 'ib', 'aria-label': 'Без звука', onclick: (e) => { e.stopPropagation(); toggleMute(); } });
+    const pct = h('span', { class: 'pct' });
+    const show = (v) => { r.value = String(Math.round(v * 100)); m.replaceChildren(icon(v > 0 ? 'vol' : 'mute', 22)); r.style.setProperty('--p', Math.round(v * 100) + '%'); pct.textContent = Math.round(v * 100) + '%'; };
+    r.addEventListener('input', () => { setVolume(r.value / 100); armVolPop(); });
+    vpop = h('div', { class: 'volpop', onpointerdown: (e) => e.stopPropagation() }, m, r, pct);
+    vpop.addEventListener('wheel', (e) => { e.preventDefault(); setVolume(getVolumeNow() + (e.deltaY < 0 ? 0.05 : -0.05)); armVolPop(); }, { passive: false });
+    vpop.addEventListener('pointermove', armVolPop);
+    document.body.append(vpop);
+    show(getVolumeNow()); onVolume(show);
+    document.addEventListener('pointerdown', () => closeVolPop());
+    document.addEventListener('keydown', (e) => { if (e.code === 'Escape') closeVolPop(); });
+    window.addEventListener('resize', () => closeVolPop());
+  }
+  vpopBtn = anchor;
+  const k = anchor.getBoundingClientRect(), W = Math.min(260, window.innerWidth - 16);
+  vpop.style.width = W + 'px';
+  vpop.style.left = Math.max(8, Math.min(window.innerWidth - W - 8, k.right - W + 6)) + 'px';
+  vpop.style.top = (k.bottom + 6) + 'px';
+  vpop.classList.add('open'); anchor.classList.add('acc');
+  armVolPop(auto ? 1500 : 3000);
+}
+function armVolPop(ms) { clearTimeout(vpopT); vpopT = setTimeout(closeVolPop, typeof ms === 'number' ? ms : 3000); }
+function closeVolPop() { clearTimeout(vpopT); if (vpop) vpop.classList.remove('open'); if (vpopBtn) vpopBtn.classList.remove('acc'); vpopBtn = null; }
 // клавиши на компьютере: пробел — пауза, ↑/↓ — громкость, ←/→ — перемотка на 10 с
 document.addEventListener('keydown', (e) => {
   if (!canVolume() || e.ctrlKey || e.metaKey || e.altKey || !current()) return;
   const tag = (e.target && e.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) && !(e.target.type === 'range')) return;
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
-  else if (e.code === 'ArrowUp') { e.preventDefault(); setVolume(getVolumeNow() + 0.05); }
-  else if (e.code === 'ArrowDown') { e.preventDefault(); setVolume(getVolumeNow() - 0.05); }
+  else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+    e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
+    const fb = fullOpen && $('fpVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
+  }
   else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime + 10); }
   else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime - 10); }
 });
@@ -1532,7 +1571,7 @@ function ambient() {
   })().catch(() => {});
 }
 function openFull() { fullOpen = true; $('full').classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; $('full').classList.remove('open'); updateBack(); }
+function closeFull() { if (!fullOpen) return; fullOpen = false; closeVolPop(); $('full').classList.remove('open'); updateBack(); }
 let seeking = false;
 function renderFull(force) {
   if (!fullOpen) return;
@@ -1550,6 +1589,7 @@ function renderFull(force) {
     fill(el,
       h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
         h('div', { class: 'fp-ctx' }, h('div', { class: 'ts' }, 'Играет из'), h('b', null, P.ctx ? P.ctx.title || '' : '')),
+        canVolume() ? volPop() : null,
         h('button', { class: 'ib sleepb', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }),
         ibtn('lyr', () => { pane = pane === 'ly' ? '' : 'ly'; haptic('light'); renderFull(true); }, pane === 'ly' ? 'acc' : '', 26, 'Текст песни'),
         ibtn('list', () => { pane = pane === 'q' ? '' : 'q'; renderFull(true); }, pane === 'q' ? 'acc' : '', 26, 'Очередь')),
@@ -1566,8 +1606,8 @@ function renderFull(force) {
         ibtn('prev', prev, '', 38, 'Назад'),
         h('button', { class: 'ib big', id: 'fpPlay', onclick: toggle }),
         ibtn('next', () => next(), '', 38, 'Вперёд'),
-        h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)),
-      canVolume() ? volBox('fp-vol') : null);
+        h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)));
+    closeVolPop();
     if (qTop) { const nq = el.querySelector('.queue'); if (nq) nq.scrollTop = qTop; }
   }
   sleepIcon();
