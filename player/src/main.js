@@ -1,8 +1,7 @@
 import { tg, log, sleep, store, UID, fsOn } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner, covCheck, C, onCatalog } from './catalog.js';
-import { deezerProbe } from './deezer.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './catalog.js';
 import { setPlayerBackend, restore } from './player.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
@@ -85,8 +84,6 @@ window.alert = (m) => log('alert: ' + m);
   conn.catch(() => {}); // ошибку разбираем ниже, после загрузки каталога
   await local;
   startTasteSync();
-  // разведка Deezer (похожие артисты) — после сборки каталога, не мешая запуску
-  { let on = false; const go = () => { if (!on && C.full) { on = true; setTimeout(deezerProbe, 8000); } }; go(); onCatalog(go); }
   // открыли по ссылке «поделиться» (трек, альбом, артист)
   // Параметр берём из данных Telegram, а если их нет — из адреса (tgWebAppStartParam) или ?share=.
   // В лог — что пришло: иначе не понять, дошла ли ссылка до плеера (если плеер уже был открыт,

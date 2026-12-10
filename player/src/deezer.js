@@ -1,16 +1,16 @@
-// Проверка Deezer как источника «похожих артистов» (по поведению слушателей, а не по жанровым меткам).
-// Пока только разведка: раз за запуск — в лог, кого Deezer считает похожими на ваших любимых артистов,
-// сколько из них есть в каталоге и сколько их популярных треков у нас находится. Ничего не хранит.
-// В Deezer уходят только имена артистов (без вас: ни имени, ни id).
-import { C } from './catalog.js';
-import { log, norm } from './util.js';
-import { myTopArtists, affinity } from './mixes.js';
+// Deezer — источник «похожих артистов» по поведению слушателей (а не по жанровым меткам) и их популярных треков.
+// Нужен «Открытиям недели» (mixes.js). Ключ не нужен. Обычный запрос из Telegram на iPhone не проходит (CORS),
+// поэтому — JSONP (проверено на телефоне). В Deezer уходят только имена артистов и их номера в Deezer.
+// Ответы запоминаются на неделю в localStorage (`dzRel`, `dzTop`, с пределами — см. CACHE.md).
+import { store, log, norm } from './util.js';
 
 const API = 'https://api.deezer.com';
-let n = 0;
+const TTL = 7 * 86400;
+const REL_MAX = 40, TOP_MAX = 150;
+let seq = 0;
 function jsonp(path) {
   return new Promise((res, rej) => {
-    const cb = '__dz' + (++n) + '_' + Date.now();
+    const cb = '__dz' + (++seq) + '_' + Date.now();
     const s = document.createElement('script');
     const done = (v, e) => { clearTimeout(tm); delete window[cb]; s.remove(); e ? rej(e) : res(v); };
     const tm = setTimeout(() => done(null, new Error('таймаут')), 10000);
@@ -20,52 +20,67 @@ function jsonp(path) {
     document.head.appendChild(s);
   });
 }
-let mode = null; // 'fetch' | 'jsonp'
+let mode = null; // 'fetch' — если вдруг пропускает обычный запрос (ПК), иначе 'jsonp'
 async function dz(path) {
   if (mode !== 'jsonp') {
     try { const r = await fetch(API + path); const v = await r.json(); mode = 'fetch'; return v; } catch (e) { if (mode === 'fetch') throw e; mode = 'jsonp'; }
   }
-  return jsonp(path);
+  const v = await jsonp(path);
+  if (v && v.error) throw new Error('Deezer: ' + (v.error.message || v.error.type || 'ошибка'));
+  return v;
 }
-const short = (s, k) => (s.length > k ? s.slice(0, k - 1) + '…' : s);
 
-let ran = false;
-export async function deezerProbe() {
-  if (ran) return; ran = true;
-  const tops = myTopArtists(3);
-  if (!tops.length) { log('Deezer: проверка — нет любимых артистов'); return; }
-  const t0 = Date.now();
-  try {
-    let total = 0, inCat = 0, fresh = 0, topHit = 0, topAll = 0;
-    for (const a of tops) {
-      const s = await dz('/search/artist?limit=1&q=' + encodeURIComponent(a.name));
-      const d = s && s.data && s.data[0];
-      if (!d) { log('Deezer: «' + a.name + '» — не нашёлся'); continue; }
-      const r = await dz('/artist/' + d.id + '/related?limit=20');
-      const rel = (r && r.data) || [];
-      const marks = rel.map((x) => {
-        const ar = C.artists.get(norm(x.name));
-        total++;
-        if (!ar) return x.name + ' ✗';
-        inCat++;
-        const isNew = affinity(ar.an) === 1;
-        if (isNew) fresh++;
-        return x.name + (isNew ? ' ✓нов' : ' ✓');
-      });
-      log('Deezer: «' + a.name + '» → «' + d.name + '» (' + (d.nb_fan || 0) + ' фанатов), похожие ' + rel.length + ': ' + short(marks.join(', '), 600));
-      // популярные треки первого нового похожего из каталога — находятся ли они у нас
-      const cand = rel.map((x) => [x, C.artists.get(norm(x.name))]).find(([, ar]) => ar && affinity(ar.an) === 1);
-      if (cand) {
-        const tp = await dz('/artist/' + cand[0].id + '/top?limit=10');
-        const names = ((tp && tp.data) || []).map((x) => norm(x.title_short || x.title));
-        const mine = new Set(cand[1].tracks.map((t) => norm(t.t)));
-        const hit = names.filter((x) => mine.has(x));
-        topAll += names.length; topHit += hit.length;
-        log('Deezer: топ «' + cand[0].name + '» — у нас есть ' + hit.length + ' из ' + names.length);
-      }
-    }
-    log('Deezer: итог за ' + ((Date.now() - t0) / 1000).toFixed(1) + ' с (' + mode + '): похожих ' + total + ', в каталоге ' + inCat + ', из них новых для вас ' + fresh + '; популярных треков найдено ' + topHit + ' из ' + topAll);
-  } catch (e) {
-    log('Deezer: не работает — ' + (e && e.message) + ' (' + mode + ')');
-  }
+const now = () => Math.floor(Date.now() / 1000);
+function load(key) { return store.json(key, {}); }
+function save(key, m, max) {
+  const ks = Object.keys(m);
+  if (ks.length > max) ks.sort((a, b) => m[a].at - m[b].at).slice(0, ks.length - max).forEach((k) => delete m[k]);
+  store.setJson(key, m);
+}
+const fresh = (e) => e && now() - e.at < TTL;
+
+// Похожие на артиста (по имени из каталога) → [[имя, id Deezer], ...] или null, если ещё не спрашивали
+export function relCached(name) { const e = load('dzRel')[norm(name)]; return e ? e.r : null; }
+// Популярные треки артиста Deezer → [нормализованные названия] или null
+export function topCached(id) { const e = load('dzTop')[id]; return e ? e.t : null; }
+
+// Несколько запросов одновременно (не больше k)
+async function pool(items, k, f) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(k, items.length) }, async () => { while (i < items.length) await f(items[i++]); }));
+}
+
+// Догружает недостающее: похожих для seeds (имена), затем популярные треки для тех, кого вернёт pickIds(rel).
+// Возвращает true, если Deezer ответил (или всё уже было в памяти).
+let busy = null;
+export function prepare(seeds, pickIds) {
+  if (busy) return busy;
+  busy = (async () => {
+    const t0 = Date.now();
+    let asked = 0, failed = 0;
+    const rel = load('dzRel');
+    await pool(seeds.filter((n) => !fresh(rel[norm(n)])), 4, async (n) => {
+      try {
+        asked++;
+        const s = await dz('/search/artist?limit=1&q=' + encodeURIComponent(n));
+        const d = s && s.data && s.data[0];
+        const r = d ? await dz('/artist/' + d.id + '/related?limit=20') : null;
+        rel[norm(n)] = { at: now(), r: ((r && r.data) || []).map((x) => [x.name, x.id]) };
+      } catch (e) { failed++; }
+    });
+    save('dzRel', rel, REL_MAX);
+    const top = load('dzTop');
+    const ids = pickIds().filter((id) => !fresh(top[id]));
+    await pool(ids, 4, async (id) => {
+      try {
+        asked++;
+        const v = await dz('/artist/' + id + '/top?limit=10');
+        top[id] = { at: now(), t: ((v && v.data) || []).map((x) => norm(x.title_short || x.title)) };
+      } catch (e) { failed++; }
+    });
+    save('dzTop', top, TOP_MAX);
+    if (asked) log('Deezer: запросов ' + asked + (failed ? ', не ответил на ' + failed : '') + ' за ' + ((Date.now() - t0) / 1000).toFixed(1) + ' с (' + mode + ')');
+    return failed < asked || !asked;
+  })().finally(() => { busy = null; });
+  return busy;
 }

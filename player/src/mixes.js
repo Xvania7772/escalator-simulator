@@ -1,7 +1,8 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
 import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist, isBanned } from './cloud.js';
-import { hash, store, log } from './util.js';
+import { hash, store, log, norm } from './util.js';
+import { relCached, topCached, prepare } from './deezer.js';
 import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
 
 // ---------- профиль вкуса ----------
@@ -285,11 +286,14 @@ export function forgotten() {
 
 // ---------- «Открытия недели» ----------
 // 30 треков, которых вы ещё не слышали, у артистов, похожих на ваших любимых, но вам незнакомых.
-// По одному треку на артиста. Подборка постоянна всю неделю (с понедельника) — как в Spotify:
-// ключи треков лежат в localStorage `pick:weekly` (30 коротких строк, см. CACHE.md).
+// «Похожих» берём у Deezer (по поведению слушателей: «фанаты этого также слушают») — жанровые метки каталога
+// давали «жанр тот, но не то». Чем больше ваших любимых советуют артиста, тем он выше. От артиста —
+// его самые популярные по Deezer треки (1, при нехватке 2), а не случайные. Deezer недоступен — по-старому, по жанрам.
+// Подборка постоянна всю неделю (с понедельника): ключи треков — в localStorage `pick:weekly` (см. CACHE.md).
 const weekKey = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
-let wkMemo = null;
-function computeWeekly(wk) {
+const WK_V = 2, WK_N = 30;
+let wkMemo = null, wkJob = null, dzTried = false;
+function wkBase() {
   const p = profile();
   const heard = new Set(hist);
   for (const k of Object.keys(plays)) heard.add(k);
@@ -300,47 +304,114 @@ function computeWeekly(wk) {
   for (const k of hist) { const t = C.byKey.get(k); if (t) for (const a of t.ars) known.add(a); }
   const bad = (an) => known.has(an) || isBannedArtist(an) || p.skipA.has(an);
   const seeds = [...p.aw.entries()].filter(([an]) => C.artists.has(an)).sort((a, b) => b[1] - a[1]).slice(0, 15).map((x) => x[0]);
-  const sc = new Map();
-  seeds.forEach((an, i) => related(an, 20).forEach((r, j) => {
-    if (!bad(r)) sc.set(r, (sc.get(r) || 0) + (1 - i / 30) / (1 + j * 0.3));
-  }));
-  // мало похожих — добираем незнакомыми артистами ваших жанров
-  if (sc.size < 45) for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!sc.has(t.pa) && !bad(t.pa)) sc.set(t.pa, 0.05);
+  const ok = (t) => !heard.has(t.key) && !isBanned(t) && (!t.d || (t.d >= 60 && t.d <= 900));
+  return { heard, bad, seeds, ok };
+}
+// кандидаты от Deezer: артист каталога → очки (сумма по вашим любимым, ближние в списке Deezer весят больше) и id в Deezer
+function dzCands(b) {
+  const sc = new Map(), id = new Map();
+  b.seeds.slice(0, 10).forEach((an, i) => {
+    const r = relCached(C.artists.get(an).name);
+    if (r) r.forEach(([nm, did], j) => {
+      const ar = C.artists.get(norm(nm));
+      if (!ar || b.bad(ar.an)) return;
+      sc.set(ar.an, (sc.get(ar.an) || 0) + (1 - i / 20) / (1 + j * 0.15));
+      id.set(ar.an, did);
+    });
+  });
+  return { sc, id };
+}
+const dzTopIds = () => { const { sc, id } = dzCands(wkBase()); return [...sc.entries()].sort((x, y) => y[1] - x[1]).slice(0, 45).map(([an]) => id.get(an)); };
+function computeWeekly(wk) {
+  const b = wkBase();
   const seed = hash(wk);
   const jit = (an) => 0.75 + (hash(seed + ':' + an) % 1000) / 2000; // ×0.75…1.25: каждую неделю немного другой состав
-  const cands = [...sc.entries()].map(([an, v]) => [an, v * jit(an)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
-  const out = [];
-  for (const an of cands) {
-    const a = C.artists.get(an);
-    if (!a) continue;
-    const pool = a.tracks.filter((t) => !heard.has(t.key) && !isBanned(t) && (!t.d || (t.d >= 60 && t.d <= 900)));
-    if (!pool.length) continue;
-    const inAl = pool.filter((t) => t.al);
-    const src = inAl.length ? inAl : pool;
-    out.push(src[hash(wk + an) % src.length]);
-    if (out.length >= 30) break;
+  const out = [], used = new Set(), per = new Map();
+  const { sc, id } = dzCands(b);
+  const dzList = [...sc.entries()].map(([an, v]) => [an, v * jit(an)]).sort((x, y) => y[1] - x[1]).map((x) => x[0]);
+  // у каждого артиста — его популярные по Deezer треки, которые есть в каталоге и вы их не слышали
+  const tops = new Map();
+  for (const an of dzList) {
+    const titles = topCached(id.get(an));
+    if (!titles) continue;
+    const pool = C.artists.get(an).tracks.filter(b.ok);
+    const seen = new Set(), list = [];
+    for (const tt of titles) {
+      const t = pool.find((x) => !seen.has(x.key) && norm(x.t) === tt);
+      if (t) { seen.add(t.key); list.push(t); }
+    }
+    if (list.length) tops.set(an, list);
   }
-  return out;
+  for (let round = 0; round < 2 && out.length < WK_N; round++) {
+    for (const an of dzList) {
+      const l = tops.get(an);
+      if (!l || !l[round] || used.has(l[round].key)) continue;
+      out.push(l[round]); used.add(l[round].key); per.set(an, (per.get(an) || 0) + 1);
+      if (out.length >= WK_N) break;
+    }
+  }
+  const src = out.length >= 10 ? 'dz' : 'tags';
+  if (out.length < WK_N) {
+    // добор (или весь список, если Deezer недоступен): похожие по жанровым меткам, по одному треку
+    const ts = new Map();
+    b.seeds.forEach((an, i) => related(an, 20).forEach((r, j) => {
+      if (!b.bad(r) && !per.has(r)) ts.set(r, (ts.get(r) || 0) + (1 - i / 30) / (1 + j * 0.3));
+    }));
+    if (ts.size < 45) for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!ts.has(t.pa) && !b.bad(t.pa) && !per.has(t.pa)) ts.set(t.pa, 0.05);
+    const cands = [...ts.entries()].map(([an, v]) => [an, v * jit(an)]).sort((x, y) => y[1] - x[1]).map((x) => x[0]);
+    for (const an of cands) {
+      if (out.length >= WK_N) break;
+      const a = C.artists.get(an);
+      if (!a) continue;
+      const pool = a.tracks.filter(b.ok);
+      if (!pool.length) continue;
+      const inAl = pool.filter((t) => t.al);
+      const src2 = inAl.length ? inAl : pool;
+      out.push(src2[hash(wk + an) % src2.length]);
+    }
+  }
+  return { list: out, src };
 }
-// → список треков, или null пока каталог не готов
-// later — функция: тяжёлый пересчёт (раз в неделю) не делаем во время отрисовки, а чуть позже, потом зовём later()
-let wkTimer = 0;
+function wkFinish(wk, own) {
+  const t0 = performance.now();
+  const r = computeWeekly(wk);
+  log('«Открытия недели»: ' + r.list.length + ' треков' + (r.src === 'dz' ? ' (похожие от Deezer)' : ' (по жанрам)') + ' за ' + Math.round(performance.now() - t0) + ' мс');
+  wkMemo = { wk, own, list: r.list, src: r.src };
+  if (r.list.length) store.setJson('pick:weekly', { v: WK_V, wk, own, src: r.src, list: r.list.map((t) => t.key) });
+  return r.list;
+}
+// спросить Deezer (что не в памяти) и пересчитать; later() — когда готово
+function wkUpgrade(wk, own, later) {
+  if (wkJob || dzTried) return;
+  dzTried = true;
+  const names = wkBase().seeds.slice(0, 10).map((an) => C.artists.get(an).name);
+  wkJob = prepare(names, dzTopIds).catch(() => false).then(() => {
+    wkJob = null;
+    if (weekKey() !== wk) return;
+    wkFinish(wk, own);
+    if (later) later();
+  });
+}
+// → список треков, или null пока каталог не готов (или идёт первый запрос к Deezer)
+// later — функция: долгий расчёт не делаем во время отрисовки, а чуть позже, потом зовём later()
 export function weekly(later) {
   const wk = weekKey(), own = ownerNow() ? 1 : 0;
-  if (wkMemo && wkMemo.wk === wk && wkMemo.own === own) return wkMemo.list.filter((t) => !isBanned(t));
-  const s = store.json('pick:weekly', null);
-  if (s && s.wk === wk && s.own === own && s.list.length) {
-    const list = s.list.map((k) => C.byKey.get(k)).filter(Boolean);
-    if (list.length >= s.list.length * 0.8 || C.full) { if (C.full) wkMemo = { wk, own, list }; return list.filter((t) => !isBanned(t)); }
+  const okB = (t) => !isBanned(t);
+  if (wkMemo && wkMemo.wk === wk && wkMemo.own === own) {
+    if (later && wkMemo.src !== 'dz') wkUpgrade(wk, own, later);
+    return wkMemo.list.filter(okB);
   }
-  if (!C.full || (!C.genres.size && performance.now() < 20000)) return null; // без жанров «похожие» бедные — ждём их, но не дольше 20 с
-  if (later) { if (!wkTimer) wkTimer = setTimeout(() => { wkTimer = 0; weekly(); later(); }, 1200); return null; }
-  const t0 = performance.now();
-  const list = computeWeekly(wk);
-  log('«Открытия недели»: ' + list.length + ' треков за ' + Math.round(performance.now() - t0) + ' мс');
-  wkMemo = { wk, own, list };
-  if (list.length) store.setJson('pick:weekly', { wk, own, list: list.map((t) => t.key) });
-  return list;
+  const s = store.json('pick:weekly', null);
+  if (s && s.v === WK_V && s.wk === wk && s.own === own && s.list.length) {
+    const list = s.list.map((k) => C.byKey.get(k)).filter(Boolean);
+    if (list.length >= s.list.length * 0.8 || C.full) {
+      if (C.full) { wkMemo = { wk, own, list, src: s.src }; if (later && s.src !== 'dz') wkUpgrade(wk, own, later); }
+      return list.filter(okB);
+    }
+  }
+  if (!C.full || (!C.genres.size && performance.now() < 20000)) return null; // без жанров добор бедный — ждём их, но не дольше 20 с
+  if (later && !dzTried) { wkUpgrade(wk, own, later); return null; }
+  return wkFinish(wk, own).filter(okB);
 }
 
 // ---------- что показать на главной ----------
