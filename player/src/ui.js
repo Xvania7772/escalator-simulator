@@ -11,6 +11,7 @@ import { coverColor, hsl } from './color.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { wrapped } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
+import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
@@ -71,6 +72,21 @@ function cover(x, cls = '', label = '') {
     else { coverTarget.set(el, x); if (io) io.observe(el); else loadCover(el); }
   }
   return el;
+}
+
+// Обложка подборки: 4 разных альбома внутри — мозаикой 2×2 (как у плейлистов в Spotify); меньше — первая обложка
+function mosaic(tracks, cls, label) {
+  const pics = [], seen = new Set();
+  for (const t of tracks) {
+    if (!t) continue;
+    const x = t.al && hasCover(t.al) ? t.al : hasCover(t) ? t : null;
+    const k = x && (x.key || t.key);
+    if (!x || seen.has(k)) continue;
+    seen.add(k); pics.push(x);
+    if (pics.length >= 4) break;
+  }
+  if (pics.length < 4) return cover(pics[0] || null, cls, label);
+  return h('div', { class: 'cov mosaic ' + cls }, pics.map((x) => cover(x, 'mq')));
 }
 
 // ---------- роутер ----------
@@ -385,7 +401,7 @@ const VIEWS = {
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
-      lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, cover(null, 'big', p.name), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
+      lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, mosaic(p.tracks.map(trackByKey), 'big', p.name), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
       myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
   },
@@ -418,8 +434,8 @@ const VIEWS = {
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
         // темы группы — подборки владельца; у родственника только его собственные плейлисты
-        ...(ownerNow() ? C.topics : []).filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }))),
-        ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }))));
+        ...(ownerNow() ? C.topics : []).filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), null, mosaic(m.tracks, 'sm', m.title))),
+        ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }), null, mosaic(p.tracks.map(trackByKey), 'sm', p.name))));
     } else {
       // «Моя музыка» владельца — его группа; у родственника «Моё» — то, что он сам лайкал, слушал и добавлял в плейлисты
       const own = ownerNow();
@@ -894,7 +910,7 @@ function showInvite(code) {
 
 function listRow(title, sub, onclick, glyph, x, round) {
   return h('div', { class: 'row', onclick },
-    x || !glyph ? cover(x || null, 'sm' + (round ? ' round' : ''), title) : h('div', { class: 'cov sm glyph' }, glyph),
+    x instanceof Node ? x : x || !glyph ? cover(x || null, 'sm' + (round ? ' round' : ''), title) : h('div', { class: 'cov sm glyph' }, glyph),
     h('div', { class: 'mid' }, h('div', { class: 'tt' }, title), sub ? h('div', { class: 'ts' }, sub) : null));
 }
 function pager(items, mk, step = 150) {
@@ -922,14 +938,25 @@ function buildSearch() {
   searchOut = h('div');
   searchView = h('div', { class: 'view' }, h('div', { class: 'sticky' }, searchInput), searchOut);
 }
+// карточка жанра: свой цвет и наклонённая обложка альбома этого жанра в углу
+const GCOL = ['#e13300', '#1e3264', '#8d67ab', '#e8115b', '#148a08', '#bc5900', '#509bf5', '#27856a', '#dc148c', '#477d95', '#ba5d07', '#e91429', '#0d73ec', '#8c1932', '#503750', '#af2896', '#a56752', '#2d46b9'];
+function genreCard(g) {
+  const al = g.albums.slice(0, 60).find(hasCover) || null;
+  return h('div', { class: 'gcard', style: { background: GCOL[hash(norm(g.name)) % GCOL.length] }, onclick: () => go('genre', { id: g.name.toLowerCase() }) },
+    h('b', null, g.name), al ? cover(al, 'gc') : null);
+}
 let lastSearchPartial = false;
 function runSearch() {
   const q = searchInput.value.trim();
   if (!q) {
-    const gs = [...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length).slice(0, 40);
+    // сначала ваши жанры (по прослушиваниям), потом самые большие в каталоге
+    let mine = [];
+    try { mine = topGenres(6).map((k) => C.genres.get(k)).filter(Boolean); } catch (e) {}
+    const gs = [...new Set(mine.concat([...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length)))].slice(0, 40);
     fill(searchOut,
       h('button', { class: 'btn pri wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
-      gs.length ? section('Жанры', h('div', { class: 'chips wrap' }, gs.map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name)))) : null,
+      gs.length ? section('Жанры', h('div', { class: 'gcards' }, gs.slice(0, 12).map(genreCard)),
+        gs.length > 12 ? h('div', { class: 'chips wrap' }, gs.slice(12).map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name))) : null) : null,
       section('Часто слушаете', trackList(topPlayed(20), { type: 'list', title: 'Часто слушаете', list: topPlayed(20) }, { empty: 'Здесь появятся треки, которые вы дослушиваете' })) || '');
     return;
   }

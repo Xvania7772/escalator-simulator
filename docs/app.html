@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612100757';
+<script>window.APP_VER = '202612100805';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -137,6 +137,13 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .seg { display: flex; background: var(--card); border-radius: 10px; padding: 2px; margin: 4px 0 10px; }
 .seg button { flex: 1; padding: 7px; border-radius: 8px; font-weight: 600; font-size: 14px; color: var(--mut); }
 .seg button.on { background: var(--bg); color: var(--fg); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.gcards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 12px; }
+.gcard { position: relative; height: 96px; border-radius: 10px; overflow: hidden; padding: 12px 14px; color: #fff; cursor: pointer; }
+.gcard:active { opacity: .8; }
+.gcard b { position: relative; z-index: 1; display: block; font-size: 17px; line-height: 1.2; max-width: 70%; word-break: break-word; text-shadow: 0 1px 6px rgba(0,0,0,.25); }
+.gcard .gc { position: absolute; right: -14px; bottom: -6px; width: 72px; height: 72px; border-radius: 6px; transform: rotate(25deg); box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 24px; }
+.cov.mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 0; padding: 0; background: var(--card) !important; }
+.cov.mosaic > .cov.mq { width: 100%; height: 100%; border-radius: 0; font-size: 12px; box-shadow: none; }
 .chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }
 .flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 10px; background: var(--bg); }
@@ -248,6 +255,6 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612100757"></script>
+<script src="player.js?v=202612100805"></script>
 </body>
 </html>
