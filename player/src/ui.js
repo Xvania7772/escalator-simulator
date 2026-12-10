@@ -946,12 +946,19 @@ function pager(items, mk, step = 150) {
 
 // ---------- поиск ----------
 let searchView, searchInput, searchOut, searchTimer, serverTimer, lastQ = '', serverRes = null, serverQ = '';
+const rsOn = (el, k, id) => { el.addEventListener('click', () => rsAdd(k, id), true); return el; };
 function buildSearch() {
   searchInput = h('input', { class: 'inp big', type: 'search', placeholder: 'Артист, альбом, песня', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'search' });
   // большой каталог: ищем, когда человек сделал паузу в наборе, а не на каждую букву
   searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, C.tracks.length > 100000 ? 300 : 120); });
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { searchInput.blur(); runSearch(); } });
   searchOut = h('div');
+  // включили трек из результатов (не из меню ⋯) — в недавние
+  searchOut.addEventListener('click', (e) => {
+    if (!searchInput.value.trim() || e.target.closest('.more')) return;
+    const row = e.target.closest('.row[data-k]');
+    if (row) rsAdd('t', row.dataset.k);
+  }, true);
   searchView = h('div', { class: 'view' }, h('div', { class: 'sticky' }, searchInput), searchOut);
 }
 // карточка жанра: свой цвет и наклонённая обложка альбома этого жанра в углу
@@ -960,6 +967,33 @@ function genreCard(g) {
   const al = g.albums.slice(0, 60).find(hasCover) || null;
   return h('div', { class: 'gcard', style: { background: GCOL[hash(norm(g.name)) % GCOL.length] }, onclick: () => go('genre', { id: g.name.toLowerCase() }) },
     h('b', null, g.name), al ? cover(al, 'gc') : null);
+}
+// Недавние поиски: что открывали или включали из результатов поиска — как в Spotify.
+// localStorage `rsearch` (на человека): до 15 записей [тип, ключ], свежие первыми (см. CACHE.md)
+const RS_MAX = 15;
+const rsGet = () => { const x = store.json(ukey('rsearch'), []); return Array.isArray(x) ? x : []; };
+function rsAdd(k, id) {
+  if (!id) return;
+  const l = rsGet().filter((x) => !(x[0] === k && x[1] === id));
+  l.unshift([k, id]);
+  store.setJson(ukey('rsearch'), l.slice(0, RS_MAX));
+}
+function rsDel(k, id) { store.setJson(ukey('rsearch'), rsGet().filter((x) => !(x[0] === k && x[1] === id))); runSearch(); }
+let rsAll = false;
+function recentSearches() {
+  const items = [];
+  for (const [k, id] of rsGet()) {
+    const x = rsDel.bind(null, k, id);
+    const del = ibtn('x', (e) => { e.stopPropagation(); haptic('light'); x(); }, 'more', 20, 'Убрать');
+    if (k === 'a') { const a = artistByKey(id); if (a) items.push(h('div', { class: 'row', onclick: () => { rsAdd(k, id); go('artist', { an: id }); } }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'sm round', a.name), h('div', { class: 'mid' }, h('div', { class: 'tt' }, a.name), h('div', { class: 'ts' }, 'Артист')), del)); }
+    else if (k === 'al') { const a = C.albums.get(id); if (a) items.push(h('div', { class: 'row', onclick: () => { rsAdd(k, id); go('album', { key: id }); } }, cover(a, 'sm'), h('div', { class: 'mid' }, h('div', { class: 'tt' }, a.title), h('div', { class: 'ts' }, ['Альбом', a.artist].filter(Boolean).join(' · '))), del)); }
+    else if (k === 't') { const t = trackByKey(id); if (t) items.push(h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); rsAdd(k, id); playContext({ type: 'list', title: t.t, list: [t] }, t); } }, cover(t, 'sm'), h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, 'Трек · ' + t.a)), del)); }
+  }
+  if (!items.length) return null;
+  const head = h('div', { class: 'h2row' }, h('h2', null, 'Недавние поиски'), h('span', { class: 'more-link', onclick: () => { store.setJson(ukey('rsearch'), []); rsAll = false; runSearch(); } }, 'Очистить'));
+  const shown = rsAll ? items : items.slice(0, 5);
+  return h('section', null, head, h('div', { class: 'list' }, shown),
+    items.length > 5 && !rsAll ? h('button', { class: 'btn wide', onclick: () => { rsAll = true; runSearch(); } }, 'Все недавние · ' + items.length) : null);
 }
 let lastSearchPartial = false;
 function runSearch() {
@@ -971,6 +1005,7 @@ function runSearch() {
     const gs = [...new Set(mine.concat([...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length)))].slice(0, 40);
     fill(searchOut,
       h('button', { class: 'btn pri wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
+      recentSearches(),
       gs.length ? section('Жанры', h('div', { class: 'gcards' }, gs.slice(0, 12).map(genreCard)),
         gs.length > 12 ? h('div', { class: 'chips wrap' }, gs.slice(12).map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name))) : null) : null,
       section('Часто слушаете', trackList(topPlayed(20), { type: 'list', title: 'Часто слушаете', list: topPlayed(20) }, { empty: 'Здесь появятся треки, которые вы дослушиваете' })) || '');
@@ -981,8 +1016,8 @@ function runSearch() {
   const desc = { type: 'list', title: 'Поиск: ' + q, list: r.tracks };
   const serverBox = h('div');
   fill(searchOut,
-    r.artists.length ? section('Артисты', hscroll(r.artists.map(artistTile))) : null,
-    r.albums.length ? section('Альбомы', hscroll(r.albums.map(albumTile))) : null,
+    r.artists.length ? section('Артисты', hscroll(r.artists.map((a) => rsOn(artistTile(a), 'a', a.an)))) : null,
+    r.albums.length ? section('Альбомы', hscroll(r.albums.map((a) => rsOn(albumTile(a), 'al', a.key)))) : null,
     section('Треки', trackList(r.tracks, desc, { limit: 60, empty: channelComplete() ? 'Ничего не найдено' : 'В индексе нет — ищу в канале…' })),
     serverBox);
   // Пока канал не проиндексирован целиком — дополнительно ищем на сервере Telegram
