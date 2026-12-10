@@ -751,6 +751,36 @@ setInterval(() => {
   }
 }, 3000);
 
+// Сторож файла: трек играет целиком из памяти, плеер думает «играет», а время стоит (iPhone молча
+// остановил звук — событий нет, в логе тишина). Через 6 с ставим место заново, ещё через 6 — открываем
+// файл с диска заново, и пишем в лог, что было
+let fsAt = 0, fsPos = -1, fsFix = 0;
+setInterval(() => {
+  const t = current();
+  // первые 12 с после смены файла за звуком следит swapCheck
+  if (!t || audio.paused || audio.ended || audio.seeking || P.loading || curStream || P.partial || silent || pend || (Date.now() - srcAt < 12000 && fsFix === 0)) { fsAt = 0; fsFix = 0; fsPos = -1; return; }
+  // пошло — если время ушло дальше, чем наш собственный толчок на 0,05 с
+  if (Math.abs(audio.currentTime - fsPos) > 0.3) { fsPos = audio.currentTime; fsAt = Date.now(); fsFix = 0; return; }
+  if (Date.now() - fsAt < 6000 || fsFix > 2) return;
+  fsAt = Date.now();
+  const pos = audio.currentTime;
+  const st = '«' + t.t + '» на ' + pos.toFixed(1) + ' с, готовность ' + audio.readyState + ', сеть ' + audio.networkState + (audio.error ? ', ошибка ' + audio.error.code : '') + (document.hidden ? ', экран заблокирован' : '');
+  if (fsFix === 0) {
+    fsFix = 1;
+    log('звук стоит 6 с (' + st + ') — ставлю место заново');
+    try { audio.currentTime = pos + 0.05; } catch (e) {}
+    audio.play().catch((e) => log('play(): ' + e.message));
+  } else if (fsFix === 1) {
+    fsFix = 2;
+    log('звук всё ещё стоит (' + st + ') — открываю файл заново');
+    off.getBlob(t.key).then((b) => {
+      if (current() !== t) return;
+      if (b) { if (rawUrl) URL.revokeObjectURL(rawUrl); rawFor = t; rawUrl = URL.createObjectURL(b); swapToFull(rawUrl, null, pos); }
+      else { const ent = cache.get(t.key); if (ent) ent.p.then((u) => { if (current() === t) swapToFull(u, null, pos); }, () => {}); }
+    }, () => {});
+  } else { fsFix = 3; log('звук так и не пошёл (' + st + ') — жду нажатия'); }
+}, 3000);
+
 // Быстрый старт: играли начало файла — теперь подменяем на полный с той же позиции
 let waitingFull = false;
 function swapToFull(full, preUrl, at) {
