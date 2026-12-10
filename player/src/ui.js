@@ -1611,7 +1611,8 @@ function lyrTick(force) {
   st.on = i;
   st.els.forEach((e, j) => e.classList.toggle('past', j < i));
   const el = st.els[i];
-  if (!el) { if (force) st.box.scrollTop = 0; return; }
+  // ещё до первой строки (начало трека, повтор, «назад») — текст к началу, а не застрявший на середине
+  if (!el) { if (force || Date.now() - st.touched > 4000) st.box.scrollTo({ top: 0, behavior: force ? 'auto' : 'smooth' }); return; }
   el.classList.add('on');
   if (Date.now() - st.touched > 4000) st.box.scrollTo({ top: el.offsetTop - st.box.clientHeight * 0.38, behavior: force ? 'auto' : 'smooth' });
 }
