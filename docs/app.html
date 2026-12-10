@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612100717';
+<script>window.APP_VER = '202612100728';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -158,6 +158,16 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .fp-meta .fp-sh { color: var(--mut); }
 .queue { flex: 1; overflow-y: auto; margin: 8px -6px; padding: 0 6px; }
 .queue h2 { font-size: 15px; margin: 14px 0 4px; }
+.lyr { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent 0, #000 9%, #000 85%, transparent 100%); mask-image: linear-gradient(transparent 0, #000 9%, #000 85%, transparent 100%); }
+.lyr::-webkit-scrollbar { display: none; }
+.lyr .ln { font-size: 23px; line-height: 1.28; font-weight: 700; color: color-mix(in srgb, var(--fg) 38%, transparent); padding: 7px 0; cursor: pointer; transition: color .25s, transform .25s; transform-origin: left center; }
+.lyr .ln.past { color: color-mix(in srgb, var(--fg) 55%, transparent); }
+.lyr .ln.on { color: var(--fg); transform: scale(1.03); }
+.lyr .ln.gap { font-size: 18px; }
+.lyr-pad { height: 30%; }
+.lyr-plain { white-space: pre-line; font-size: 19px; line-height: 1.5; font-weight: 600; padding: 24px 0 8px; }
+.lyr-msg { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 60%; color: var(--mut); text-align: center; font-size: 16px; padding-top: 40px; }
+.lyr-note, .lyr-src { color: var(--mut); font-size: 12px; text-align: center; padding: 10px 0 18px; }
 .fp-meta { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .fp-meta .mid { flex: 1; min-width: 0; }
 .fp-t { font-size: 21px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -205,6 +215,6 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612100717"></script>
+<script src="player.js?v=202612100728"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, h
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
 import { levelOn } from './level.js';
+import { getLyrics, lineAt } from './lyrics.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
@@ -31,6 +32,7 @@ const I = {
   mute: 'M3 9v6h4l5 5V4L7 9zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z',
   share: 'M12 2.6l4.7 4.7-1.4 1.4L13 6.4V15h-2V6.4L8.7 8.7 7.3 7.3zM5 10h4v2H7v8h10v-8h-2v-2h4v12H5z',
   moon: 'M14.6 3.1A9 9 0 1 0 20.9 16 7.5 7.5 0 0 1 14.6 3.1z',
+  lyr: 'M3 5h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm15-8h4v2.5h-2V16a3 3 0 1 1-2-2.8z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
 function icon(name, size = 24, cls = '') {
@@ -1023,7 +1025,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- мини-плеер и полный плеер ----------
-let fullOpen = false, showQueue = false;
+let fullOpen = false, pane = ''; // pane: '' — обложка, 'q' — очередь, 'ly' — текст
 function renderMini() {
   const t = current();
   const el = $('mini');
@@ -1049,8 +1051,8 @@ function renderFull(force) {
   const t = current();
   if (!t) return closeFull();
   const el = $('full');
-  if (force || el.dataset.k !== t.key || el.dataset.q !== String(showQueue)) {
-    el.dataset.k = t.key; el.dataset.q = String(showQueue);
+  if (force || el.dataset.k !== t.key || el.dataset.q !== pane) {
+    el.dataset.k = t.key; el.dataset.q = pane;
     const range = h('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0 });
     range.addEventListener('pointerdown', () => { seeking = true; });
     range.addEventListener('input', () => { seeking = true; $('tCur').textContent = fmtDur((range.value / 1000) * (audio.duration || t.d)); });
@@ -1059,8 +1061,9 @@ function renderFull(force) {
       h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
         h('div', { class: 'fp-ctx' }, h('div', { class: 'ts' }, 'Играет из'), h('b', null, P.ctx ? P.ctx.title || '' : '')),
         h('button', { class: 'ib sleepb', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }),
-        ibtn('list', () => { showQueue = !showQueue; renderFull(true); }, showQueue ? 'acc' : '', 26, 'Очередь')),
-      showQueue ? queueView() : cover(t, 'fp-cov'),
+        ibtn('lyr', () => { pane = pane === 'ly' ? '' : 'ly'; haptic('light'); renderFull(true); }, pane === 'ly' ? 'acc' : '', 26, 'Текст песни'),
+        ibtn('list', () => { pane = pane === 'q' ? '' : 'q'; renderFull(true); }, pane === 'q' ? 'acc' : '', 26, 'Очередь')),
+      pane === 'q' ? queueView() : pane === 'ly' ? lyricsView(t) : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
         h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
         ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + t.a), 'fp-sh', 24, 'Поделиться'),
@@ -1113,6 +1116,49 @@ function queueView() {
   });
   return box;
 }
+// ---------- текст песни ----------
+// Синхронный текст: звучащая строка подсвечена и сама уезжает в середину; нажатие на строку — перемотка к ней.
+// Если человек сам листает текст, автопрокрутка ждёт 4 с.
+let lyr = null; // { key, lines, els, on, box, touched }
+function lyricsView(t) {
+  const box = h('div', { class: 'lyr' }, h('div', { class: 'lyr-msg' }, h('div', { class: 'spin' }), 'Ищу текст…'));
+  lyr = { key: t.key, lines: null, els: null, on: -2, box, touched: 0 };
+  const st = lyr;
+  const mark = () => { st.touched = Date.now(); };
+  box.addEventListener('touchstart', mark, { passive: true }); box.addEventListener('wheel', mark, { passive: true });
+  const ar = artistByKey(t.pa || t.an);
+  const names = [...new Set([t.a, ar && ar.name].filter(Boolean))];
+  const foot = () => h('div', { class: 'lyr-src' }, 'Тексты: LRCLIB');
+  const show = () => getLyrics(t, names).then((v) => {
+    if (lyr !== st || !box.isConnected) return;
+    if (v.s && v.s.length) {
+      st.lines = v.s;
+      st.els = v.s.map(([sec, txt], i) => h('div', { class: 'ln' + (txt ? '' : ' gap'), onclick: () => { haptic('light'); seek(sec); st.touched = 0; lyrTick(true); } }, txt || '♪'));
+      fill(box, h('div', { class: 'lyr-pad' }), st.els, h('div', { class: 'lyr-pad' }), foot());
+      lyrTick(true);
+    } else if (v.p) fill(box, h('div', { class: 'lyr-plain' }, v.p), h('div', { class: 'lyr-note' }, 'Текст без разметки по времени — листайте сами'), foot());
+    else fill(box, h('div', { class: 'lyr-msg' }, v.i ? '🎼 Инструментал — без слов' : 'Текст этой песни не нашёлся'), foot());
+  }, (e) => {
+    if (lyr !== st || !box.isConnected) return;
+    log('текст: не загрузился — ' + (e && e.message));
+    fill(box, h('div', { class: 'lyr-msg' }, 'Не удалось загрузить текст. Нет сети?', h('button', { class: 'btn', onclick: () => { fill(box, h('div', { class: 'lyr-msg' }, h('div', { class: 'spin' }), 'Ищу текст…')); show(); } }, 'Ещё раз')));
+  });
+  show();
+  return box;
+}
+function lyrTick(force) {
+  const st = lyr;
+  if (!st || !st.lines || !fullOpen || pane !== 'ly' || !st.box.isConnected) return;
+  const i = lineAt(st.lines, audio.currentTime + 0.25);
+  if (i === st.on && !force) return;
+  if (st.els[st.on]) st.els[st.on].classList.remove('on');
+  st.on = i;
+  st.els.forEach((e, j) => e.classList.toggle('past', j < i));
+  const el = st.els[i];
+  if (!el) { if (force) st.box.scrollTop = 0; return; }
+  el.classList.add('on');
+  if (Date.now() - st.touched > 4000) st.box.scrollTo({ top: el.offsetTop - st.box.clientHeight * 0.38, behavior: force ? 'auto' : 'smooth' });
+}
 function trackRowQ(t, i, isNow) {
   return h('div', { class: 'row' + (isNow ? ' on' : ''), onclick: () => { if (!isNow) playAt(i); } }, cover(t, 'sm'),
     h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
@@ -1128,6 +1174,7 @@ function tick() {
     $('tCur').textContent = fmtDur(audio.currentTime);
     $('tDur').textContent = fmtDur(d);
   }
+  lyrTick();
 }
 function markPlaying() {
   const t = current();
