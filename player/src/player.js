@@ -336,12 +336,15 @@ function entry(t, isCurrent, noLevel) {
   };
   // предзагрузка стала текущим треком посреди загрузки — выравниваем уже по ходу, с того, что скачано
   ent.promote = () => {
+    if (lv && lv.hurry) lv.hurry();
     if (progressive) return;
     progressive = true;
     if (lv === undefined && levelling && raw && !raw[2]) { ent.last = null; mkLevel(raw[0].length); if (lv && !lv.failed) lv.feed(raw[0], raw[1], raw[2]); else if (raw) toSink(raw[0], raw[1], raw[2]); }
   };
   // готовый файл: с выравниванием — исправленный (подождём фоновый поток, но не вечно)
   const finalUrl = async (blob, bytes, saved) => {
+    // трек уже убрали из очереди (пока читался файл) — не выравниваем впустую
+    if (ctl.cancelled) return URL.createObjectURL(blob);
     if (lv === undefined && levelling) { mkLevel(bytes ? bytes.length : blob.size, bytes ? null : blob); if (lv) await feedAll(lv, blob, bytes); }
     if (lv && !lv.failed) {
       // трек, который ждут прямо сейчас, ждёт не дольше LEVEL_WAIT: лучше сыграть как есть, чем молчать.
@@ -351,7 +354,7 @@ function entry(t, isCurrent, noLevel) {
       // экран заблокирован: без звука iOS усыпляет плеер — ждём не больше секунды
       while (out === TICK && all < 60 && mine < (document.hidden ? 1 : LEVEL_WAIT)) {
         out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
-        all++; if (current() === t && !ent.patient) mine++; // patient — трек готовят заранее, его ещё никто не ждёт
+        all++; if (current() === t && !ent.patient) { mine++; if (lv.hurry) lv.hurry(); } // patient — трек готовят заранее, его ещё никто не ждёт
       }
       // на диск вместо исходного — только точно выровненный (по началу — следующий раз выровняется заново)
       if (out && out !== TICK) return diskUrl(t, out, lv.exact ? saved : null);
@@ -1063,7 +1066,9 @@ function posState() {
   try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) {}
 }
 // Строчка песни во второй строке экрана блокировки / CarPlay (вместо исполнителя, пока звучат слова)
-export const carLyrOn = () => store.get('carLyr') !== '0';
+// По умолчанию выключено: каждая строчка — новые данные экрана блокировки с обложкой целиком, телефон
+// перерисовывает их всю песню, пока экран заблокирован (подозрение в зависаниях в машине, 10.12)
+export const carLyrOn = () => store.get('carLyr2') === '1';
 let meta = null; // { t, md, art, line } — что сейчас отдано системе
 function pushMeta() {
   if (!meta) return;
@@ -1113,7 +1118,7 @@ function carLyrTick() {
   pushMeta();
 }
 export function carLyrSet(on) {
-  store.set('carLyr', on ? '1' : '0');
+  store.set('carLyr2', on ? '1' : '0');
   if (!meta) return;
   if (on) { carLast = -2; meta.lines ? carLyrTick() : carLyrLoad(meta.t); } else if (meta.line) { meta.line = ''; pushMeta(); }
 }

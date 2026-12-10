@@ -10,12 +10,24 @@ const lin = (db) => 10 ** (db / 20);
 
 function concat(parts, n) { const o = new Uint8Array(n); let p = 0; for (const x of parts) { o.set(x, p); p += x.length; } return o; }
 
+// Не срочное (предзагрузка, подготовка трека заранее) идёт с перерывами: SLICE мс работы, потом REST×столько же
+// отдыха (~треть процессора). Раньше каждый трек 3–6 с грузил процессор целиком — телефон грелся, а в фоне iOS
+// закрывает страницу, которая долго ест процессор. Трек, который ждут прямо сейчас (urgent), — без перерывов
+const SLICE = 50, REST = 2;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function feed(j, chunk, fin) {
   if (chunk && chunk.byteLength) {
     const u = new Uint8Array(chunk);
     if (j.len + u.length > j.buf.length) { const nb = new Uint8Array(Math.max(j.len + u.length, j.buf.length * 2)); nb.set(j.buf.subarray(0, j.len)); j.buf = nb; }
     j.buf.set(u, j.len); j.len += u.length;
   }
+  if (fin) j.fin = true;
+  if (!j.later) step(j); // идёт перерыв — продолжение само подхватит новые байты
+}
+function step(j) {
+  j.later = null;
+  if (jobs.get(j.id) !== j) return;
+  const fin = !!j.fin;
   const parts = []; let n = 0;
   const b = j.buf;
   if (!j.info) {
@@ -38,7 +50,10 @@ function feed(j, chunk, fin) {
     else { if (n) post(j, parts, n, false); return; }
     j.cur = j.target;
   }
+  const t0 = Date.now();
+  let more = false;
   for (;;) {
+    if (!j.urgent && Date.now() - t0 > SLICE) { more = true; break; }
     let fr;
     try { fr = decodeFrame(b, j.pos, j.len, info); } catch (e) { if (e === NEED) break; throw e; }
     if (!fr) throw new Error('битый кадр на ' + j.pos);
@@ -65,8 +80,10 @@ function feed(j, chunk, fin) {
   }
   // обработанное больше не нужно — держим только хвост (память телефона)
   if (j.pos > 4 * 1048576) { j.buf.copyWithin(0, j.pos, j.len); j.len -= j.pos; j.pos = 0; j.shift = true; }
-  if (fin && j.len > j.pos) { const rest = b.slice(j.pos, j.len); parts.push(rest); n += rest.length; j.pos = j.len; } // хвост не из кадров (теги) — как есть
-  post(j, parts, n, fin);
+  const end = fin && !more;
+  if (end && j.len > j.pos) { const rest = j.buf.slice(j.pos, j.len); parts.push(rest); n += rest.length; j.pos = j.len; } // хвост не из кадров (теги) — как есть
+  if (n || end) post(j, parts, n, end);
+  if (more) j.later = setTimeout(() => { try { step(j); } catch (err) { fail(j.id, err); } }, j.urgent ? 0 : (Date.now() - t0) * REST);
 }
 function post(j, parts, n, fin) {
   const out = concat(parts, n);
@@ -81,7 +98,7 @@ function post(j, parts, n, fin) {
 
 // Файл уже целиком в памяти телефона: громкость меряем заранее по всему файлу (40 кусков из разных мест),
 // а не по первым ~15 с — иначе тихое вступление давало неверную поправку, и она «плыла» посреди песни
-async function measureBlob(blob) {
+async function measureBlob(blob, j) {
   let info = null;
   for (let n = 262144; !info; n *= 4) {
     const b = new Uint8Array(await blob.slice(0, Math.min(blob.size, n)).arrayBuffer());
@@ -95,7 +112,9 @@ async function measureBlob(blob) {
   const m = meter(info);
   for (let r = 0; r < runs; r++) {
     const o = info.first + Math.floor((span * r) / runs);
+    const t0 = Date.now();
     measureRun(m, new Uint8Array(await blob.slice(o, Math.min(blob.size, o + len)).arrayBuffer()), info);
+    if (!j.urgent) await sleep((Date.now() - t0) * REST);
   }
   const res = m.result();
   return res.blocks >= 10 ? res : null;
@@ -105,13 +124,14 @@ onmessage = (e) => {
   const m = e.data;
   try {
     if (m.op === 'open') {
-      const j = { id: m.id, known: m.known, size: m.size || START_BYTES / 0.3, buf: new Uint8Array(Math.min(m.size || 1048576, 8 * 1048576)), len: 0, pos: 0, info: null, target: null, cur: 0, done: 0, lastCheck: 0, abs: 0, mEnd: 0, stat: { clip: 0 } };
+      const j = { id: m.id, urgent: !!m.urgent, known: m.known, size: m.size || START_BYTES / 0.3, buf: new Uint8Array(Math.min(m.size || 1048576, 8 * 1048576)), len: 0, pos: 0, info: null, target: null, cur: 0, done: 0, lastCheck: 0, abs: 0, mEnd: 0, stat: { clip: 0 } };
       jobs.set(m.id, j);
       if (m.blob && !m.known) {
         // куски файла ждут, пока идёт замер (они приходят сразу следом)
-        j.wait = measureBlob(m.blob).then((r) => { if (r) { j.known = [r.lufs, r.peak]; j.pre = r.lufs; } }, () => {});
+        j.wait = measureBlob(m.blob, j).then((r) => { if (r) { j.known = [r.lufs, r.peak]; j.pre = r.lufs; } }, () => {});
       }
-    } else if (m.op === 'close') jobs.delete(m.id);
+    } else if (m.op === 'close') { const j = jobs.get(m.id); if (j) clearTimeout(j.later); jobs.delete(m.id); }
+    else if (m.op === 'hurry') { const j = jobs.get(m.id); if (j && !j.urgent) { j.urgent = true; if (j.later) { clearTimeout(j.later); step(j); } } }
     else if (m.op === 'feed') {
       const j = jobs.get(m.id);
       if (!j) return;

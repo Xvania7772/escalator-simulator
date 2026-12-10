@@ -37,6 +37,9 @@ function worker(n) {
   return WS[n];
 }
 
+let gate = Promise.resolve();
+export function levelAfter(p) { gate = p.catch(() => {}); }
+
 // Задание на один трек. onOut(buf, len, fin) — готовые байты (растущий буфер, как у загрузки).
 // done — Promise с итоговыми байтами (Uint8Array) или null, если не вышло (тогда играем как есть).
 export function levelJob(key, title, size, onOut, onFail, cur, blob) {
@@ -74,14 +77,21 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
     onOut(obuf, olen, m.fin);
   };
   jobs.set(id, j);
-  W.postMessage({ op: 'open', id, known: kn, size, blob: kn ? null : blob || null });
+  // не срочное ждёт конца запуска: сборка каталога — самый тяжёлый для памяти момент (на нём iOS и закрыл плеер)
+  let held = cur ? null : [];
+  const flush = () => { if (!held) return; const q = held; held = null; for (const [msg, tr] of q) if (!j.failed) W.postMessage(msg, tr); };
+  if (held) gate.then(flush);
+  const send = (msg, tr) => { if (held) held.push([msg, tr]); else W.postMessage(msg, tr); };
+  send({ op: 'open', id, known: kn, size, blob: kn ? null : blob || null, urgent: !!cur });
+  // трек стали ждать прямо сейчас — без перерывов и без ожидания конца запуска
+  j.hurry = () => { if (!j.hurried && !finished && !j.failed) { j.hurried = true; flush(); W.postMessage({ op: 'hurry', id }); } };
   j.feed = (b, end, fin) => {
     if (j.failed || finished) return;
     if (end > sent || fin) {
       if (whole === null) whole = !!fin;
       const chunk = b.slice(sent, end).buffer;
       sent = end;
-      W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
+      send({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
     }
   };
   // кусок целиком (файл из памяти телефона читается частями)
@@ -89,7 +99,7 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
     if (j.failed || finished) return;
     if (whole === null) whole = !!fin;
     const chunk = u.byteOffset === 0 && u.byteLength === u.buffer.byteLength ? u.buffer : u.slice().buffer;
-    W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
+    send({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
   };
   j.cancel = () => { if (!finished && !j.failed) { j.failed = true; jobs.delete(id); try { W.postMessage({ op: 'close', id }); } catch (e) {} doneRes(null); } };
   return j;

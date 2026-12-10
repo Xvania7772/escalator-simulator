@@ -4,6 +4,7 @@ import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
 import { setPlayerBackend, restore, warmRestored, recent, audio } from './player.js';
 import { startRemoteLog } from './rlog.js';
+import { levelAfter } from './level.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
@@ -92,8 +93,11 @@ window.alert = (m) => log('alert: ' + m);
     return keys;
   });
   const lib0 = loadLib(), off0 = loadOffline();
+  // выравнивание громкости заранее (не для трека, который ждут) — только когда каталог собран
+  let localDone; levelAfter(new Promise((r) => { localDone = r; }).then(() => sleep(3000)));
   // очередь — сразу по снимку, не дожидаясь всего каталога; последний трек — сразу готовим к игре
   const local = Promise.all([lib0, loadLocal(() => { off0.then(() => { restore(); warmRestored(); }); }), off0]);
+  local.then(localDone, localDone);
   // Связь с Telegram не ждёт каталога: на iPhone его сборка — секунды (660 тыс. треков), и раньше подключение
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
