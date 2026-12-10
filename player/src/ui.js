@@ -1409,6 +1409,7 @@ let backend = null;
 export function startUI(b) {
   backend = b;
   viewsEl = $('views');
+  viewsEl.addEventListener('scroll', () => { const on = viewsEl.scrollTop > 4; if (on !== viewsEl.classList.contains('scr')) viewsEl.classList.toggle('scr', on); }, { passive: true });
   $('tabs').replaceChildren(...[['home', 'home', 'Главная'], ['search', 'search', 'Поиск'], ['library', 'lib', 'Медиатека']].map(([t, ic, n]) =>
     h('button', { 'data-t': t, onclick: () => switchTab(t) }, icon(ic, 24), h('span', null, n))));
   if (tg && tg.BackButton) tg.BackButton.onClick(back);

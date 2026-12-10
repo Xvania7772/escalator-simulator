@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612100811';
+<script>window.APP_VER = '202612100814';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -59,7 +59,9 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .inp { width: 100%; padding: 10px 12px; border-radius: 12px; border: 0; background: var(--card); outline: none; margin: 6px 0; -webkit-appearance: none; }
 .inp.big { padding: 12px 14px; font-size: 16px; }
 .inp.small { width: 70px; display: inline-block; }
-.sticky { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 10px 16px 4px; background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+.sticky { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 10px 16px 4px; transition: background-color .2s; }
+/* полоса поиска прозрачная, пока под ней ничего не проехало — иначе на фоне видна тёмная плашка */
+#views.scr .sticky, #views.scr .flt-bar { background: color-mix(in srgb, var(--bg) 60%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
 
 .cov { position: relative; flex: none; border-radius: 6px; background-size: cover !important; background-position: center !important; display: flex; align-items: center; justify-content: center; overflow: hidden; color: rgba(255,255,255,.9); font-weight: 700; }
 .cov.has span { display: none; }
@@ -146,7 +148,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .cov.mosaic > .cov.mq { width: 100%; height: 100%; border-radius: 0; font-size: 12px; box-shadow: none; }
 .chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }
-.flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 10px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+.flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 -16px; padding: 8px 16px 10px; }
 .flt-bar .flt-count { width: 100%; }
 .flt-open { margin: 4px 0 8px; }
 .chip.on { background: var(--acc); color: var(--acc-fg); }
@@ -271,6 +273,6 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612100811"></script>
+<script src="player.js?v=202612100814"></script>
 </body>
 </html>
