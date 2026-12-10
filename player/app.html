@@ -253,12 +253,27 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 #sheet.open { pointer-events: auto; }
 .sh-bg { position: absolute; inset: 0; background: rgba(0,0,0,.45); opacity: 0; transition: opacity .2s; }
 #sheet.open .sh-bg { opacity: 1; }
-.sh { position: absolute; left: 8px; right: 8px; bottom: calc(var(--sb) + 8px); background: var(--bg2); border-radius: 14px; padding: 6px 0; transform: translateY(120%); transition: transform .25s cubic-bezier(.3,.7,.2,1); max-height: 75vh; overflow-y: auto; }
-#sheet.open .sh { transform: none; }
-.sh-h { padding: 10px 16px; color: var(--mut); font-size: 13px; text-align: center; border-bottom: 0.5px solid var(--sep); }
-.sh-i { display: block; width: 100%; text-align: left; padding: 14px 18px; font-size: 16px; }
+.sh-bg { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.sh-wrap { position: absolute; left: 8px; right: 8px; bottom: calc(var(--sb) + 8px); max-width: 480px; margin: 0 auto; transform: translateY(120%); transition: transform .28s cubic-bezier(.3,.7,.2,1); }
+#sheet.open .sh-wrap { transform: none; }
+.sh { background: color-mix(in srgb, var(--bg2) 94%, var(--fg) 6%); border-radius: 18px; padding: 0 0 6px; max-height: 68vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+.sh-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--sep); margin: 7px auto 3px; }
+.sh-h { padding: 6px 16px 12px; text-align: center; border-bottom: 0.5px solid var(--sep); margin-bottom: 4px; }
+.sh-ht { display: flex; align-items: center; gap: 12px; text-align: left; }
+.sh-cov { width: 52px; height: 52px; flex: none; border-radius: 8px; }
+.sh-cov span { font-size: 22px; }
+.sh-hx { min-width: 0; flex: 1; }
+.sh-sub { color: var(--acc); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+.sh-tt { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-h:not(.sh-ht) .sh-tt { font-size: 14px; color: var(--mut); font-weight: 500; white-space: normal; }
+.sh-ta { color: var(--mut); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.sh-i { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 18px; font-size: 16px; min-height: 48px; }
 .sh-i:active { background: var(--card); }
-.sh-i.danger { color: #ff453a; } .sh-i.cancel { text-align: center; font-weight: 600; color: var(--acc); }
+.sh-ic { width: 22px; height: 22px; flex: none; display: flex; color: var(--mut); }
+.sh-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-i.danger, .sh-i.danger .sh-ic { color: #ff453a; }
+.sh-x { display: block; width: 100%; margin-top: 8px; padding: 15px; border-radius: 16px; background: color-mix(in srgb, var(--bg2) 94%, var(--fg) 6%); font-size: 17px; font-weight: 600; color: var(--acc); box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.sh-x:active { background: var(--card); }
 #modal { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: none; align-items: flex-start; justify-content: center; padding: calc(var(--st) + 8vh) 16px 0; }
 #modal.open { display: flex; }
 .md { background: var(--bg2); border-radius: 16px; padding: 18px; width: 100%; max-width: 420px; }

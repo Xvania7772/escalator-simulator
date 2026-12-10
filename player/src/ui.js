@@ -42,13 +42,22 @@ const I = {
   lyr: 'M3 5h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm15-8h4v2.5h-2V16a3 3 0 1 1-2-2.8z',
   grip: 'M4 7h16v2H4zm0 4h16v2H4zm0 4h16v2H4z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
+  radio: 'M3 8.5h18V20H3zM8 11.4a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM13.5 12h5v1.5h-5zm0 3h5v1.5h-5zM5.3 7.3l11.3-4.6.6 1.5-7.6 3.1z',
+  user: 'M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3.5 21c.6-4.5 4.2-7 8.5-7s7.9 2.5 8.5 7z',
+  disc: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
+  pic: 'M3 5h18v14H3zm2 2v8.6l4.2-4.2 3 3 2.3-2.3L19 16.6V7zm10.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
+  edit: 'M4 17.2V20h2.8l9.4-9.4-2.8-2.8zm15.7-9.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
+  trash: 'M9 3h6l1 1.5h4v2H4v-2h4zM5.5 8h13l-1 13h-11zm4 2.5v8h1.5v-8zm3.5 0v8h1.5v-8z',
+  timer: 'M9 1.5h6v2H9zM12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM11 8.5h2v5h-2z',
 };
+const EO = new Set(['radio', 'disc', 'pic', 'trash', 'timer']); // контурные: дырки в заливке
 function icon(name, size = 24, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size);
   if (cls) s.setAttribute('class', cls);
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', I[name]); p.setAttribute('fill', 'currentColor');
+  if (EO.has(name)) p.setAttribute('fill-rule', 'evenodd');
   s.appendChild(p);
   return s;
 }
@@ -1156,12 +1165,39 @@ function runSearch() {
 
 // ---------- меню трека ----------
 let sheetOpen = false;
-function sheet(title, items) {
+// title: строка или трек ({t, a} — шапка с обложкой; sub — строчка над названием).
+// Пункт: [текст, действие, класс, иконка]. Иконка по умолчанию — по знаку в начале текста или по самому тексту.
+const SH_ICON = [[/^📻\s*/, 'radio'], [/^▶\s*/, 'play'], [/^♥\s*/, 'heart'], [/^⬇️?\s*/, 'dl'], [/^↗\s*/, 'share'], [/^🚫\s*/, 'ban'], [/^🖼\s*/, 'pic'], [/^\+\s*/, 'plus']];
+function shIcon(label, ic, cls) {
+  for (const [re, n] of SH_ICON) if (re.test(label)) return [n, label.replace(re, '')];
+  if (ic) return [ic, label];
+  if (/^Играть следующим/.test(label)) return ['next', label];
+  if (/очередь/.test(label)) return ['list', label];
+  if (/^В плейлист/.test(label)) return ['plus', label];
+  if (/^Артист: /.test(label)) return ['user', label.slice(8)];
+  if (/^Альбом: /.test(label)) return ['disc', label.slice(8)];
+  if (/любимо/.test(label)) return ['heart', label];
+  if (/^(Вернуть|Не включать)/.test(label)) return ['ban', label];
+  if (/^Переименовать/.test(label)) return ['edit', label];
+  if (/^(Удалить|Убрать)/.test(label)) return ['trash', label];
+  if (/таймер/i.test(label)) return ['x', label];
+  return [null, label];
+}
+function sheet(title, items, sub) {
   const el = $('sheet');
+  const rows = items.filter(Boolean).map(([label, fn, cls, ic]) => [shIcon(label, ic, cls), fn, cls]);
+  const anyIc = rows.some(([[n]]) => n);
+  let head = null;
+  if (title && typeof title === 'object') {
+    head = h('div', { class: 'sh-h sh-ht' }, cover(title, 'sh-cov'),
+      h('div', { class: 'sh-hx' }, sub ? h('div', { class: 'sh-sub' }, sub) : null, h('div', { class: 'sh-tt' }, title.t), h('div', { class: 'sh-ta' }, title.a)));
+  } else if (title) head = h('div', { class: 'sh-h' }, sub ? h('div', { class: 'sh-sub' }, sub) : null, h('div', { class: 'sh-tt' }, title));
   fill(el, h('div', { class: 'sh-bg', onclick: closeSheet }),
-    h('div', { class: 'sh' }, title ? h('div', { class: 'sh-h' }, title) : null,
-      items.filter(Boolean).map(([label, fn, cls]) => h('button', { class: 'sh-i ' + (cls || ''), onclick: () => { closeSheet(); fn && fn(); } }, label)),
-      h('button', { class: 'sh-i cancel', onclick: closeSheet }, 'Отмена')));
+    h('div', { class: 'sh-wrap' },
+      h('div', { class: 'sh' }, h('div', { class: 'sh-grab' }), head,
+        rows.map(([[ic, label], fn, cls]) => h('button', { class: 'sh-i ' + (cls || ''), onclick: () => { closeSheet(); fn && fn(); } },
+          anyIc ? h('span', { class: 'sh-ic' }, ic ? icon(ic, 22) : null) : null, h('span', { class: 'sh-l' }, label)))),
+      h('button', { class: 'sh-x', onclick: closeSheet }, 'Отмена')));
   el.classList.add('open');
   sheetOpen = true; updateBack();
 }
@@ -1182,7 +1218,7 @@ function toggleLike(t) {
   saveLib();
 }
 function trackMenu(t, desc, playlist) {
-  sheet(t.a + ' — ' + t.t, [
+  sheet(t, [
     ['📻 Радио по треку', () => { playContext({ type: 'radio', id: t.key, title: 'Радио: ' + t.t }); toast('Радио: ' + t.t); }],
     ['Играть следующим', () => { playNext(t); toast('Сыграет следующим'); }],
     ['Добавить в очередь', () => { addToQueue(t); toast('Добавлено в очередь'); }],
@@ -1260,10 +1296,10 @@ export async function openShared(sp) {
   else if (m[1] === 'ar' || m[1] === 'a') go('artist', { an: x.an });
   else {
     if (x.al) go('album', { key: x.al.key });
-    sheet('Вам прислали: ' + x.a + ' — ' + x.t, [
+    sheet(x, [
       ['▶ Слушать', () => playContext({ type: 'list', title: 'Прислали', list: [x] }, x)],
       ['📻 Радио по треку', () => playContext({ type: 'radio', id: x.key, title: 'Радио: ' + x.t })],
-    ]);
+    ], 'Вам прислали');
   }
   return true;
 }
@@ -1277,7 +1313,7 @@ async function sendFile(t) {
 function choosePlaylist(t) {
   sheet('Добавить в плейлист', [
     ['+ Новый плейлист', async () => { const p = await createPlaylist(); if (p) { addToPlaylist(p, t.key); toast('Добавлено в «' + p.name + '»'); } }],
-    ...lib.playlists.map((p) => [p.name + ' (' + p.tracks.length + ')', () => { toast(addToPlaylist(p, t.key) ? 'Добавлено в «' + p.name + '»' : 'Уже есть в «' + p.name + '»'); }]),
+    ...lib.playlists.map((p) => [p.name + ' (' + p.tracks.length + ')', () => { toast(addToPlaylist(p, t.key) ? 'Добавлено в «' + p.name + '»' : 'Уже есть в «' + p.name + '»'); }, '', 'list']),
   ]);
 }
 async function createPlaylist() {
@@ -1520,7 +1556,7 @@ function renderFull(force) {
       pane === 'q' ? queueView() : pane === 'ly' ? lyricsView(t) : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
         h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
-        ibtn('ban', () => { if (isBannedTrack(t.key)) { unbanTrack(t.key); toast('Трек вернулся в миксы'); renderFull(true); } else sheet(t.a + ' — ' + t.t, banItems(t)); }, 'fp-sh' + (isBanned(t) ? ' acc' : ''), 24, 'Не нравится'),
+        ibtn('ban', () => { if (isBannedTrack(t.key)) { unbanTrack(t.key); toast('Трек вернулся в миксы'); renderFull(true); } else sheet(t, banItems(t)); }, 'fp-sh' + (isBanned(t) ? ' acc' : ''), 24, 'Не нравится'),
         ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + t.a), 'fp-sh', 24, 'Поделиться'),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
@@ -1551,8 +1587,8 @@ function sleepMenu() {
   const l = sleepLeft();
   const set = (m, txt) => () => { setSleep(m); toast(txt); };
   sheet(l > 0 ? 'Таймер сна: осталось ' + Math.ceil(l / 60000) + ' мин' : l === -1 ? 'Таймер сна: в конце трека' : 'Таймер сна', [
-    ...[15, 30, 45, 60, 90].map((m) => [m + ' минут', set(m, 'Пауза через ' + m + ' мин')]),
-    ['В конце трека', set(-1, 'Пауза в конце этого трека')],
+    ...[15, 30, 45, 60, 90].map((m) => [m + ' минут', set(m, 'Пауза через ' + m + ' мин'), '', 'timer']),
+    ['В конце трека', set(-1, 'Пауза в конце этого трека'), '', 'disc'],
     l !== 0 ? ['Выключить таймер', set(0, 'Таймер сна выключен'), 'danger'] : null,
   ]);
 }
