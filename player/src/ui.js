@@ -1499,6 +1499,8 @@ function renderFull(force) {
   if (!t) return closeFull();
   const el = $('full');
   if (force || el.dataset.k !== t.key || el.dataset.q !== pane) {
+    // очередь перерисовывается целиком (перетащили, убрали трек) — прокрутку сохраняем, иначе список прыгает наверх
+    const oq = pane === 'q' && el.dataset.q === 'q' ? el.querySelector('.queue') : null, qTop = oq ? oq.scrollTop : 0;
     el.dataset.k = t.key; el.dataset.q = pane;
     const range = h('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0 });
     range.addEventListener('pointerdown', () => { seeking = true; });
@@ -1525,6 +1527,7 @@ function renderFull(force) {
         ibtn('next', () => next(), '', 38, 'Вперёд'),
         h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)),
       canVolume() ? volBox('fp-vol') : null);
+    if (qTop) { const nq = el.querySelector('.queue'); if (nq) nq.scrollTop = qTop; }
   }
   sleepIcon();
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
