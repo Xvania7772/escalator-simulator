@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612100805';
+<script>window.APP_VER = '202612100811';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -59,7 +59,7 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .inp { width: 100%; padding: 10px 12px; border-radius: 12px; border: 0; background: var(--card); outline: none; margin: 6px 0; -webkit-appearance: none; }
 .inp.big { padding: 12px 14px; font-size: 16px; }
 .inp.small { width: 70px; display: inline-block; }
-.sticky { position: sticky; top: 0; background: var(--bg); padding: 10px 0 4px; z-index: 2; }
+.sticky { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 10px 16px 4px; background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
 
 .cov { position: relative; flex: none; border-radius: 6px; background-size: cover !important; background-position: center !important; display: flex; align-items: center; justify-content: center; overflow: hidden; color: rgba(255,255,255,.9); font-weight: 700; }
 .cov.has span { display: none; }
@@ -146,7 +146,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .cov.mosaic > .cov.mq { width: 100%; height: 100%; border-radius: 0; font-size: 12px; box-shadow: none; }
 .chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }
-.flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 10px; background: var(--bg); }
+.flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 10px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
 .flt-bar .flt-count { width: 100%; }
 .flt-open { margin: 4px 0 8px; }
 .chip.on { background: var(--acc); color: var(--acc-fg); }
@@ -160,7 +160,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .mini-in .mid { flex: 1; min-width: 0; }
 .mini-in .tt { font-size: 14px; }
 .mini-bar { height: 2px; background: rgba(127,127,127,.3); margin: 0 8px; } #miniFill { height: 2px; background: var(--fg); width: 0; }
-#tabs { display: flex; padding: 4px 0 calc(var(--sb) + 2px); background: var(--bg); border-top: 0.5px solid var(--sep); margin-top: 6px; }
+#tabs { display: flex; padding: 4px 0 calc(var(--sb) + 2px); background: color-mix(in srgb, var(--bg) 82%, transparent); border-top: 0.5px solid var(--sep); margin-top: 6px; }
 #tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; color: var(--mut); padding: 4px 0; }
 #tabs button.on { color: var(--fg); }
 
@@ -178,6 +178,21 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 #full.cc::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.05) 0%, rgba(0,0,0,.2) 45%, rgba(0,0,0,.62) 100%); }
 #full.cc .ib.dim { color: rgba(255,255,255,.55); }
 #full.cc .fp-seek input { accent-color: #fff; }
+/* Фон всего приложения: размытая обложка того, что в фокусе, и свечение её цвета (ставит ambient() в ui.js) */
+@property --a1 { syntax: '<color>'; inherits: true; initial-value: #0b2a4a; }
+@property --a2 { syntax: '<color>'; inherits: true; initial-value: #1d1240; }
+@property --a3 { syntax: '<color>'; inherits: true; initial-value: #07121f; }
+#amb { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--bg);
+  transition: --a1 .8s, --a2 .8s, --a3 .8s; }
+#amb::after { content: ''; position: absolute; inset: 0;
+  background: radial-gradient(130% 55% at 10% -5%, var(--a1) 0%, transparent 70%),
+    radial-gradient(90% 45% at 105% 18%, var(--a2) 0%, transparent 70%),
+    radial-gradient(120% 45% at 50% 108%, var(--a3) 0%, transparent 70%); }
+#amb i { position: absolute; left: -25%; right: -25%; top: -20%; height: 80%; background: center / cover no-repeat;
+  filter: blur(64px) saturate(1.6); opacity: 0; transition: opacity .6s; transform: translateZ(0);
+  -webkit-mask-image: linear-gradient(#000 35%, transparent 95%); mask-image: linear-gradient(#000 35%, transparent 95%); }
+#amb i.on { opacity: var(--ao, .5); }
+#app { z-index: 1; }
 #mini.ct { background: var(--ct); transition: background-color .4s; }
 .lyr-cov { width: 150px; height: 150px; border-radius: 10px; font-size: 50px; box-shadow: 0 10px 30px rgba(0,0,0,.4); margin-bottom: 6px; }
 
@@ -246,6 +261,7 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 </style>
 </head>
 <body>
+<div id="amb"></div>
 <div id="app">
   <div id="views"></div>
   <div id="mini"></div>
@@ -255,6 +271,6 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612100805"></script>
+<script src="player.js?v=202612100811"></script>
 </body>
 </html>

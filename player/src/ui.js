@@ -138,6 +138,7 @@ function render(restore) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
   updateBack();
   markPlaying();
+  ambient();
 }
 function rerender(fromCatalog) {
   const s = top();
@@ -1224,6 +1225,43 @@ function applyTint(t) {
     const m = $('mini');
     m.style.setProperty('--ct', hsl(hu, sa * 0.7, darkUI() ? 0.2 : 0.88));
     m.classList.add('ct');
+  })().catch(() => {});
+  ambient();
+}
+// Фон всего приложения: на странице артиста или альбома — его обложка, иначе — текущая песня.
+// Обложка размыта во весь верх экрана, под ней свечение её оттенка. Без обложки оттенок по имени,
+// без песни — цвета приложения. Смена — плавная, через два слоя.
+let ambKey = null, ambLayer = 0;
+function ambSrc() {
+  const s = top();
+  if (s.v === 'artist') { const a = artistByKey(s.args.an); if (a) return [a.albums[0] || a.tracks.find(hasCover) || null, a.name]; }
+  if (s.v === 'album') { const a = C.albums.get(s.args.key); if (a) return [a, a.artist]; }
+  const t = current();
+  return t ? [t, t.a] : [null, ''];
+}
+function ambient() {
+  const [x, name] = ambSrc();
+  const key = (x && x.key) || name || '';
+  if (key === ambKey) return;
+  ambKey = key;
+  (async () => {
+    const u = x && hasCover(x) ? coverNowUrl(x) || await coverUrl(x) : null;
+    const c = u ? await coverColor(u) : null;
+    if (ambKey !== key) return;
+    const el = $('amb');
+    if (!el) return;
+    let hu = 212, sa = 0.75;
+    if (c) { hu = c[0]; sa = Math.min(0.85, Math.max(0.3, c[1] * 1.25)); } else if (name) { hu = hash(norm(name)) % 360; sa = 0.55; }
+    const dk = darkUI();
+    el.style.setProperty('--a1', hsl(hu, sa, dk ? 0.34 : 0.82));
+    el.style.setProperty('--a2', hsl(hu + 35, sa * 0.9, dk ? 0.24 : 0.88));
+    el.style.setProperty('--a3', hsl(hu - 20, sa * 0.8, dk ? 0.13 : 0.92));
+    el.style.setProperty('--ao', dk ? '.55' : '.35');
+    if (el.children.length < 2) el.replaceChildren(h('i'), h('i'));
+    const [a, b] = ambLayer ? [el.children[1], el.children[0]] : [el.children[0], el.children[1]];
+    b.style.backgroundImage = u ? 'url("' + u + '")' : 'none';
+    b.classList.toggle('on', !!u); a.classList.remove('on');
+    ambLayer ^= 1;
   })().catch(() => {});
 }
 function openFull() { fullOpen = true; $('full').classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
