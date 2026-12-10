@@ -158,6 +158,15 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .fp-meta .fp-sh { color: var(--mut); }
 .queue { flex: 1; overflow-y: auto; margin: 8px -6px; padding: 0 6px; }
 .queue h2 { font-size: 15px; margin: 14px 0 4px; }
+.stc { display: flex; align-items: center; gap: 10px; margin: 18px 0 4px; padding: 14px 16px; border-radius: 14px; background: linear-gradient(120deg, color-mix(in srgb, var(--acc) 30%, var(--bg2, var(--card))), var(--card)); cursor: pointer; }
+.stc .mid { flex: 1; min-width: 0; } .stc .tt { font-weight: 700; font-size: 16px; } .stc .ts { margin-top: 3px; }
+.stn { display: flex; gap: 10px; margin: 16px 0 6px; }
+.stn > div { flex: 1; padding: 14px 10px; border-radius: 14px; background: var(--card); text-align: center; min-width: 0; }
+.stn b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stn span { color: var(--mut); font-size: 12.5px; }
+.rk { position: relative; }
+.rk b { position: absolute; left: 4px; bottom: 2px; min-width: 30px; height: 30px; padding: 0 6px; box-sizing: border-box; border-radius: 15px; background: var(--acc); color: var(--acc-fg); font-size: 16px; line-height: 30px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4px; }
 .lyr { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent 0, #000 9%, #000 85%, transparent 100%); mask-image: linear-gradient(transparent 0, #000 9%, #000 85%, transparent 100%); }
 .lyr::-webkit-scrollbar { display: none; }
 .lyr .ln { font-size: 23px; line-height: 1.28; font-weight: 700; color: color-mix(in srgb, var(--fg) 38%, transparent); padding: 7px 0; cursor: pointer; transition: color .25s, transform .25s; transform-origin: left center; }

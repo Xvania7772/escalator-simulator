@@ -8,6 +8,8 @@ import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, de
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
+import { wrapped } from './mixes.js';
+import { hist, histT, mon, monthKey } from './stats.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
@@ -288,6 +290,28 @@ function memo(key, fn) {
   return sortedMemo.get(k);
 }
 // главная: лента подписок (новое — первым)
+// ---------- итоги ----------
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+function fmtListen(sec) {
+  const m = Math.round(sec / 60);
+  return m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : '');
+}
+// на главной: маленькая карточка «Итоги декабря», когда в месяце уже есть что показать
+function statsCard() {
+  const m = mon[monthKey()];
+  if (!m || m.n < 5) return null;
+  const w = wrapped('m');
+  const top = w.artists[0];
+  return h('div', { class: 'stc', onclick: () => go('stats') },
+    h('div', { class: 'mid' }, h('div', { class: 'tt' }, '🎧 Итоги: ' + MONTHS[new Date().getMonth()]),
+      h('div', { class: 'ts' }, fmtListen(w.sec) + ' · ' + plural(w.plays, 'прослушивание', 'прослушивания', 'прослушиваний') + (top ? ' · чаще всего ' + top[0].name : ''))),
+    h('span', { class: 'more-link' }, '›'));
+}
+function rankTile(a, c, i) {
+  return h('div', { class: 'tile', onclick: () => go('artist', { an: a.an }) },
+    h('div', { class: 'rk' }, cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name), h('b', null, String(i + 1))),
+    h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(c, 'раз', 'раза', 'раз')));
+}
 function followsSection() {
   const feed = followFeed(20);
   const nNew = feed.filter((x) => x.isNew).length;
@@ -341,6 +365,7 @@ const VIEWS = {
       own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
       !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
       lib.follows.length ? followsSection() : null,
+      statsCard(),
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
@@ -412,7 +437,7 @@ const VIEWS = {
       fillList();
       add(body, chips, flt, out);
     }
-    return h('div', { class: 'view' }, header('Медиатека', null, lib.follows.length ? h('button', { class: 'btn', onclick: () => go('follows') }, 'Подписки · ' + lib.follows.length) : null), segs, body);
+    return h('div', { class: 'view' }, header('Медиатека', null, h('div', { class: 'fbtns' }, h('button', { class: 'btn', onclick: () => go('stats') }, 'Итоги'), lib.follows.length ? h('button', { class: 'btn', onclick: () => go('follows') }, 'Подписки · ' + lib.follows.length) : null)), segs, body);
   },
 
   artist({ an }) {
@@ -451,6 +476,54 @@ const VIEWS = {
       rest.length ? section(fresh.length ? 'Раньше' : 'Релизы', h('div', { class: 'grid' }, rest.map((x) => feedTile(x, list)))) : null);
   },
 
+  stats(args, s) {
+    const per = s.per || 'm';
+    const now = new Date();
+    const names = { m: MONTHS[now.getMonth()], pm: MONTHS[(now.getMonth() + 11) % 12], y: String(now.getFullYear()), all: 'всё время' };
+    const segs = h('div', { class: 'seg' }, [['m', 'Месяц'], ['pm', 'Прошлый'], ['y', 'Год'], ['all', 'Всё время']].map(([k, n]) =>
+      h('button', { class: per === k ? 'on' : '', onclick: () => { s.per = k; render(); } }, n)));
+    const w = wrapped(per);
+    const since = w.since ? new Date(w.since * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : '';
+    const sub = 'Минуты и счёт считаются' + (since ? ' с ' + since : ' с первого прослушивания') + (w.devs ? ' · вместе с другими вашими устройствами (' + w.devs + ')' : '');
+    const histLink = h('div', { class: 'kv lk', onclick: () => go('history') }, 'История прослушиваний ›');
+    if (!w.tracks.length) return h('div', { class: 'view' }, header('Итоги'), segs, h('div', { class: 'empty' }, 'За ' + (per === 'all' ? 'всё время' : per === 'y' ? names.y + ' год' : names[per]) + ' пока пусто. Трек считается, когда его слушали дольше 30 секунд.'), histLink);
+    const list = w.tracks.slice(0, 50).map((x) => x[0]);
+    const desc = { type: 'list', title: 'Мой топ: ' + names[per], list };
+    return h('div', { class: 'view' }, header('Итоги', names[per][0].toUpperCase() + names[per].slice(1)), segs,
+      h('div', { class: 'stn' },
+        per === 'all' && !w.sec ? null : h('div', null, h('b', null, String(Math.round(w.sec / 60))), h('span', null, plural(Math.round(w.sec / 60), 'минута', 'минуты', 'минут').replace(/^\d+ /, ''))),
+        h('div', null, h('b', null, String(Math.max(w.plays, per === 'all' ? w.tracks.reduce((a, x) => a + x[1], 0) : 0))), h('span', null, 'прослушиваний')),
+        h('div', null, h('b', null, String(w.artists.length)), h('span', null, 'артистов'))),
+      w.artists.length ? section('Чаще всего', hscroll(w.artists.slice(0, 10).map(([a, c], i) => rankTile(a, c, i)))) : null,
+      section('Топ треков'), playButtons(desc, list), trackList(list, desc, { numbered: true, limit: 50 }),
+      h('div', { class: 'note' }, sub), histLink);
+  },
+  history(args, s) {
+    const n = s.n || 150;
+    const items = [];
+    for (let i = hist.length - 1; i >= 0 && items.length < n; i--) { const t = trackByKey(hist[i]); if (t) items.push([t, histT[i - (hist.length - histT.length)] || 0]); }
+    if (!items.length) return h('div', { class: 'view' }, header('История'), h('div', { class: 'empty' }, 'Здесь появится то, что вы слушали дольше 30 секунд.'));
+    const day = (ts) => {
+      if (!ts) return 'Раньше';
+      const d = new Date(ts * 1000), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+      const diff = Math.floor((t0 - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+      return diff <= 0 ? 'Сегодня' : diff === 1 ? 'Вчера' : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' });
+    };
+    const list = items.map((x) => x[0]);
+    const desc = { type: 'list', title: 'История', list };
+    const box = h('div', { class: 'list' });
+    let last = null;
+    items.forEach(([t, ts]) => {
+      const dl = day(ts);
+      if (dl !== last) { box.append(h('h2', { class: 'hday' }, dl)); last = dl; }
+      const row = trackRow(t, desc);
+      if (ts) { const tm = new Date(ts * 1000); row.querySelector('.dur').textContent = String(tm.getHours()).padStart(2, '0') + ':' + String(tm.getMinutes()).padStart(2, '0'); }
+      box.append(row);
+    });
+    const total = hist.length;
+    return h('div', { class: 'view' }, header('История', plural(Math.min(total, 1500), 'прослушивание', 'прослушивания', 'прослушиваний') + ' · на этом устройстве'),
+      box, items.length < total && n < 1500 ? h('button', { class: 'btn wide', onclick: () => { s.n = n + 150; render(); } }, 'Показать ещё') : null);
+  },
   banned() {
     const arts = lib.ban.a.slice().reverse(), trs = lib.ban.t.slice().reverse();
     if (!arts.length && !trs.length) return h('div', { class: 'view' }, header('Не нравится'), h('div', { class: 'empty' }, 'Здесь пусто. Скрытые треки и артисты не попадают в «Мою волну», миксы и радио.'));

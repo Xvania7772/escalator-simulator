@@ -1,7 +1,7 @@
 import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
-import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
+import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
@@ -861,14 +861,22 @@ export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, 
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
-  if (t) { if (!curCountedPlay) markListened(t.key); markFinished(t.key); curCountedPlay = true; nudge(t, 1); }
+  if (t) { if (!curCountedPlay) markListened(t.key, t.ars || [t.pa]); markFinished(t.key); curCountedPlay = true; nudge(t, 1); }
   if (sleepTrack) { sleepTrack = false; log('таймер сна: трек закончился — пауза'); dropPend(); setPlaying(false); sleepEmit(); emit(); return; }
   log('трек закончился → следующий');
   next(true);
 });
+let lastCT = 0;
+audio.addEventListener('seeking', () => { lastCT = audio.currentTime; });
+audio.addEventListener('loadstart', () => { lastCT = 0; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSec(); });
 audio.addEventListener('timeupdate', () => {
   const t = current();
-  if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key); }
+  if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key, t.ars || [t.pa]); }
+  // минуты для «Итогов»: только то, что реально звучало (перемотка вперёд не считается — шаг больше 5 с)
+  const ct = audio.currentTime;
+  if (!audio.paused && !silent && ct > lastCT) addListenSec(ct - lastCT);
+  lastCT = ct;
   if (sleepAt) sleepCheck();
   posState();
 });

@@ -160,7 +160,7 @@ export function unbanArtist(an) { lib.ban.a = lib.ban.a.filter((x) => x.an !== a
 // Остальные устройства этого же человека прибавляют её к своему профилю: телефон и ПК подстраиваются вместе,
 // а при переезде или переустановке вкус не теряется. Выжимки старше 120 дней удаляются при чтении.
 // У каждого человека своё облако (оно привязано к его Telegram), чужой вкус сюда не попадает.
-export const remoteTaste = { aw: new Map(), v: 0 };
+export const remoteTaste = { aw: new Map(), v: 0, mon: [] }; // mon — итоги по месяцам с других устройств (по одному объекту на устройство)
 const TASTE_MAX_AGE = 120 * 86400;
 function devId() {
   let d = store.get('dev_id');
@@ -176,7 +176,7 @@ export async function loadTaste() {
     const me = 'tst-' + devId();
     const names = (await csKeys()).filter((k) => /^tst-[a-z0-9]+$/.test(k) && k !== me);
     const now = Date.now() / 1000;
-    const aw = new Map();
+    const aw = new Map(), mons = [];
     let n = 0;
     for (const name of names.slice(0, 20)) {
       const s = await cloudRead(name);
@@ -185,14 +185,15 @@ export async function loadTaste() {
       if (!j || !Array.isArray(j.a)) continue;
       if (now - (j.t || 0) > TASTE_MAX_AGE) { await cloudWrite(name, ''); await csDel([name]); continue; }
       for (const [an, w] of j.a) if (typeof an === 'string' && typeof w === 'number') aw.set(an, (aw.get(an) || 0) + w);
+      if (j.m && typeof j.m === 'object') mons.push(j.m);
       n++;
     }
-    remoteTaste.aw = aw; remoteTaste.v++;
+    remoteTaste.aw = aw; remoteTaste.mon = mons; remoteTaste.v++;
     if (n) log('вкус с других устройств: ' + n + ' шт., ' + aw.size + ' артистов');
   } catch (e) { log('вкус из облака: ' + e.message); }
 }
-export async function saveTaste(pairs) {
+export async function saveTaste(pairs, m) {
   if (!CS || !pairs.length) return;
-  try { await cloudWrite('tst-' + devId(), JSON.stringify({ t: Math.floor(Date.now() / 1000), a: pairs })); }
+  try { await cloudWrite('tst-' + devId(), JSON.stringify({ t: Math.floor(Date.now() / 1000), a: pairs, m })); }
   catch (e) { log('вкус в облако: ' + e.message); }
 }

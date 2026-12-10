@@ -2,7 +2,7 @@
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
 import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist } from './cloud.js';
 import { hash, store } from './util.js';
-import { plays, lastPlayed, hist, skips, statsVer } from './stats.js';
+import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
 
 // ---------- профиль вкуса ----------
 let profKey = '', prof = null;
@@ -89,7 +89,37 @@ function pushTaste() {
   tasteSaved = statsVer.v;
   const pairs = [...listenWeights().entries()].filter((x) => Math.abs(x[1]) >= 0.5)
     .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 150).map(([an, w]) => [an, Math.round(w * 10) / 10]);
-  saveTaste(pairs);
+  saveTaste(pairs, monSummary());
+}
+// Итоги этого устройства для других: 13 последних месяцев, в каждом топ-25 треков и топ-15 артистов (~1 КБ на месяц)
+function monSummary() {
+  const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
+  const out = {};
+  for (const k of Object.keys(mon).filter((x) => x[0] !== '_').sort().slice(-13)) out[k] = { s: mon[k].s, n: mon[k].n, t: top(mon[k].t, 25), a: top(mon[k].a, 15) };
+  return out;
+}
+// Итоги за период: 'm' — этот месяц, 'pm' — прошлый, 'y' — этот год, 'all' — всё время.
+// Своё устройство — полностью, другие — по их выжимкам (топ-25 треков в месяц), поэтому чужое в хвосте топа может не попасть.
+export function wrapped(period) {
+  const now = new Date();
+  const cur = monthKey(now), prev = monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1)), yr = String(now.getFullYear());
+  const inP = (k) => period === 'm' ? k === cur : period === 'pm' ? k === prev : period === 'y' ? k.startsWith(yr + '-') : true;
+  const T = new Map(), A = new Map();
+  let s = 0, n = 0, devs = 0;
+  const addM = (m, entries) => { s += m.s || 0; n += m.n || 0; for (const [k, c] of entries(m.t)) T.set(k, (T.get(k) || 0) + c); for (const [k, c] of entries(m.a)) A.set(k, (A.get(k) || 0) + c); };
+  for (const k of Object.keys(mon)) if (k[0] !== '_' && inP(k)) addM(mon[k], (o) => Object.entries(o || {}));
+  for (const dm of remoteTaste.mon || []) {
+    let used = false;
+    for (const k of Object.keys(dm)) if (/^\d{4}-\d{2}$/.test(k) && inP(k)) { used = true; addM(dm[k], (o) => (Array.isArray(o) ? o : [])); }
+    if (used) devs++;
+  }
+  // «всё время»: прослушивания до того, как появились итоги, — из счётчика дослушанного
+  if (period === 'all') for (const [k, c] of Object.entries(plays)) if ((T.get(k) || 0) < c) T.set(k, c);
+  const tracks = [...T.entries()].map(([k, c]) => [C.byKey.get(k), c]).filter((x) => x[0]).sort((a, b) => b[1] - a[1]);
+  let arts;
+  if (period === 'all') { const AA = new Map(); for (const [t, c] of tracks) for (const a of t.ars || [t.pa]) AA.set(a, (AA.get(a) || 0) + c); for (const [a, c] of A) if ((AA.get(a) || 0) < c) AA.set(a, c); arts = AA; } else arts = A;
+  const artists = [...arts.entries()].map(([an, c]) => [artistByKey(an), c]).filter((x) => x[0]).sort((a, b) => b[1] - a[1]);
+  return { sec: s, plays: n, tracks, artists, devs, since: mon._s || 0 };
 }
 export function startTasteSync() {
   loadTaste();

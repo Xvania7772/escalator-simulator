@@ -5,7 +5,35 @@ export const hist = store.json(ukey('hist'), []);        // последние �
 export const skips = store.json(ukey('skips'), {});      // ключ -> сколько раз пропущен в первые 30 с
 export const plays = store.json(ukey('plays'), {});      // ключ -> сколько раз дослушан до конца
 export const lastPlayed = store.json(ukey('lastp'), {}); // ключ -> когда последний раз играл (unix, с)
+export const histT = store.json(ukey('histT'), []);     // когда (unix, с) — по тем же местам, что hist (у старых записей нет)
+// Итоги по месяцам: {'2026-12': {s: секунд слушали, n: прослушиваний, t: {ключ трека: раз}, a: {артист: раз}}, _s: с какого времени считаем}
+export const mon = store.json(ukey('mon'), {});
 export const statsVer = { v: 0 };
+const MON_KEEP = 24, MON_T = 300, MON_A = 150;  // ≤ 24 месяца, в месяце ≤ 300 треков и 150 артистов (~10 КБ на месяц)
+export const monthKey = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+function trim(o, max) {
+  const ks = Object.keys(o);
+  if (ks.length <= max + max / 5) return;
+  ks.sort((x, y) => o[y] - o[x]).slice(max).forEach((k) => delete o[k]);
+}
+function monPrune() {
+  const ms = Object.keys(mon).filter((k) => k[0] !== '_').sort();
+  while (ms.length > MON_KEEP) delete mon[ms.shift()];
+  for (const k of ms) { trim(mon[k].t, MON_T); trim(mon[k].a, MON_A); }
+}
+const monNow = () => { const k = monthKey(); if (!mon._s) mon._s = Math.floor(Date.now() / 1000); return mon[k] || (mon[k] = { s: 0, n: 0, t: {}, a: {} }); };
+// секунды слушания копятся в памяти и пишутся вместе с остальным (или раз в минуту музыки)
+let secAcc = 0;
+export function addListenSec(sec) {
+  if (!(sec > 0 && sec < 5)) return;
+  secAcc += sec;
+  if (secAcc >= 60) flushSec();
+}
+export function flushSec() {
+  if (secAcc < 1) return;
+  monNow().s += Math.round(secAcc); secAcc = 0;
+  store.setJson(ukey('mon'), mon);
+}
 
 // localStorage маленький (~5 МБ): помним только последние 5000 треков, иначе он переполнится и всё перестанет сохраняться
 const KEEP = 5000;
@@ -23,10 +51,20 @@ function prune() {
 }
 export function saveStats() {
   if (hist.length > 1500) hist.splice(0, hist.length - 1500);
+  if (histT.length > hist.length) histT.splice(0, histT.length - hist.length);
   prune();
   store.setJson(ukey('hist'), hist); store.setJson(ukey('skips'), skips); store.setJson(ukey('plays'), plays); store.setJson(ukey('lastp'), lastPlayed);
+  monPrune(); if (secAcc >= 1) { monNow().s += Math.round(secAcc); secAcc = 0; } store.setJson(ukey('histT'), histT); store.setJson(ukey('mon'), mon);
   statsVer.v++;
 }
-export function markListened(key) { hist.push(key); lastPlayed[key] = Math.floor(Date.now() / 1000); saveStats(); }
+export function markListened(key, artists) {
+  const now = Math.floor(Date.now() / 1000);
+  // у старых записей истории нет времени — выравниваем, чтобы histT[i] относилось к hist[i]
+  while (histT.length < hist.length) histT.unshift(0);
+  hist.push(key); histT.push(now); lastPlayed[key] = now;
+  const m = monNow(); m.n++; m.t[key] = (m.t[key] || 0) + 1;
+  for (const a of artists || []) m.a[a] = (m.a[a] || 0) + 1;
+  saveStats();
+}
 export function markFinished(key) { plays[key] = (plays[key] || 0) + 1; lastPlayed[key] = Math.floor(Date.now() / 1000); saveStats(); }
 export function markSkipped(key) { skips[key] = (skips[key] || 0) + 1; saveStats(); }
