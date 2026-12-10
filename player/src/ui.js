@@ -14,7 +14,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -1489,8 +1489,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
     const fb = fullOpen && $('fpVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
   }
-  else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime + 10); }
-  else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(audio.currentTime - 10); }
+  else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() + 10); }
+  else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() - 10); }
 });
 
 // ---------- мини-плеер и полный плеер ----------
@@ -1666,7 +1666,7 @@ function lyricsView(t) {
     if (lyr !== st || !box.isConnected) return;
     if (v.s && v.s.length) {
       st.lines = v.s;
-      st.els = v.s.map(([sec, txt], i) => h('div', { class: 'ln' + (txt ? '' : ' gap'), onclick: () => { haptic('light'); seek(sec); st.touched = 0; lyrTick(true); } }, txt || '♪'));
+      st.els = v.s.map(([sec, txt], i) => h('div', { class: 'ln' + (txt ? '' : ' gap'), onclick: () => { haptic('light'); seek(sec); if (audio.paused && !P.loading) toggle(); st.touched = 0; lyrTick(true); } }, txt || '♪'));
       fill(box, h('div', { class: 'lyr-pad' }), st.els, h('div', { class: 'lyr-pad' }), foot());
       lyrTick(true);
     } else if (v.p) fill(box, h('div', { class: 'lyr-plain' }, v.p), h('div', { class: 'lyr-note' }, 'Текст без разметки по времени — листайте сами'), foot());
@@ -1682,7 +1682,7 @@ function lyricsView(t) {
 function lyrTick(force) {
   const st = lyr;
   if (!st || !st.lines || !fullOpen || pane !== 'ly' || !st.box.isConnected) return;
-  const i = lineAt(st.lines, audio.currentTime + 0.25);
+  const i = lineAt(st.lines, posNow() + 0.25);
   if (i === st.on && !force) return;
   if (st.els[st.on]) st.els[st.on].classList.remove('on');
   st.on = i;
@@ -1703,10 +1703,10 @@ function tick() {
   const t = current();
   const d = audio.duration || (t ? t.d : 0);
   const f = $('miniFill');
-  if (f) f.style.width = (d ? (audio.currentTime / d) * 100 : 0) + '%';
+  if (f) f.style.width = (d ? (posNow() / d) * 100 : 0) + '%';
   if (fullOpen && !seeking && $('seek')) {
-    $('seek').value = d ? Math.round((audio.currentTime / d) * 1000) : 0;
-    $('tCur').textContent = fmtDur(audio.currentTime);
+    $('seek').value = d ? Math.round((posNow() / d) * 1000) : 0;
+    $('tCur').textContent = fmtDur(posNow());
     $('tDur').textContent = fmtDur(d);
   }
   lyrTick();

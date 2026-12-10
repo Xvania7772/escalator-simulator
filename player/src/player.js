@@ -867,7 +867,18 @@ const volL = new Set();
 export function onVolume(f) { volL.add(f); return () => volL.delete(f); }
 function emitVol() { volNow = Math.sqrt(audio.volume); volL.forEach((f) => f(volNow)); }
 if (canVolume()) { audio.volume = getVolume() ** 2; volNow = getVolume(); }
-export function seek(sec) { if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, sec)); }
+// iOS не грузит файл до первого ▶: длительности ещё нет, и перемотка (по тексту, полосой) раньше молча
+// ничего не делала. Теперь позиция запоминается и ставится, как только файл откроется (или при запуске)
+export function seek(sec) {
+  const t = current(), d = audio.duration || (t && t.d) || 0;
+  sec = Math.max(0, d ? Math.min(d - 0.5, sec) : sec);
+  if (audio.duration && audio.readyState >= 1) { audio.currentTime = sec; return; }
+  pendingSeek = sec;
+  if (audio.src) audio.addEventListener('loadedmetadata', () => { try { if (pendingSeek && current() === t) audio.currentTime = pendingSeek; } catch (e) {} }, { once: true });
+  persist(); emitProgress();
+}
+// где сейчас трек: до загрузки файла — запомненная позиция
+export const posNow = () => (audio.readyState >= 1 ? audio.currentTime : pendingSeek || audio.currentTime || 0);
 
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
