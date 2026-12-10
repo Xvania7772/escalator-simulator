@@ -480,7 +480,13 @@ async function findSvc() {
   savePeer('k', peers.k);
   log('каталог канала: «' + SVC_TITLE + '» ' + (peers.k ? 'найден' : 'НЕ найден'));
 }
-export async function catalogFiles() {
+// список файлов нужен и каталогу, и копиям (bk:) почти одновременно — один запрос на минуту
+let filesP = null, filesT = 0;
+export function catalogFiles() {
+  if (!filesP || Date.now() - filesT > 60000) { filesT = Date.now(); filesP = catalogFilesNow(); filesP.catch(() => { filesP = null; }); }
+  return filesP;
+}
+async function catalogFilesNow() {
   if (!peers.k) await findSvc();
   if (!peers.k) return null;
   const out = [];
@@ -705,8 +711,15 @@ export function revive(why) {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (!client || !hiddenAt || Date.now() - hiddenAt < 20000) return;
-  withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), 5000, 'пинг').catch(() => revive('после возврата в приложение'));
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  if (!client || away < 20000) return;
+  // после долгого фона iOS почти всегда уже убил сокеты: пинг с ожиданием 5 с только оттягивал
+  // переподключение (лог: вернулись в 220 с, переподключились в 227 с). Долго не было — сразу заново,
+  // иначе короткий пинг: обычный ответ Telegram — доли секунды
+  // но если в фоне музыка качалась (ответы были только что) — связь живая, её не рвём
+  const quiet = Date.now() - Math.max(0, ...lastOk.values()) > 60000;
+  if (away > 120000 && quiet) { revive('после ' + Math.round(away / 60000) + ' мин в фоне'); return; }
+  withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), 2500, 'пинг').catch(() => revive('после возврата в приложение'));
 });
 // Связь может умереть молча и при открытом приложении: тогда нажатие ▶ ждало 15 с таймаута на каждом куске.
 // Поэтому: перед загрузкой, если с дата-центром файла давно не было ответа, — короткий пинг (4 с);

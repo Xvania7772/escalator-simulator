@@ -195,6 +195,7 @@ async function syncChannelIndex() {
   try { files = await B.catalogFiles(); } catch (e) { log('каталог канала: ' + (e.errorMessage || e.message)); return !!cidx; }
   if (!files) return hasC(); // нет канала «Vinyl · каталог» — индексатор ещё не запускался
   const pick = (k) => files.filter((f) => f.kind === k && f.v === 2).sort((a, b) => b.id - a.id)[0] || null;
+  const had = hasC(); // каталог уже был — свежие файлы обычно delta с десятками треков, пересборка не срочная
   const fresh = [];
   for (const [src, pre] of IDX) {
     // каналы независимы: нет файлов одного — второй всё равно обновляется
@@ -226,7 +227,7 @@ async function syncChannelIndex() {
   }
   if (fresh.some(([, src]) => src === 'a')) await dropOldChannelPages('a', srcTop('a:'));
   C.status.stage = '';
-  if (dirty) await rebuild();
+  if (dirty) { if (had) rebuildLater(); else await rebuild(); }
   return hasC();
 }
 // раньше телефон сам листал канал и хранил страницы — с готовым каталогом они не нужны (кроме самого нового)
@@ -375,7 +376,9 @@ async function syncNewOnly(src, pre) {
 // новые посты уже на диске и попадут в первую сборку)
 let lateT = null, touchedAt = 0;
 const T_START = Date.now();
-if (typeof document !== 'undefined') for (const ev of ['pointerdown', 'touchstart', 'scroll', 'keydown']) document.addEventListener(ev, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
+// возврат в приложение — тоже «трогают»: сразу после него идут переподключение и ▶, пересборка им мешала
+// (лог: пересборка началась через 0.1 с после возврата и шла 7 с вместо 3)
+if (typeof document !== 'undefined') for (const ev of ['pointerdown', 'touchstart', 'scroll', 'keydown', 'visibilitychange']) document.addEventListener(ev, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
 function rebuildLater() {
   if (lateT || building) return;
   const tick = () => {
