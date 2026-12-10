@@ -29,6 +29,7 @@ const I = {
   dl: 'M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z',
   vol: 'M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
   mute: 'M3 9v6h4l5 5V4L7 9zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z',
+  share: 'M12 2.6l4.7 4.7-1.4 1.4L13 6.4V15h-2V6.4L8.7 8.7 7.3 7.3zM5 10h4v2H7v8h10v-8h-2v-2h4v12H5z',
   moon: 'M14.6 3.1A9 9 0 1 0 20.9 16 7.5 7.5 0 0 1 14.6 3.1z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
@@ -1060,6 +1061,7 @@ function renderFull(force) {
       showQueue ? queueView() : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
         h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
+        ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + t.a), 'fp-sh', 24, 'Поделиться'),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
         h('div', { class: 'fp-times' }, h('span', { id: 'tCur' }, '0:00'), h('span', { id: 'tDur' }, fmtDur(t.d)))),

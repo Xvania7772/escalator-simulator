@@ -85,8 +85,16 @@ window.alert = (m) => log('alert: ' + m);
   await local;
   startTasteSync();
   // открыли по ссылке «поделиться» (трек, альбом, артист)
-  { const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param; if (sp && /^(t|al|ar)_/.test(sp)) openShared(sp); }
-  if (isMock && /[?&]share=([^&]+)/.test(location.search)) openShared(decodeURIComponent(RegExp.$1));
+  // Параметр берём из данных Telegram, а если их нет — из адреса (tgWebAppStartParam) или ?share=.
+  // В лог — что пришло: иначе не понять, дошла ли ссылка до плеера (если плеер уже был открыт,
+  // Telegram его просто показывает, не перезапуская, — и параметр не приходит)
+  {
+    const q = (k) => { try { return new URLSearchParams(location.search).get(k) || new URLSearchParams(location.hash.slice(1)).get(k); } catch (e) { return null; } };
+    const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || q('tgWebAppStartParam') || q('share') || '';
+    const kind = /^(t|al|ar)_/.test(sp) ? sp.split('_')[0] : '';
+    log('запуск: ' + (kind ? 'по ссылке «поделиться» (' + kind + ')' : sp ? 'с параметром (не «поделиться»)' : 'без параметра'));
+    if (kind) openShared(sp);
+  }
   setTimeout(covCheck, 8000);
   restore();
   try {

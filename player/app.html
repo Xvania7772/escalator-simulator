@@ -152,7 +152,10 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 #full.open { transform: none; }
 .fp-top { display: flex; align-items: center; gap: 8px; }
 .fp-ctx { flex: 1; text-align: center; min-width: 0; } .fp-ctx b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fp-cov { width: min(100%, 46vh); aspect-ratio: 1; height: auto; margin: auto; border-radius: 10px; font-size: 110px; box-shadow: 0 16px 40px rgba(0,0,0,.4); }
+/* обложка — по высоте окна: в невысоком окне (компьютер) она уменьшается, а не прилипает к верхней строке */
+.fp-top { margin-bottom: 14px; }
+.fp-cov { width: min(100%, 46vh, calc(100vh - var(--st) - var(--sb) - 360px)); min-width: 140px; aspect-ratio: 1; height: auto; margin: auto; border-radius: 10px; font-size: 110px; box-shadow: 0 16px 40px rgba(0,0,0,.4); flex: none; }
+.fp-meta .fp-sh { color: var(--mut); }
 .queue { flex: 1; overflow-y: auto; margin: 8px -6px; padding: 0 6px; }
 .queue h2 { font-size: 15px; margin: 14px 0 4px; }
 .fp-meta { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
