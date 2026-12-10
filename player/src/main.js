@@ -23,7 +23,7 @@ if (tg) {
   } catch (e) {}
 }
 // выравнивание громкости убрано — его данные больше не нужны
-try { localStorage.removeItem('rg'); localStorage.removeItem('loud'); localStorage.removeItem('artrep'); } catch (e) {}
+try { localStorage.removeItem('rg'); localStorage.removeItem('loud'); localStorage.removeItem('artrep'); localStorage.removeItem('level'); } catch (e) {}
 window.addEventListener('error', (e) => log('JS-ошибка: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => log('Promise-ошибка: ' + ((e.reason && (e.reason.errorMessage || e.reason.message)) || e.reason)));
 

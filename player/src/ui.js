@@ -895,7 +895,7 @@ const VIEWS = {
 function soundSection() {
   const ap = h('input', { type: 'checkbox', onchange: (e) => store.set(ukey('autoplay'), e.target.checked ? '1' : '0') });
   ap.checked = autoplayOn();
-  const lv = h('input', { type: 'checkbox', onchange: (e) => { store.set('level', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Включено — со следующего трека' : 'Выключено — со следующего трека'); } });
+  const lv = h('input', { type: 'checkbox', onchange: (e) => { store.set('level2', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Включено — со следующего трека' : 'Выключено — со следующего трека'); } });
   lv.checked = levelOn();
   const cl = h('input', { type: 'checkbox', onchange: (e) => carLyrSet(e.target.checked) });
   cl.checked = carLyrOn();
