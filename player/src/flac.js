@@ -430,6 +430,20 @@ export function measure(b, end, info, runs = 40) {
   return m.result();
 }
 
+// один кусок для замера (вырезан из любого места файла): с ближайшего кадра ~1,6 с звука
+export function measureRun(m, b, info) {
+  let fr = syncFrame(b, 0, b.length, info);
+  if (!fr) return;
+  m.cut();
+  m.add(chBuf, fr.h.bs, true);
+  for (let got = 0, run = 1.6 * info.rate; got < run;) {
+    try { fr = decodeFrame(b, fr.end, b.length, info); } catch (e) { break; }
+    if (!fr) break;
+    m.add(chBuf, fr.h.bs, false);
+    got += fr.h.bs;
+  }
+}
+
 export const TARGET = -16; // LUFS: как Apple Music
 // усиление в дБ для трека: тихие поднимаем, но не выше, чем позволяет пик (иначе — искажения)
 export function gainFor(lufs, peak) {

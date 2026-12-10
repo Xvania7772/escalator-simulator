@@ -39,7 +39,7 @@ function worker(n) {
 
 // Задание на один трек. onOut(buf, len, fin) — готовые байты (растущий буфер, как у загрузки).
 // done — Promise с итоговыми байтами (Uint8Array) или null, если не вышло (тогда играем как есть).
-export function levelJob(key, title, size, onOut, onFail, cur) {
+export function levelJob(key, title, size, onOut, onFail, cur, blob) {
   if (!levelOn()) return null;
   // огромный файл (hi-res) — ещё одна его копия в памяти iPhone не по силам, играем как есть
   if (size > MAX_BYTES) { log('громкость «' + title + '»: файл ' + Math.round(size / 1048576) + ' МБ — слишком большой, играю как есть'); return null; }
@@ -65,13 +65,13 @@ export function levelJob(key, title, size, onOut, onFail, cur) {
       remember(key, m.lufs, m.peak);
       const sec = ((performance.now() - t0) / 1000).toFixed(1);
       log('громкость «' + title + '»: ' + m.lufs.toFixed(1) + ' LUFS → поправка ' + (m.gain > 0 ? '+' : '') + m.gain.toFixed(1) + ' дБ' +
-        (kn ? '' : m.first != null ? ' (по началу было ' + m.first.toFixed(1) + ')' : '') + (m.clip ? ', срезано ' + m.clip + ' сэмплов' : '') + ' — ' + sec + ' с');
+        (kn ? '' : m.pre != null ? ' (заранее по всему файлу ' + m.pre.toFixed(1) + ')' : m.first != null ? ' (по началу было ' + m.first.toFixed(1) + ')' : '') + (m.clip ? ', срезано ' + m.clip + ' сэмплов' : '') + ' — ' + sec + ' с');
       doneRes(obuf.subarray(0, olen));
     }
     onOut(obuf, olen, m.fin);
   };
   jobs.set(id, j);
-  W.postMessage({ op: 'open', id, known: kn, size });
+  W.postMessage({ op: 'open', id, known: kn, size, blob: kn ? null : blob || null });
   j.feed = (b, end, fin) => {
     if (j.failed || finished) return;
     if (end > sent || fin) {

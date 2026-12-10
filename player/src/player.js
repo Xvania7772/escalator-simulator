@@ -309,7 +309,7 @@ function fmtName(mime, b) {
   return (mime || '?').replace(/^audio\//, '');
 }
 function entry(t, isCurrent, noLevel) {
-  if (cache.has(t.key)) return cache.get(t.key);
+  if (cache.has(t.key)) { const e = cache.get(t.key); if (isCurrent && e.promote) e.promote(); return e; }
   const ctl = { cancelled: false, prefixBytes: 2 * 1048576 };
   let preRes;
   const pre = new Promise((r) => { preRes = r; });
@@ -321,19 +321,28 @@ function entry(t, isCurrent, noLevel) {
   // С выравниванием громкости поток получает уже исправленные байты из фонового потока.
   const toSink = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
   let lv, raw = null;
-  const mkLevel = (size) => {
+  const mkLevel = (size, blob) => {
     lv = levelJob(t.key, t.t, size, (b, end, fin) => { if (!ent.dl && current() === t) { P.progress = Math.min(1, end / size); P.lvl = !fin; emitProgress(); } toSink(b, end, fin); },
-      (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); }, isCurrent);
+      (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); }, isCurrent, blob);
     ent.lv = lv;
   };
+  // Громкость по ходу загрузки (по уже скачанному началу) — только у трека, который ждут сейчас.
+  // Предзагрузка выравнивается, когда скачана целиком: по всему файлу, без поправки посреди песни
+  let progressive = isCurrent;
   ctl.onContig = (b, end, fin) => {
     raw = [b, end, fin];
-    if (lv === undefined) { if (levelling) mkLevel(b.length); else lv = null; }
+    if (lv === undefined) { if (!levelling) lv = null; else if (progressive) mkLevel(b.length); }
     if (lv && !lv.failed) lv.feed(b, end, fin); else toSink(b, end, fin);
+  };
+  // предзагрузка стала текущим треком посреди загрузки — выравниваем уже по ходу, с того, что скачано
+  ent.promote = () => {
+    if (progressive) return;
+    progressive = true;
+    if (lv === undefined && levelling && raw && !raw[2]) { ent.last = null; mkLevel(raw[0].length); if (lv && !lv.failed) lv.feed(raw[0], raw[1], raw[2]); else if (raw) toSink(raw[0], raw[1], raw[2]); }
   };
   // готовый файл: с выравниванием — исправленный (подождём фоновый поток, но не вечно)
   const finalUrl = async (blob, bytes) => {
-    if (lv === undefined && levelling) { mkLevel(bytes ? bytes.length : blob.size); if (lv) await feedAll(lv, blob, bytes); }
+    if (lv === undefined && levelling) { mkLevel(bytes ? bytes.length : blob.size, bytes ? null : blob); if (lv) await feedAll(lv, blob, bytes); }
     if (lv && !lv.failed) {
       // трек, который ждут прямо сейчас, ждёт не дольше LEVEL_WAIT: лучше сыграть как есть, чем молчать.
       // (предзагрузка может стать текущим треком посреди ожидания — поэтому проверяем каждую секунду)
@@ -341,7 +350,7 @@ function entry(t, isCurrent, noLevel) {
       let all = 0, mine = 0, out = TICK;
       while (out === TICK && all < 60 && mine < LEVEL_WAIT) {
         out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
-        all++; if (current() === t) mine++;
+        all++; if (current() === t && !ent.patient) mine++; // patient — трек готовят заранее, его ещё никто не ждёт
       }
       if (out && out !== TICK) return URL.createObjectURL(new Blob([out], { type: 'audio/flac' }));
       if (!lv.failed) { log('громкость «' + t.t + '»: не успела за ' + all + ' с — играю как есть'); lv.cancel(); }
@@ -526,6 +535,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   const noLevel = !willStream && !document.hidden;
   if (levelOn() && noLevel && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
   const ent = entry(t, true, noLevel);
+  // нажали ▶, пока трек из прошлого запуска ещё выравнивался заранее: не ждём — этот раз как есть
+  if (ent.patient) { ent.patient = false; if (!ent.done && ent.lv && !ent.lv.failed) { log('громкость «' + t.t + '»: ещё не готова — этот раз как есть'); ent.lv.cancel(); } }
   if (willStream && !ent.done) ent.ctl.headFirst = true; // сначала начало файла — поток заиграет раньше
   busy.loading = !ent.done;
   let url, partial = false, st = null;
@@ -1071,7 +1082,10 @@ export async function warmRestored() {
   if (!t || audio.src || P.loading || isGone(t.key)) return;
   if (!off.isCached(t.key) && store.get('prefetch') === '0') return;
   const t0 = performance.now();
-  const ent = entry(t, false, true); // не «текущий»: качается скромно, без быстрого старта
+  // не «текущий»: качается скромно, без быстрого старта. Громкость выравнивается заранее (раньше этот
+  // трек всегда играл как есть — первый трек после запуска был громче остальных)
+  const ent = entry(t, false);
+  if (!ent.done) ent.patient = true;
   let url;
   try { url = await ent.p; } catch (e) { return; }
   if (current() !== t || audio.src || P.loading || !ent.done) return;
