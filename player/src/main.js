@@ -1,8 +1,9 @@
 import { tg, log, sleep, store, UID, fsOn, ukey } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
-import { setPlayerBackend, restore, warmRestored, recent } from './player.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
+import { setPlayerBackend, restore, warmRestored, recent, audio } from './player.js';
+import { startRemoteLog } from './rlog.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
@@ -49,6 +50,10 @@ const backend = {
   indexerStatus: async () => { await ready; return impl.indexerStatus(); },
   familyList: async () => { await ready; return impl.familyList(); },
   familyRevoke: async (x) => { await ready; return impl.familyRevoke(x); },
+  logPost: async (x) => { await ready; return impl.logPost(x); },
+  logRead: async (n) => { await ready; return impl.logRead(n); },
+  logPrune: async () => { await ready; return impl.logPrune(); },
+  isOwner: () => ownerNow(),
 };
 setBackend(backend);
 setPlayerBackend(backend);
@@ -136,6 +141,7 @@ window.alert = (m) => log('alert: ' + m);
     toast('Не удалось подключиться к Telegram');
     return;
   }
+  startRemoteLog(backend, () => !audio.paused);
   await sync();
   // новое у подписок — сказать один раз за запуск (лента — на главной и в «Подписках»)
   const tellFollows = () => {

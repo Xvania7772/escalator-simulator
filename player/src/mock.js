@@ -98,6 +98,11 @@ export async function cover(src, id) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
 export function logout() {}
+// логи семьи: в тесте — в памяти страницы
+const mlog = window.__mockLog = [];
+export async function logPost(text) { await sleep(50); if (window.__mockLogFail) throw new Error('нет связи'); mlog.push({ date: Math.floor(Date.now() / 1000), text }); }
+export async function logRead() { await sleep(100); return mlog.slice().reverse(); }
+export async function logPrune() {}
 // тест: window.__mockIdx = [{id, kind, v, top, nA, bytes}] — файлы каталога; сам файл берётся по адресу __idx/<id>
 export async function catalogFiles() { return window.__mockIdx || null; }
 export async function catalogDownload(id, onProgress) {

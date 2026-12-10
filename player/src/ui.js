@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
+import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
@@ -853,8 +854,12 @@ const VIEWS = {
       h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
       h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
       h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.')));
+    const rl = h('input', { type: 'checkbox', onchange: (e) => store.set('rlog', e.target.checked ? '1' : '0') });
+    rl.checked = remoteLogOn();
     const logSec = section('Лог', logEl,
+      h('label', { class: 'kv' }, rl, own ? ' Сохранять мой лог в «Логи семьи»' : ' Отправлять лог владельцу', h('div', { class: 'sub' }, 'Чтобы можно было понять, что пошло не так. Хранится 14 дней в закрытом канале плеера.')),
       h('div', { class: 'pbtns' },
+        own ? h('button', { class: 'btn pri', onclick: () => familyLogs() }, 'Логи семьи') : null,
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
         own ? h('button', { class: 'btn', onclick: () => { try { artistReport(); toast('Отчёт об артистах — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Отчёт об артистах') : null,
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится код от владельца.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
@@ -984,6 +989,33 @@ function showKey(code) {
       } }, 'Скопировать ключ'),
       h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
   $('modal').classList.add('open');
+}
+
+// Логи семьи: запуски плееров всех родственников, новые сверху; ⚠ — был сбой или обрыв
+async function familyLogs() {
+  const md = h('div', { class: 'md' }, h('h2', null, 'Логи семьи'), h('div', { class: 'sub' }, 'Загружаю…'));
+  const close = h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Закрыть');
+  $('modal').replaceChildren(md); $('modal').classList.add('open');
+  let runs;
+  try { await flushNow(); runs = groupLogs(await backend.logRead(400)); }
+  catch (e) { md.replaceChildren(h('h2', null, 'Логи семьи'), h('div', { class: 'sub' }, 'Не загрузились: ' + (e.errorMessage || e.message)), close); return; }
+  const when = (t) => new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const list = () => md.replaceChildren(h('h2', null, 'Логи семьи'),
+    h('div', { class: 'sub' }, runs.length ? 'Запуски плеера за 14 дней. ⚠ — был сбой или плеер оборвался.' : 'Пока пусто: логи появятся, когда родственники откроют новую версию плеера.'),
+    h('div', { class: 'list loglist' }, runs.map((r) => h('div', { class: 'row', onclick: () => one(r) },
+      h('div', { class: 'mid' }, h('div', { class: 'tt' }, (r.warn ? '⚠ ' : '') + r.who + (r.cut ? ' — оборвавшийся запуск' : '')),
+        h('div', { class: 'ts' }, when(r.from) + (r.to - r.from > 60 ? ' – ' + when(r.to) : '') + ' · ' + r.plat + ' · v' + r.ver))))),
+    close);
+  const one = (r) => {
+    const pre = h('pre', { class: 'log' }, r.text);
+    const all = r.who + ' · v' + r.ver + ' · ' + r.plat + ' · ' + when(r.from) + '\n' + r.text;
+    md.replaceChildren(h('h2', null, (r.warn ? '⚠ ' : '') + r.who), h('div', { class: 'sub' }, when(r.from) + ' · v' + r.ver), pre,
+      h('div', { class: 'opts' },
+        h('button', { class: 'btn wide pri', onclick: async () => { toast((await copyText(all)) ? 'Лог скопирован' : 'Не удалось скопировать'); } }, 'Скопировать'),
+        h('button', { class: 'btn wide', onclick: list }, 'Назад')));
+    pre.scrollTop = pre.scrollHeight;
+  };
+  list();
 }
 
 function familySection() {

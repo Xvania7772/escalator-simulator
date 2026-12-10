@@ -42,6 +42,23 @@ LAZY.b = { name: 'копия каналов', find: async () => {
   for (const d of await withTimeout(client.getDialogs({}), 30000, 'диалоги')) if (d.isChannel && d.title === COPY_TITLE) return d.inputEntity || await client.getInputEntity(d.entity);
   throw new Error('канал «' + COPY_TITLE + '» не найден');
 } };
+// логи всех плееров семьи: закрытый канал твинка. Нет — создаёт первый плеер, которому есть что отправить
+const LOG_TITLE = 'Vinyl · логи';
+async function logChannels() {
+  const out = [];
+  for (const d of await withTimeout(client.getDialogs({}), 30000, 'диалоги')) if (d.isChannel && d.title === LOG_TITLE) out.push(d);
+  // создали двое одновременно — пишем в самый старый, читаем из всех
+  return out.sort((a, b) => Number(a.id) - Number(b.id));
+}
+LAZY.l = { name: 'канал логов', find: async () => {
+  const have = await logChannels();
+  if (have.length) return have[0].inputEntity || await client.getInputEntity(have[0].entity);
+  const r = await withTimeout(client.invoke(new Api.channels.CreateChannel({ title: LOG_TITLE, about: 'Логи плееров семьи. Удаляются через 14 дней.', broadcast: true })), 20000, 'канал логов');
+  const c = (r.chats || [])[0];
+  if (!c) throw new Error('канал логов не создался');
+  log('канал логов создан');
+  return new Api.InputPeerChannel({ channelId: c.id, accessHash: c.accessHash });
+} };
 const lazyP = {};
 function lazyPeer(src) {
   if (peers[src]) return Promise.resolve(peers[src]);
@@ -935,6 +952,45 @@ export async function sendToMe(src, id, caption) {
   return who;
 }
 
+// ---------- логи семьи ----------
+const rid = () => BigInt(Date.now()) * BigInt(1000000) + BigInt(Math.floor(Math.random() * 1000000));
+export async function logPost(text) {
+  let peer = await lazyPeer('l');
+  // без разбора разметки: в логе бывают * _ [ ]
+  const send = () => withTimeout(client.invoke(new Api.messages.SendMessage({ peer, message: text, randomId: rid(), noWebpage: true, silent: true })), 20000, 'лог');
+  try { await send(); }
+  catch (e) { if (!badPeer(e)) throw e; forgetPeer('l'); peer = await lazyPeer('l'); await send(); }
+}
+// последние сообщения всех каналов логов: [{date, text}]
+export async function logRead(limit = 300) {
+  const out = [];
+  for (const d of await logChannels()) {
+    let off = 0;
+    while (out.length < limit) {
+      const page = await withTimeout(client.getMessages(d.entity, { limit: 100, offsetId: off }), 20000, 'логи');
+      for (const m of page) if (m && m.message) out.push({ date: m.date, text: m.message });
+      if (page.length < 100) break;
+      off = page[page.length - 1].id;
+    }
+  }
+  return out;
+}
+// старше days дней — удаляем (делает плеер владельца)
+export async function logPrune(days = 14) {
+  const cut = Math.floor(Date.now() / 1000) - days * 86400;
+  let n = 0;
+  for (const d of await logChannels()) {
+    for (let i = 0; i < 10; i++) {
+      const page = await withTimeout(client.getMessages(d.entity, { limit: 100, offsetDate: cut }), 20000, 'логи');
+      const ids = page.filter((m) => m && m.date < cut && m.className === 'Message').map((m) => m.id);
+      if (!ids.length) break;
+      await withTimeout(client.invoke(new Api.channels.DeleteMessages({ channel: d.inputEntity || d.entity, id: ids })), 20000, 'логи');
+      n += ids.length;
+    }
+  }
+  if (n) log('логи семьи: удалено старых сообщений ' + n);
+}
+
 function pickSize(sizes) {
   const ok = (sizes || []).filter((s) => s.className === 'PhotoSize' || s.className === 'PhotoSizeProgressive');
   for (const t of ['m', 'x', 'y', 's']) { const s = ok.find((z) => z.type === t); if (s) return s; }
@@ -967,6 +1023,6 @@ export async function cover(src, id, kind) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
-  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
+  store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_l'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

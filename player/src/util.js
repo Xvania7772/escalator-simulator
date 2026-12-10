@@ -5,14 +5,20 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------- лог ----------
 const t0 = performance.now();
 const lines = [];
-let logEl = null;
+let logEl = null, logN = 0, logHook = null; // logN — сколько строк записано за запуск (для отправки владельцу)
 export function log(m) {
   const s = ((performance.now() - t0) / 1000).toFixed(1).padStart(6) + ' с' + (document.hidden ? ' [фон]' : '      ') + ' ' + m;
-  lines.push(s);
+  lines.push(s); logN++;
   if (lines.length > 600) lines.splice(0, 100);
+  if (logHook) try { logHook(m); } catch (e) {}
   sessSoon();
   if (logEl) { logEl.textContent = logText(); logEl.scrollTop = logEl.scrollHeight; }
 }
+// строки лога после n-й (сколько их уже отправлено); skipped — сколько вытеснено, пока не отправили
+export function logSince(n) { const first = logN - lines.length, from = Math.max(n, first); return { lines: lines.slice(from - first), n: logN, skipped: from - n }; }
+export function onLog(f) { logHook = f; }
+// лог оборвавшегося прошлого запуска (пусто, если тот запуск закончился нормально)
+export const prevCut = () => prevLog;
 export function attachLog(el) { logEl = el; el.textContent = logText(); }
 export function logText() { return (prevLog ? '--- лог прошлого запуска (оборвался) ---\n' + prevLog + '\n--- текущий запуск ---\n' : '') + lines.join('\n'); }
 
