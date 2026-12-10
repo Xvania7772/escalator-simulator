@@ -260,6 +260,15 @@ export function addToQueue(t) {
   if (P.qi < 0) { P.qi = 0; playAt(0); }
   prefetch(); emit();
 }
+// перетащили в очереди: трек становится «вашим» (manual), если лёг среди добавленных вами
+export function moveInQueue(i, j) {
+  if (i <= P.qi || j <= P.qi || i >= P.queue.length || j >= P.queue.length || i === j) return;
+  const x = P.queue.splice(i, 1)[0];
+  P.queue.splice(j, 0, x);
+  const prev = P.queue[j - 1], nx = P.queue[j + 1];
+  x.manual = !!((j - 1 > P.qi && prev && prev.manual) || (nx && nx.manual));
+  prefetch(); emit();
+}
 export function removeFromQueue(i) {
   if (i <= P.qi || i >= P.queue.length) return;
   P.queue.splice(i, 1);

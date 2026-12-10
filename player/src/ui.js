@@ -13,7 +13,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -39,6 +39,7 @@ const I = {
   moon: 'M14.6 3.1A9 9 0 1 0 20.9 16 7.5 7.5 0 0 1 14.6 3.1z',
   ban: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 1 1 0-16zM7 11h10v2H7z',
   lyr: 'M3 5h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm15-8h4v2.5h-2V16a3 3 0 1 1-2-2.8z',
+  grip: 'M4 7h16v2H4zm0 4h16v2H4zm0 4h16v2H4z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
 function icon(name, size = 24, cls = '') {
@@ -51,6 +52,59 @@ function icon(name, size = 24, cls = '') {
   return s;
 }
 const ibtn = (name, onclick, cls = '', size = 24, label = '') => h('button', { class: 'ib ' + cls, onclick, 'aria-label': label || name }, icon(name, size));
+
+// Перетаскивание строк за «≡» (плейлист, очередь). Строки — .row с ручкой .grip внутри box.
+// Ручка не даёт прокручивать страницу (touch-action: none), у краёв экрана список сам едет.
+// onMove(откуда, куда) — индексы среди строк с ручкой; после него экран перерисовывается.
+function dragRows(box, onMove) {
+  box.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('.grip');
+    if (!g || !box.contains(g)) return;
+    e.preventDefault(); e.stopPropagation();
+    const rows = [...box.querySelectorAll('.row')].filter((r) => r.querySelector('.grip'));
+    const row = g.closest('.row'), from = rows.indexOf(row);
+    if (from < 0) return;
+    const sc = (() => { for (let el = box; el; el = el.parentElement) { const o = getComputedStyle(el).overflowY; if ((o === 'auto' || o === 'scroll') && el.scrollHeight > el.clientHeight) return el; } return viewsEl; })();
+    const b0 = box.getBoundingClientRect();
+    const tops = rows.map((r) => r.getBoundingClientRect().top - b0.top);
+    const hgt = rows.map((r) => r.offsetHeight);
+    const y0 = e.clientY - b0.top;
+    let y = y0, to = from, raf = 0, cy = e.clientY;
+    try { g.setPointerCapture(e.pointerId); } catch (er) {}
+    row.classList.add('drag'); haptic('light');
+    const place = () => {
+      const by = box.getBoundingClientRect().top;
+      y = cy - by;
+      const dy = y - y0;
+      row.style.transform = 'translateY(' + dy + 'px)';
+      const mid = tops[from] + hgt[from] / 2 + dy;
+      let t = from;
+      while (t < rows.length - 1 && mid > tops[t + 1] + hgt[t + 1] / 2) t++;
+      while (t > 0 && mid < tops[t - 1] + hgt[t - 1] / 2) t--;
+      if (t !== to) { to = t; haptic('light'); }
+      rows.forEach((r, i) => { if (r === row) return; const sh = from < to && i > from && i <= to ? -hgt[from] : from > to && i >= to && i < from ? hgt[from] : 0; r.style.transform = sh ? 'translateY(' + sh + 'px)' : ''; });
+    };
+    const edge = () => {
+      const r = sc.getBoundingClientRect(), z = 56;
+      const v = cy < r.top + z ? -Math.ceil((r.top + z - cy) / 6) : cy > r.bottom - z ? Math.ceil((cy - r.bottom + z) / 6) : 0;
+      if (v) { sc.scrollTop += v; place(); }
+      raf = requestAnimationFrame(edge);
+    };
+    raf = requestAnimationFrame(edge);
+    const mv = (ev) => { if (ev.pointerId !== e.pointerId) return; ev.preventDefault(); cy = ev.clientY; place(); };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      rows.forEach((r) => { r.style.transform = ''; }); row.classList.remove('drag');
+      if (to !== from) onMove(from, to);
+    };
+    // слушаем всё окно: захват указателя на ручке в WebView срабатывает не всегда
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+  return box;
+}
+const gripEl = () => h('div', { class: 'grip', 'aria-label': 'Перетащить', onclick: (e) => e.stopPropagation() }, icon('grip', 22));
 
 // ---------- обложки ----------
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => {
@@ -209,7 +263,7 @@ function playButtons(desc, list) {
     h('span', { class: 'sub' }, plural(list.length, 'трек', 'трека', 'треков') + ' · ' + fmtDur(list.reduce((s, t) => s + t.d, 0))));
 }
 
-function trackRow(t, desc, { num, onMore } = {}) {
+function trackRow(t, desc, { num, onMore, grip } = {}) {
   const sub = [t.a];
   if (t.al && desc.type !== 'album') sub.push(t.al.title);
   return h('div', { class: isGone(t.key) ? 'row gone' : 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
@@ -218,8 +272,9 @@ function trackRow(t, desc, { num, onMore } = {}) {
       h('div', { class: 'tt' }, t.t),
       // метка «канал» — в начале строки: в конце длинная подпись её обрезала (оставался серый прямоугольник)
       h('div', { class: 'ts' }, t.src !== 'g' && ownerNow() ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
-    h('div', { class: 'dur' }, fmtDur(t.d)),
-    ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'));
+    grip ? null : h('div', { class: 'dur' }, fmtDur(t.d)),
+    ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'),
+    grip ? gripEl() : null);
 }
 function trackList(tracks, desc, opts = {}) {
   const box = h('div', { class: 'list' });
@@ -228,7 +283,7 @@ function trackList(tracks, desc, opts = {}) {
   const more = h('button', { class: 'btn wide', onclick: () => add() }, 'Показать ещё');
   function add() {
     const part = tracks.slice(shown, shown + step);
-    part.forEach((t, i) => box.insertBefore(trackRow(t, desc, { num: opts.numbered ? shown + i + 1 : null, onMore: opts.onMore }), more));
+    part.forEach((t, i) => box.insertBefore(trackRow(t, desc, { num: opts.numbered ? shown + i + 1 : null, onMore: opts.onMore, grip: !!opts.reorder }), more));
     shown += part.length;
     if (shown >= tracks.length) more.remove();
     markPlaying();
@@ -236,6 +291,7 @@ function trackList(tracks, desc, opts = {}) {
   box.appendChild(more);
   add();
   if (!tracks.length) box.appendChild(h('div', { class: 'empty' }, opts.empty || 'Пусто'));
+  if (opts.reorder) dragRows(box, opts.reorder);
   return box;
 }
 function albumTile(a) {
@@ -624,8 +680,16 @@ const VIEWS = {
       extra = ibtn('more', () => playlistMenu(p), '', 26, 'Меню плейлиста');
       onMore = (t, d) => trackMenu(t, d, p);
     }
+    const reorder = desc.type === 'playlist' && list.length > 1 ? (from, to) => {
+      const p = lib.playlists.find((z) => z.id === desc.id);
+      if (!p) return;
+      const keys = list.map((t) => t.key);
+      keys.splice(to, 0, keys.splice(from, 1)[0]);
+      p.tracks = keys.concat(p.tracks.filter((k) => !keys.includes(k)));
+      saveLib(); rerender(false);
+    } : null;
     return h('div', { class: 'view' }, header(desc.title, null, extra), playButtons(desc, list),
-      trackList(list, desc, { onMore, empty: desc.type === 'playlist' ? 'Добавляйте треки через ⋯ → «В плейлист»' : 'Пусто' }));
+      trackList(list, desc, { onMore, reorder, limit: reorder ? 1000 : undefined, empty: desc.type === 'playlist' ? 'Добавляйте треки через ⋯ → «В плейлист»' : 'Пусто' }));
   },
 
   filter() {
@@ -1386,7 +1450,8 @@ function queueView() {
     if (j === man) box.append(h('h2', null, 'Далее' + (P.ctx ? ': ' + (P.ctx.title || '') : '') + (P.shuffle ? ' (перемешка)' : '')));
     box.append(trackRowQ(x.t, i));
   });
-  return box;
+  // строки «далее» — с ручкой; индексы строк с ручкой = P.qi+1+номер
+  return dragRows(box, (from, to) => { moveInQueue(P.qi + 1 + from, P.qi + 1 + to); renderFull(true); });
 }
 // ---------- текст песни ----------
 // Синхронный текст: звучащая строка подсвечена и сама уезжает в середину; нажатие на строку — перемотка к ней.
@@ -1434,7 +1499,8 @@ function lyrTick(force) {
 function trackRowQ(t, i, isNow) {
   return h('div', { class: 'row' + (isNow ? ' on' : ''), onclick: () => { if (!isNow) playAt(i); } }, cover(t, 'sm'),
     h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
-    isNow ? null : ibtn('x', (e) => { e.stopPropagation(); removeFromQueue(i); renderFull(true); }, 'more', 20, 'Убрать'));
+    isNow ? null : ibtn('x', (e) => { e.stopPropagation(); removeFromQueue(i); renderFull(true); }, 'more', 20, 'Убрать'),
+    isNow ? null : gripEl());
 }
 function tick() {
   const t = current();
