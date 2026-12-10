@@ -145,6 +145,9 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .gcard b { position: relative; z-index: 1; display: block; font-size: 17px; line-height: 1.2; max-width: 70%; word-break: break-word; text-shadow: 0 1px 6px rgba(0,0,0,.25); }
 .gcard .gc { position: absolute; right: -14px; bottom: -6px; width: 72px; height: 72px; border-radius: 6px; transform: rotate(25deg); box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 24px; }
 .cov.mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 0; padding: 0; background: var(--card) !important; }
+.cov.wkc::after { content: ''; position: absolute; inset: 0; background: linear-gradient(160deg, color-mix(in srgb, var(--acc) 70%, transparent) 0%, transparent 55%), linear-gradient(0deg, rgba(0,0,0,.35), transparent 45%); pointer-events: none; }
+.wkb { position: absolute; left: 10px; top: 9px; z-index: 1; color: #fff; font-weight: 800; font-size: 17px; line-height: 1.1; text-shadow: 0 1px 6px rgba(0,0,0,.45); text-align: left; }
+.cov.wkc .tplay { z-index: 1; }
 .cov.mosaic > .cov.mq { width: 100%; height: 100%; border-radius: 0; font-size: 12px; box-shadow: none; }
 .chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }

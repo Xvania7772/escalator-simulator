@@ -9,7 +9,7 @@ import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { coverColor, hsl } from './color.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
-import { wrapped } from './mixes.js';
+import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
@@ -276,6 +276,15 @@ const fill = (el, ...kids) => el.replaceChildren(...clean(kids));
 const add = (el, ...kids) => el.append(...clean(kids));
 // пустые плитки на время загрузки каталога
 const ghostTiles = (n = 3) => Array.from({ length: n }, () => h('div', { class: 'tile ghost' }, h('div', { class: 'cov big' }), h('div', { class: 'tt' }, '\u00a0'), h('div', { class: 'ts' }, '\u00a0')));
+// «Открытия недели»: мозаика из обложек подборки и метка недели
+function weeklyTile(list) {
+  const desc = { type: 'weekly', title: 'Открытия недели' };
+  const cv = mosaic(list, 'big', 'Открытия недели');
+  cv.classList.add('wkc');
+  cv.appendChild(h('div', { class: 'wkb' }, 'Открытия', h('br'), 'недели'));
+  cv.appendChild(h('button', { class: 'tplay', 'aria-label': 'Играть', onclick: (e) => { e.stopPropagation(); haptic('medium'); playContext(desc, null, { shuffle: false }); } }, icon('play', 22)));
+  return h('div', { class: 'tile', onclick: () => go('coll', desc) }, cv, h('div', { class: 'tt' }, 'Открытия недели'), h('div', { class: 'ts' }, 'новое для вас · каждый понедельник'));
+}
 function mixTile(m) {
   const desc = { ...m.desc, sub: m.sub };
   const cv = cover(m.coverOf && (m.coverOf.albums ? (m.coverOf.albums[0] || m.coverOf.tracks.find(hasCover)) : m.coverOf) || null, 'big', m.title);
@@ -386,6 +395,7 @@ const VIEWS = {
     const forgot = ready ? forgotten() : [];
     const myArtists = ready ? myTopArtists(15) : [];
     const pop = own ? [] : popularTracks();
+    const wk = (ready && weekly(() => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); })) || [];
     return h('div', { class: 'view' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
       waveCard(own, myArtists, rec),
@@ -393,7 +403,7 @@ const VIEWS = {
         own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
           : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
-      !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
+      !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length || wk.length >= 10 ? section('Миксы для вас', hscroll((wk.length >= 10 ? [weeklyTile(wk)] : []).concat(mixes.map((m) => mixTile(m)))))
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
       own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
       !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
@@ -601,6 +611,11 @@ const VIEWS = {
     if (desc.type === 'likes') list = likedTracks();
     else if (desc.type === 'offline') list = ctxList(desc);
     else if (desc.type === 'topic') { const x = C.topics.find((z) => String(z.id) === String(desc.id)); list = x ? x.tracks : []; }
+    else if (desc.type === 'weekly') {
+      list = weekly() || [];
+      return h('div', { class: 'view' }, header(desc.title, 'Новое для вас: похожие артисты, которых вы ещё не слушали. Обновляется каждый понедельник.'), playButtons(desc, list),
+        trackList(list, desc, { numbered: true, empty: 'Пока не из чего собрать — послушайте несколько артистов до конца или поставьте ♥.' }));
+    }
     else if (desc.type === 'playlist') {
       const p = lib.playlists.find((z) => z.id === desc.id);
       if (!p) return h('div', { class: 'view' }, header('Плейлист удалён'));

@@ -1,7 +1,7 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
-import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist } from './cloud.js';
-import { hash, store } from './util.js';
+import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist, isBanned } from './cloud.js';
+import { hash, store, log } from './util.js';
 import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
 
 // ---------- профиль вкуса ----------
@@ -281,6 +281,66 @@ export function forgotten() {
     if (!recentSet.has(t.key) && (!lp || now - lp > 21 * 86400)) out.push(t);
   }
   return out;
+}
+
+// ---------- «Открытия недели» ----------
+// 30 треков, которых вы ещё не слышали, у артистов, похожих на ваших любимых, но вам незнакомых.
+// По одному треку на артиста. Подборка постоянна всю неделю (с понедельника) — как в Spotify:
+// ключи треков лежат в localStorage `pick:weekly` (30 коротких строк, см. CACHE.md).
+const weekKey = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+let wkMemo = null;
+function computeWeekly(wk) {
+  const p = profile();
+  const heard = new Set(hist);
+  for (const k of Object.keys(plays)) heard.add(k);
+  for (const t of likedTracks()) heard.add(t.key);
+  // знакомые артисты: заметный вес во вкусе или звучали в истории
+  const known = new Set();
+  for (const [an, w] of p.aw) if (w >= 2) known.add(an);
+  for (const k of hist) { const t = C.byKey.get(k); if (t) for (const a of t.ars) known.add(a); }
+  const bad = (an) => known.has(an) || isBannedArtist(an) || p.skipA.has(an);
+  const seeds = [...p.aw.entries()].filter(([an]) => C.artists.has(an)).sort((a, b) => b[1] - a[1]).slice(0, 15).map((x) => x[0]);
+  const sc = new Map();
+  seeds.forEach((an, i) => related(an, 20).forEach((r, j) => {
+    if (!bad(r)) sc.set(r, (sc.get(r) || 0) + (1 - i / 30) / (1 + j * 0.3));
+  }));
+  // мало похожих — добираем незнакомыми артистами ваших жанров
+  if (sc.size < 45) for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!sc.has(t.pa) && !bad(t.pa)) sc.set(t.pa, 0.05);
+  const seed = hash(wk);
+  const jit = (an) => 0.75 + (hash(seed + ':' + an) % 1000) / 2000; // ×0.75…1.25: каждую неделю немного другой состав
+  const cands = [...sc.entries()].map(([an, v]) => [an, v * jit(an)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  const out = [];
+  for (const an of cands) {
+    const a = C.artists.get(an);
+    if (!a) continue;
+    const pool = a.tracks.filter((t) => !heard.has(t.key) && !isBanned(t) && (!t.d || (t.d >= 60 && t.d <= 900)));
+    if (!pool.length) continue;
+    const inAl = pool.filter((t) => t.al);
+    const src = inAl.length ? inAl : pool;
+    out.push(src[hash(wk + an) % src.length]);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+// → список треков, или null пока каталог не готов
+// later — функция: тяжёлый пересчёт (раз в неделю) не делаем во время отрисовки, а чуть позже, потом зовём later()
+let wkTimer = 0;
+export function weekly(later) {
+  const wk = weekKey(), own = ownerNow() ? 1 : 0;
+  if (wkMemo && wkMemo.wk === wk && wkMemo.own === own) return wkMemo.list.filter((t) => !isBanned(t));
+  const s = store.json('pick:weekly', null);
+  if (s && s.wk === wk && s.own === own && s.list.length) {
+    const list = s.list.map((k) => C.byKey.get(k)).filter(Boolean);
+    if (list.length >= s.list.length * 0.8 || C.full) { if (C.full) wkMemo = { wk, own, list }; return list.filter((t) => !isBanned(t)); }
+  }
+  if (!C.full || (!C.genres.size && performance.now() < 20000)) return null; // без жанров «похожие» бедные — ждём их, но не дольше 20 с
+  if (later) { if (!wkTimer) wkTimer = setTimeout(() => { wkTimer = 0; weekly(); later(); }, 1200); return null; }
+  const t0 = performance.now();
+  const list = computeWeekly(wk);
+  log('«Открытия недели»: ' + list.length + ' треков за ' + Math.round(performance.now() - t0) + ' мс');
+  wkMemo = { wk, own, list };
+  if (list.length) store.setJson('pick:weekly', { wk, own, list: list.map((t) => t.key) });
+  return list;
 }
 
 // ---------- что показать на главной ----------

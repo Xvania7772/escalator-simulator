@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks, weekly } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
@@ -64,6 +64,7 @@ export function ctxList(desc) {
     case 'genre': { const g = C.genres.get(desc.id); return g ? g.albums.flatMap((a) => a.tracks) : []; }
     case 'popular': return popularTracks();
     case 'follows': return followTracks();
+    case 'weekly': return weekly() || [];
     case 'filter': {
       // огромный результат (весь канал) — случайные 20 тыс.: выбор следующего трека проходит весь список, на iPhone это заметно
       let l; try { l = filterTracks(JSON.parse(desc.id)); } catch (e) { return []; }
@@ -798,7 +799,7 @@ function go(j) {
   // весь канал — выбранному: докачка текущего и ранее выбранного (нажали «вперёд» несколько раз) — на паузу
   const hold = (e2) => { if (e2 && !e2.done && !e2.ctl.paused) { e2.ctl.paused = true; pend.held.push(e2); } };
   hold(cache.get(current().key));
-  log('экран заблокирован: «' + x.t.t + '» ещё не скачан — пока звучит текущая, качаю его и сразу переключу');
+  log('экран заблокирован: «' + x.t.t + '» ещё не готов (качается или подстраивается громкость) — пока звучит текущая, доделываю и сразу переключу');
   setMeta(x.t, 'загружается…');
   const ent = entry(x.t, true);
   ent.ctl.paused = false;
