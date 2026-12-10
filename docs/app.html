@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>window.APP_VER = '202612100739';
+<script>window.APP_VER = '202612100757';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -116,6 +116,20 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .card.hero { grid-column: 1 / -1; min-height: 84px; background: linear-gradient(120deg, var(--acc), color-mix(in srgb, var(--acc) 40%, #000)); color: #fff; min-height: 72px; }
 .card.hero .card-c { background: rgba(0,0,0,.18); color: #fff; width: 72px; }
 .card.hero b { font-size: 18px; } .card.hero span { color: rgba(255,255,255,.85); font-size: 13px; }
+.wave { position: relative; display: flex; align-items: center; height: 128px; margin: 6px 0 8px; padding: 0 18px; border-radius: 16px; overflow: hidden; cursor: pointer; color: #fff;
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--acc) 85%, #fff) 0%, var(--acc) 35%, color-mix(in srgb, var(--acc) 35%, #2a0b4a) 100%); box-shadow: 0 10px 30px color-mix(in srgb, var(--acc) 30%, transparent); }
+.wave:active { transform: scale(.985); }
+.wave-l { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.wave-l b { display: block; font-size: 22px; letter-spacing: -.3px; white-space: nowrap; }
+.wave-l span { display: block; margin-top: 3px; font-size: 13px; line-height: 1.3; color: rgba(255,255,255,.85); }
+.wave-p { width: 56px; height: 56px; flex: none; border-radius: 50%; background: #fff; color: var(--acc); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(0,0,0,.25); }
+.wave-p svg { margin-left: 3px; }
+.wave-f { position: relative; z-index: 1; width: 128px; height: 100%; flex: none; }
+.wave-f .cov { position: absolute; top: 50%; width: 72px; height: 72px; border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.4); font-size: 26px; }
+.wave-f .wf0 { right: 0; transform: translateY(-50%) rotate(9deg); z-index: 1; }
+.wave-f .wf1 { right: 26px; transform: translateY(-58%) rotate(-3deg); z-index: 2; }
+.wave-f .wf2 { right: 52px; transform: translateY(-44%) rotate(-12deg); z-index: 3; }
+@media (max-width: 360px) { .wave { padding: 0 12px; } .wave-l { gap: 10px; } .wave-l b { font-size: 19px; } .wave-p { width: 46px; height: 46px; } .wave-f { width: 92px; } .wave-f .cov { width: 62px; height: 62px; } .wave-f .wf1 { right: 22px; } .wave-f .wf2 { display: none; } }
 .card.fav .card-c { background: linear-gradient(135deg, #6f4bd8, #b8a9f5); color: #fff; }
 
 .hero-a { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 2px; gap: 6px; }
@@ -150,6 +164,16 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 #full { position: fixed; inset: 0; z-index: 10; background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 28%, var(--bg)) 0%, var(--bg) 60%);
   transform: translateY(100%); transition: transform .28s cubic-bezier(.3,.7,.2,1); display: flex; flex-direction: column; padding: calc(var(--st) + 8px) 22px calc(var(--sb) + 18px); }
 #full.open { transform: none; }
+/* цвет песни: размытая обложка во весь экран + её цвет; текст и кнопки — белые */
+#full { overflow: hidden; }
+#full.cc { --fg: #fff; --mut: rgba(255,255,255,.68); --bg: #111; --card: rgba(255,255,255,.14); color: #fff; background: linear-gradient(180deg, var(--cc) 0%, color-mix(in srgb, var(--cc) 30%, #000) 100%); }
+#full.cc::before { content: ''; position: absolute; inset: -25%; z-index: -1; pointer-events: none; background: var(--cov) center / cover no-repeat; filter: blur(56px) saturate(1.5) brightness(.6); opacity: .85; transform: translateZ(0); }
+#full.cc::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.05) 0%, rgba(0,0,0,.2) 45%, rgba(0,0,0,.62) 100%); }
+#full.cc .ib.dim { color: rgba(255,255,255,.55); }
+#full.cc .fp-seek input { accent-color: #fff; }
+#mini.ct { background: var(--ct); transition: background-color .4s; }
+.lyr-cov { width: 150px; height: 150px; border-radius: 10px; font-size: 50px; box-shadow: 0 10px 30px rgba(0,0,0,.4); margin-bottom: 6px; }
+
 .fp-top { display: flex; align-items: center; gap: 8px; }
 .fp-ctx { flex: 1; text-align: center; min-width: 0; } .fp-ctx b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* обложка — по высоте окна: в невысоком окне (компьютер) она уменьшается, а не прилипает к верхней строке */
@@ -224,6 +248,6 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612100739"></script>
+<script src="player.js?v=202612100757"></script>
 </body>
 </html>

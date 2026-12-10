@@ -7,6 +7,7 @@ import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtis
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
+import { coverColor, hsl } from './color.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { wrapped } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
@@ -312,6 +313,21 @@ function rankTile(a, c, i) {
     h('div', { class: 'rk' }, cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name), h('b', null, String(i + 1))),
     h('div', { class: 'tt c' }, a.name), h('div', { class: 'ts c' }, plural(c, 'раз', 'раза', 'раз')));
 }
+// ---------- главная: приветствие и «Моя волна» ----------
+function greet() {
+  const hr = new Date().getHours();
+  return hr < 5 ? 'Доброй ночи' : hr < 12 ? 'Доброе утро' : hr < 18 ? 'Добрый день' : 'Добрый вечер';
+}
+// крупная карточка: слева кнопка и подпись, справа веер из обложек ваших артистов (или недавнего)
+function waveCard(own, arts, rec) {
+  const pics = [];
+  for (const a of arts) { const x = a.albums.find(hasCover) || a.tracks.find(hasCover); if (x) pics.push(x); if (pics.length >= 3) break; }
+  for (const t of rec) { if (pics.length >= 3) break; if (hasCover(t) && !pics.includes(t.al || t)) pics.push(t.al && hasCover(t.al) ? t.al : t); }
+  return h('div', { class: 'wave', onclick: () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); } },
+    h('div', { class: 'wave-l' }, h('div', { class: 'wave-p' }, icon('play', 30)),
+      h('div', null, h('b', null, 'Моя волна'), h('span', null, own ? 'ваше и немного нового' : 'под ваш вкус', ' · без конца'))),
+    h('div', { class: 'wave-f' }, pics.map((x, i) => cover(x, 'wf' + i))));
+}
 function followsSection() {
   const feed = followFeed(20);
   const nNew = feed.filter((x) => x.isNew).length;
@@ -354,11 +370,11 @@ const VIEWS = {
     const myArtists = ready ? myTopArtists(15) : [];
     const pop = own ? [] : popularTracks();
     return h('div', { class: 'view' },
-      header('Vinyl', C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
+      header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
+      waveCard(own, myArtists, rec),
       h('div', { class: 'cards' },
-        card('Моя волна', own ? 'ваше + немного нового · бесконечно' : 'под ваш вкус · бесконечно', () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); }, 'hero', null, icon('play', 30)),
-        own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24))
-          : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', null, icon('shuffle', 24)),
+        own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
+          : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
       !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length ? section('Миксы для вас', hscroll(mixes.map((m) => mixTile(m))))
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
@@ -1152,6 +1168,7 @@ function renderMini() {
   el.classList.add('show');
   if (el.dataset.k !== t.key) {
     el.dataset.k = t.key;
+    applyTint(t);
     fill(el,
       h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
@@ -1161,6 +1178,26 @@ function renderMini() {
       h('div', { class: 'mini-bar' }, h('div', { id: 'miniFill' })));
   }
   $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', 28));
+}
+// Цвет песни: фон полноэкранного плеера — её обложка, размытая во весь экран и подкрашенная её цветом;
+// мини-плеер — тем же цветом (в светлой теме — светлым оттенком). Без обложки — цвет по имени артиста.
+const darkUI = () => { const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(document.body).backgroundColor); return !m || (+m[1] + +m[2] + +m[3]) / 3 < 128; };
+function applyTint(t) {
+  const key = t.key;
+  (async () => {
+    const u = hasCover(t) ? coverNowUrl(t) || await coverUrl(t) : null;
+    const c = u ? await coverColor(u) : null;
+    const cur = current();
+    if (!cur || cur.key !== key) return;
+    const hu = c ? c[0] : hash(norm(t.a || '?')) % 360, sa = c ? Math.min(0.75, c[1] * 1.15) : 0.45;
+    const f = $('full');
+    f.style.setProperty('--cov', u ? 'url("' + u + '")' : 'none');
+    f.style.setProperty('--cc', hsl(hu, sa, 0.3));
+    f.classList.add('cc');
+    const m = $('mini');
+    m.style.setProperty('--ct', hsl(hu, sa * 0.7, darkUI() ? 0.2 : 0.88));
+    m.classList.add('ct');
+  })().catch(() => {});
 }
 function openFull() { fullOpen = true; $('full').classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
 function closeFull() { if (!fullOpen) return; fullOpen = false; $('full').classList.remove('open'); updateBack(); }
@@ -1257,7 +1294,7 @@ function lyricsView(t) {
       fill(box, h('div', { class: 'lyr-pad' }), st.els, h('div', { class: 'lyr-pad' }), foot());
       lyrTick(true);
     } else if (v.p) fill(box, h('div', { class: 'lyr-plain' }, v.p), h('div', { class: 'lyr-note' }, 'Текст без разметки по времени — листайте сами'), foot());
-    else fill(box, h('div', { class: 'lyr-msg' }, v.i ? '🎼 Инструментал — без слов' : 'Текст этой песни не нашёлся'), foot());
+    else fill(box, h('div', { class: 'lyr-msg' }, cover(t, 'lyr-cov'), v.i ? '🎼 Инструментал — без слов' : 'Текст этой песни не нашёлся'), foot());
   }, (e) => {
     if (lyr !== st || !box.isConnected) return;
     log('текст: не загрузился — ' + (e && e.message));
