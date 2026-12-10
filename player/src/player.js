@@ -748,7 +748,31 @@ function swapToFull(full, preUrl, at) {
   if (preUrl) setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
   log('переключился на полный файл (позиция ' + pos.toFixed(1) + ' с)');
   emit();
+  if (wasPlaying) swapCheck(current(), pos, srcAt, 0);
 }
+// Переход посреди песни — самое хрупкое место в фоне (так зависал звук в машине). Через 5 с проверяем,
+// что звук пошёл; нет — ставим то же место заново, потом — исходный файл из памяти телефона
+function swapCheck(t, pos, at, n) {
+  setTimeout(async () => {
+    if (current() !== t || srcAt !== at || pausedAt > at || P.loading) return;
+    const moved = audio.currentTime - pos;
+    if (!audio.paused && moved > 1) { log('после переключения звук идёт (' + audio.currentTime.toFixed(1) + ' с)'); return; }
+    log('после переключения звук не пошёл (позиция ' + audio.currentTime.toFixed(1) + ' с, ' + (audio.paused ? 'пауза' : 'стоит') + ', готовность ' + audio.readyState + ')' + (n ? ' — беру исходный файл' : ' — ставлю место заново'));
+    if (!n) {
+      try { audio.currentTime = pos + 0.05; } catch (e) {}
+      audio.play().catch((e) => log('play(): ' + e.message));
+      swapCheck(t, pos, at, 1);
+      return;
+    }
+    if (rawFor === t) { log('и с исходным файлом звук не пошёл — жду нажатия'); return; }
+    const b = await off.getBlob(t.key).catch(() => null);
+    if (!b || current() !== t || srcAt !== at) { if (!b) log('исходного файла в памяти нет'); return; }
+    if (rawUrl) URL.revokeObjectURL(rawUrl);
+    rawFor = t; rawUrl = URL.createObjectURL(b);
+    swapToFull(rawUrl, null, pos);
+  }, 5000);
+}
+let rawFor = null, rawUrl = null;
 
 // «Играть» и «пауза» — отдельно (кнопки CarPlay, наушников, экрана блокировки шлют именно их, а не «переключить»).
 // Раньше обе шли через toggle: если песня зависла (телефон считал, что она играет), Play в CarPlay ставил паузу.

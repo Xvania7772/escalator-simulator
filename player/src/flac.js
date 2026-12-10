@@ -47,11 +47,15 @@ export function parseInfo(b, end) {
     if (last) break;
   }
   if (!info) throw new Error('нет STREAMINFO');
-  // новый заголовок: те же блоки, но размеры кадров и MD5 неизвестны (содержимое другое)
+  // новый заголовок: те же блоки, но размеры кадров и MD5 неизвестны (содержимое другое).
+  // Таблица перемотки (SEEKTABLE) — байтовые адреса кадров старого файла; в новом кадры другого размера,
+  // и iPhone по ней прыгал в середину кадра — перемотка и переход с потока на файл посреди песни вешали звук.
+  // Заменяем её пустым блоком той же длины (PADDING): без таблицы плеер ищет место по самим кадрам
   const meta = b.slice(start, o);
   for (let p = 4; p < meta.length;) {
     const type = meta[p] & 0x7f, len = (meta[p + 1] << 16) | (meta[p + 2] << 8) | meta[p + 3];
     if (type === 0) { meta.fill(0, p + 4 + 4, p + 4 + 10); meta.fill(0, p + 4 + 18, p + 4 + 34); }
+    if (type === 3) { meta[p] = (meta[p] & 0x80) | 1; meta.fill(0, p + 4, p + 4 + len); }
     p += 4 + len;
   }
   info.first = o; info.meta = meta;
