@@ -1,11 +1,11 @@
-import { tg, log, sleep, store, UID, fsOn } from './util.js';
+import { tg, log, sleep, store, UID, fsOn, ukey } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner, covCheck } from './catalog.js';
-import { setPlayerBackend, restore } from './player.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
+import { setPlayerBackend, restore, warmRestored, recent } from './player.js';
 import { loadLib } from './cloud.js';
 import { loadOffline } from './offline.js';
-import { startTasteSync, followNewCount, followFeed } from './mixes.js';
+import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
 import { lib } from './cloud.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
@@ -21,7 +21,7 @@ if (tg) {
   } catch (e) {}
 }
 // выравнивание громкости убрано — его данные больше не нужны
-try { localStorage.removeItem('rg'); localStorage.removeItem('loud'); } catch (e) {}
+try { localStorage.removeItem('rg'); localStorage.removeItem('loud'); localStorage.removeItem('artrep'); } catch (e) {}
 window.addEventListener('error', (e) => log('JS-ошибка: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => log('Promise-ошибка: ' + ((e.reason && (e.reason.errorMessage || e.reason.message)) || e.reason)));
 
@@ -72,7 +72,23 @@ window.alert = (m) => log('alert: ' + m);
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
   if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
-  const local = Promise.all([loadLib(), loadLocal(), loadOffline()]);
+  // что положить в снимок для быстрого старта: очередь, недавнее, миксы и артисты главной
+  setSnapKeys(() => {
+    const keys = [];
+    const ps = store.json(ukey('pstate'), null);
+    if (ps && ps.q) keys.push(...ps.q);
+    for (const t of recent(15)) keys.push(t.key);
+    const albumOf = (k) => { const al = k && C.albums.get(k); if (al && al.tracks[0]) keys.push(al.tracks[0].key); };
+    for (const n of ['home', 'genres']) {
+      const p = store.json('pick:' + n, null);
+      if (p && p.list) for (const x of p.list) { const a = x.an && C.artists.get(x.an); if (a && a.tracks[0]) keys.push(a.tracks[0].key); albumOf(x.cov); }
+    }
+    for (const an of myTopArtists(15)) { const a = C.artists.get(an.an || an); if (a && a.tracks[0]) keys.push(a.tracks[0].key); if (a && a.albums[0]) albumOf(a.albums[0].key); }
+    return keys;
+  });
+  const lib0 = loadLib(), off0 = loadOffline();
+  // очередь — сразу по снимку, не дожидаясь всего каталога; последний трек — сразу готовим к игре
+  const local = Promise.all([lib0, loadLocal(() => { off0.then(() => { restore(); warmRestored(); }); }), off0]);
   // Связь с Telegram не ждёт каталога: на iPhone его сборка — секунды (660 тыс. треков), и раньше подключение
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
@@ -96,7 +112,11 @@ window.alert = (m) => log('alert: ' + m);
     if (kind) openShared(sp);
   }
   setTimeout(covCheck, 8000);
-  restore();
+  restore(); // без снимка — здесь; со снимком — пересчитывает контекст очереди по полному каталогу
+  warmRestored();
+  saveSnap();
+  setInterval(saveSnap, 120000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveSnap(); });
   try {
     await conn;
     // владелец группы видит своё «Любимое» из темы группы; остальные — только свои лайки

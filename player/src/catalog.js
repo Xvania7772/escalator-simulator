@@ -26,7 +26,7 @@ export function onCatalog(fn) { listeners.add(fn); }
 function emit() { C.version++; listeners.forEach((f) => { try { f(); } catch (e) { log('ui: ' + e.message); } }); }
 
 const FMT = 2; // формат индекса: проход по истории
-export async function loadLocal() {
+export async function loadLocal(onQuick) {
   if ((await db.get('kv', 'fmt')) !== FMT) {
     await db.clear('pages');
     await db.put('kv', 'fmt', FMT);
@@ -38,9 +38,14 @@ export async function loadLocal() {
   topicList = (await db.get('kv', 'topics')) || [];
   cidx = (await db.get('kv', 'cidx')) || null;
   if (cidx) {
-    await rebuild(); // сначала группа — чтобы было что показать, пока читается каталог канала
+    // сначала группа и снимок (очередь, недавнее, миксы) — чтобы было что показать и что играть,
+    // пока читается и собирается каталог канала (на iPhone это 4–5 с)
+    await injectSnap();
+    await rebuild();
+    if (onQuick) try { onQuick(); } catch (e) { log('ui: ' + e.message); }
     idxLoading = loadIndexFromDisk();
     await idxLoading;
+    dropStubs();
   }
   await rebuild();
   C.full = true; emit();
@@ -73,8 +78,8 @@ async function parseIndex(blob, src) {
       if (nG) dirty = true;
       return;
     }
-    if (r.length === 2) { if (!P.has(r[0])) { P.set(r[0], { id: r[0], cap: r[1], tp: 0 }); nP++; } return; }
-    if (A.has(r[0])) return;
+    if (r.length === 2) { if (!P.has(r[0]) || (stubKeys.size && stubKeys.delete('p' + src + r[0]))) { P.set(r[0], { id: r[0], cap: r[1], tp: 0 }); nP++; } return; }
+    if (A.has(r[0])) { if (stubKeys.size && stubKeys.delete(src + r[0])) fillStub(A.get(r[0]), r); return; }
     // сразу со всеми полями трека: объект не перестраивается при сборке (быстрее и меньше памяти)
     const ai = artInfo(r[1]);
     A.set(r[0], { id: r[0], a: ai.a, t: r[2], d: r[3], s: r[4], tp: 0, th: !!r[5], dt: r[6],
@@ -102,6 +107,68 @@ async function parseIndex(blob, src) {
   row(rest);
   log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
   return head;
+}
+// ---------- снимок для быстрого старта ----------
+// Мини-плеер (что играло), «Недавно играло», миксы на главной ждали, пока прочитается и соберётся весь каталог.
+// Теперь записи этих треков (не больше SNAP_MAX) и фото их альбомов лежат отдельно и кладутся в каталог
+// до чтения файлов канала. Файл канала потом записывает точные данные в те же объекты (их уже держит очередь),
+// а чего в нём не нашлось — убирается.
+const SNAP_MAX = 150;
+const stubKeys = new Set(); // 'c123' — трек из снимка, 'pc120' — фото из снимка; ещё не подтверждены файлом канала
+let snapKeys = null, snapSig = '';
+export function setSnapKeys(fn) { snapKeys = fn; }
+async function injectSnap() {
+  const s = await db.get('kv', 'snap');
+  if (!s || s.v !== 1) return;
+  for (const [src, id, cap] of s.P || []) {
+    const P = raw[src] && raw[src].photo;
+    if (P && !P.has(id)) { P.set(id, { id, cap, tp: 0 }); stubKeys.add('p' + src + id); }
+  }
+  for (const [src, id, a, t, d, sz, th, dt, tn] of s.T || []) {
+    const A = raw[src] && raw[src].audio;
+    if (!A || A.has(id)) continue;
+    const ai = artInfo(a);
+    A.set(id, { id, a: ai.a, t, d, s: sz, tp: 0, th: !!th, dt, key: src + id, src, tn: tn == null ? t.toLowerCase() : tn, _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
+    stubKeys.add(src + id);
+  }
+  if (stubKeys.size) dirty = true;
+}
+function fillStub(o, r) {
+  const ai = artInfo(r[1]);
+  o.a = ai.a; o.t = r[2]; o.d = r[3]; o.s = r[4]; o.th = !!r[5]; o.dt = r[6]; o.tn = r[7] === 0 ? r[2].toLowerCase() : r[7]; o._ft = undefined;
+  o.ai = ai; o.an = ai.an; o.arn = ai.arn; o.ars = ai.ars; o.pa = ai.ars[0];
+  dirty = true;
+}
+function dropStubs() {
+  if (!stubKeys.size) return;
+  for (const k of stubKeys) {
+    if (k[0] === 'p') raw[k[1]].photo.delete(+k.slice(2));
+    else raw[k[0]].audio.delete(+k.slice(1));
+  }
+  log('снимок: ' + stubKeys.size + ' записей нет в каталоге — убраны');
+  stubKeys.clear(); dirty = true;
+}
+export async function saveSnap() {
+  if (!C.full || !snapKeys || !cidx || stubKeys.size) return;
+  let keys;
+  try { keys = snapKeys(); } catch (e) { return; }
+  const T = [], P = [], seenP = new Set(), seen = new Set();
+  for (const k of keys) {
+    if (T.length >= SNAP_MAX) break;
+    const t = C.byKey.get(k);
+    if (!t || t.src === 'g' || seen.has(t)) continue; // группа читается с диска сразу и так
+    seen.add(t);
+    T.push([t.src, t.id, t.a, t.t, t.d, t.s, t.th ? 1 : 0, t.dt, t.tn]);
+    const al = t.al;
+    if (al && al.src === t.src && al.pid && !seenP.has(al.key)) {
+      const p = raw[al.src].photo.get(al.pid);
+      if (p) { seenP.add(al.key); P.push([al.src, p.id, p.cap]); }
+    }
+  }
+  const sig = T.map((x) => x[0] + x[1]).join(',');
+  if (sig === snapSig) return;
+  snapSig = sig;
+  await db.put('kv', 'snap', { v: 1, T, P });
 }
 async function loadIndexFromDisk() {
   try {
@@ -282,7 +349,7 @@ export async function sync() {
       if (Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
     });
     C.status.c = '';
-    if (dirty) await rebuild();
+    if (dirty) { if (hasC()) rebuildLater(); else await rebuild(); }
     log('канал: ' + raw.c.audio.size + ' треков, ' + C.albums.size + ' альбомов (' + Math.round((Date.now() - t0) / 1000) + ' с)');
     await syncNewOnly('a', 'a:');
   } catch (e) {
@@ -300,7 +367,26 @@ async function syncNewOnly(src, pre) {
   if (top > (M.top || 0)) M.top = top;
   M.done = true;
   try { await syncHist(src, null); } catch (e) { log(IDX_NAME[src] + ': новое не дочитано (' + (e.errorMessage || e.message) + ')'); }
-  if (dirty) await rebuild();
+  if (dirty) rebuildLater();
+}
+// Новые посты каналов (обычно десятки треков) не срочные, а полная пересборка каталога — секунды работы
+// телефона: раньше она шла сразу после запуска и тормозила всё остальное (старт трека, прокрутку).
+// Теперь — когда плеер на виду, его полминуты не трогают и трек не грузится (или при следующем запуске:
+// новые посты уже на диске и попадут в первую сборку)
+let lateT = null, touchedAt = 0;
+const T_START = Date.now();
+if (typeof document !== 'undefined') for (const ev of ['pointerdown', 'touchstart', 'scroll', 'keydown']) document.addEventListener(ev, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
+function rebuildLater() {
+  if (lateT || building) return;
+  const tick = () => {
+    lateT = null;
+    if (!dirty || building) return;
+    const now = Date.now();
+    if (document.hidden || busy.loading || now - touchedAt < 30000 || now - T_START < 60000) { lateT = setTimeout(tick, 10000); return; }
+    log('добавляю в каталог новые посты (плеер без дела)');
+    rebuild(true);
+  };
+  lateT = setTimeout(tick, 10000);
 }
 // канал целиком не индексируется — поиск по нему всегда дополняется сервером
 export function channelComplete() { return false; }
@@ -701,15 +787,12 @@ async function rebuildOnce(background) {
   if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов' +
     ' (счёт: ' + ph.join(', ') + ' с; паузы ' + (yMs / 1000).toFixed(1) + ' с, ' + yN + ' раз)');
   emit();
-  // отчёт стоит ~0,7 с на телефоне — только когда изменились плеер или каталог
-  const repKey = (window.APP_VER || '') + ':' + tracks.length;
-  if (!reported && tracks.length - nG > 5000 && store.get('artrep') !== repKey) { reported = true; store.set('artrep', repKey); setTimeout(() => { try { artistReport(); } catch (e) { log('отчёт об артистах: ' + e.message); } }, 8000); }
 }
 
-// ---------- отчёт об артистах каналов (в лог, один раз за запуск) ----------
-// Данных каналов нет нигде, кроме телефона, поэтому что не так с артистами каналов, видно только отсюда
-let reported = false;
-function artistReport() {
+// ---------- отчёт об артистах каналов (в лог — только по кнопке в настройках) ----------
+// Данных каналов нет нигде, кроме телефона, поэтому что не так с артистами каналов, видно только отсюда.
+// Раньше писался сам почти при каждом запуске (число треков менялось) и замирал интерфейс на ~0,4 с
+export function artistReport() {
   const t0 = performance.now();
   const L = [];
   const ex = (arr, n) => [...new Set(arr)].slice(0, n).map((x) => '«' + String(x).slice(0, 70) + '»').join(', ');

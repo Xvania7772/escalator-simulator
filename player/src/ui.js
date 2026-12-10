@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -847,6 +847,7 @@ const VIEWS = {
     const logSec = section('Лог', logEl,
       h('div', { class: 'pbtns' },
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
+        own ? h('button', { class: 'btn', onclick: () => { try { artistReport(); toast('Отчёт об артистах — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Отчёт об артистах') : null,
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится код от владельца.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
     return h('div', { class: 'view' }, header('Настройки'),
       section('Каталог',

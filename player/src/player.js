@@ -883,7 +883,7 @@ audio.addEventListener('loadstart', () => { lastCT = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSec(); });
 audio.addEventListener('timeupdate', () => {
   const t = current();
-  if (t && !curCountedPlay && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key, t.ars || [t.pa]); }
+  if (t && !curCountedPlay && !audio.paused && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key, t.ars || [t.pa]); }
   // минуты для «Итогов»: только то, что реально звучало (перемотка вперёд не считается — шаг больше 5 с)
   const ct = audio.currentTime;
   if (!audio.paused && !silent && ct > lastCT) addListenSec(ct - lastCT);
@@ -897,6 +897,7 @@ for (const ev of ['play', 'pause', 'playing', 'waiting']) audio.addEventListener
   if (ev === 'waiting' && !P.loading && !audio.seeking && audio.currentTime > 0.2) log('звук запнулся: ждёт данных (позиция ' + audio.currentTime.toFixed(1) + ' с' + (P.partial ? ', играет начало файла' : curStream ? ', поток' : '') + ')');
   emit();
   if (ev === 'pause') persist();
+  if (ev === 'playing') pendingSeek = 0; // позиция из прошлого запуска больше не нужна
   if (ev === 'play' || ev === 'pause') aliveMark(!audio.paused);
   if (ev === 'waiting' && document.hidden) onStarve();
   // пока следующий трек качается, для CarPlay мы «играем» (иначе он покажет паузу посреди очереди)
@@ -996,7 +997,7 @@ function persist() {
   const from = Math.max(0, P.qi - 20);
   store.setJson(ukey('pstate'), {
     q: P.queue.slice(from, P.qi + 40).map((x) => x.t.key), qi: P.qi - from,
-    pos: starve && starve.t === current() ? starve.pos : silent ? 0 : (audio.currentTime || 0),
+    pos: starve && starve.t === current() ? starve.pos : silent ? 0 : (audio.currentTime || pendingSeek || 0),
     ctx: P.ctx ? { type: P.ctx.type, id: P.ctx.id, title: P.ctx.title } : null,
   });
 }
@@ -1026,9 +1027,21 @@ function bgToFile(t, ent) {
   }, () => {});
 }
 
+// Восстановление очереди. Первый раз — сразу по снимку каталога (до полной сборки), второй — когда каталог
+// собран целиком: тогда контекст (альбом, артист, микс) пересчитывается по-настоящему
+let early = null;
 export function restore() {
+  if (early && C.full) {
+    const s = early; early = null;
+    if (P.ctx && s.ctx && P.ctx.type === s.ctx.type && P.ctx.id === s.ctx.id && s.ctx.type !== 'search' && s.ctx.type !== 'list') {
+      const r = resolveCtx(s.ctx);
+      if (r.list.length) { P.ctx.list = r.list; P.ctx.parts = r.parts; }
+    }
+    return;
+  }
   const s = store.json(ukey('pstate'), null);
   if (!s || !s.q || !s.q.length || P.queue.length) return;
+  if (!C.full) early = s;
   const q = s.q.map((k) => trackByKey(k)).filter(Boolean);
   if (!q.length) return;
   P.queue = q.map((t) => ({ t, manual: false }));
@@ -1036,6 +1049,39 @@ export function restore() {
   if (s.ctx) { const r = s.ctx.type === 'search' || s.ctx.type === 'list' ? { list: q } : resolveCtx(s.ctx); P.ctx = { ...s.ctx, list: r.list.length ? r.list : q, parts: r.parts }; }
   pendingSeek = s.pos || 0;
   setMeta(current());
+  emit();
+}
+// Звук сразу: трек, который играл в прошлый раз, заранее готовим к игре — файл из памяти телефона (или
+// скачиваем, если его там нет и предзагрузка не выключена) и ставим в плеер на нужную позицию, без play().
+// Тогда ▶ просто продолжает, как после паузы. Раньше по ▶ файл только начинал открываться и перематываться
+// (на iPhone — 1,3–1,5 с тишины даже для трека из памяти)
+export async function warmRestored() {
+  const t = current();
+  if (!t || audio.src || P.loading || isGone(t.key)) return;
+  if (!off.isCached(t.key) && store.get('prefetch') === '0') return;
+  const t0 = performance.now();
+  const ent = entry(t, false, true); // не «текущий»: качается скромно, без быстрого старта
+  let url;
+  try { url = await ent.p; } catch (e) { return; }
+  if (current() !== t || audio.src || P.loading || !ent.done) return;
+  const pos = pendingSeek;
+  audio.disableRemotePlayback = false;
+  audio.src = url;
+  if (pos) {
+    const go = () => { try { if (audio.paused && current() === t) audio.currentTime = pos; } catch (e) {} };
+    if (audio.readyState >= 1) go(); else audio.addEventListener('loadedmetadata', go, { once: true });
+  }
+  log('«' + t.t + '» готов к игре заранее (' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (pos ? ', с ' + pos.toFixed(1) + ' с' : '') + ')');
+  // первый ▶: то, что обычно делает playAt после старта (предзагрузка следующих), и замер в лог
+  let tp = 0;
+  const onPlay = () => { tp = performance.now(); };
+  const onPlaying = () => {
+    audio.removeEventListener('play', onPlay); audio.removeEventListener('playing', onPlaying);
+    if (current() !== t) return;
+    log('играет «' + t.t + '» (был готов заранее' + (tp ? ', запуск звука ' + ((performance.now() - tp) / 1000).toFixed(1) + ' с' : '') + ')');
+    playStartedAt = Date.now(); quietUntil = Date.now() + QUIET_MS; prefetch(); persist();
+  };
+  audio.addEventListener('play', onPlay); audio.addEventListener('playing', onPlaying);
   emit();
 }
 // фоновые загрузки «Скачать альбом» — скромно, в 6 потоков
