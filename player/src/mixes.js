@@ -1,6 +1,6 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
-import { lib, remoteTaste, loadTaste, saveTaste } from './cloud.js';
+import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist } from './cloud.js';
 import { hash, store } from './util.js';
 import { plays, lastPlayed, hist, skips, statsVer } from './stats.js';
 
@@ -61,6 +61,7 @@ function profile() {
 
 // Насколько вам нравится артист — множитель для перемешки в миксах: 0.4 (пропускаете) … 1 (нейтрально) … 2.5 (любимый)
 export function affinity(an) {
+  if (isBannedArtist(an)) return 0;
   const p = profile();
   const w = p.aw.get(an);
   if (w == null) return p.skipA && p.skipA.has(an) ? 0.4 : 1;

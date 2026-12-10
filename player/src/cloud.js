@@ -44,16 +44,18 @@ export const lib = {
   playlists: [],  // {id, name, tracks:[ключи], created}
   follows: [],    // подписки на артистов: {an: ключ артиста, name, at: когда подписались (мс)}
   fseen: {},      // до какого поста (по источникам: c, m, h, a, g) новинки подписок уже видели
+  ban: { t: [], a: [] }, // «Не нравится»: ключи треков и {an, name} артистов — не попадают в миксы, радио и перемешку
 };
 const listeners = new Set();
 export function onLib(fn) { listeners.add(fn); }
 function emit() { listeners.forEach((f) => f()); }
 
-function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists, follows: lib.follows, fseen: lib.fseen }); }
+function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists, follows: lib.follows, fseen: lib.fseen, ban: lib.ban }); }
 function apply(j) {
   if (!j || j.v !== 1) return false;
   lib.likes = j.likes || []; lib.unlikes = j.unlikes || []; lib.playlists = j.playlists || [];
   lib.follows = j.follows || []; lib.fseen = j.fseen || {};
+  lib.ban = { t: (j.ban && j.ban.t) || [], a: (j.ban && j.ban.a) || [] }; banVer++;
   return true;
 }
 
@@ -118,6 +120,39 @@ export function markFollowsSeen(hi) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => cloudWrite('lib', v).catch(() => {}), 800);
 }
+
+// ---------- «Не нравится» ----------
+// Тоже в записи «lib» (облако, у каждого своё). Пределы: BAN_T треков (~15 КБ) и BAN_A артистов —
+// при переполнении забывается самое старое. Что скрыто — видно и возвращается в «Настройки → Не нравится».
+export const BAN_T = 1000, BAN_A = 200;
+let banVer = 0, banSets = null;
+function sets() {
+  if (!banSets || banSets.v !== banVer) banSets = { v: banVer, t: new Set(lib.ban.t), a: new Set(lib.ban.a.map((x) => x.an)) };
+  return banSets;
+}
+export const isBannedArtist = (an) => sets().a.has(an);
+export const isBannedTrack = (key) => sets().t.has(key);
+export function isBanned(t) {
+  if (!t) return false;
+  const s = sets();
+  if (!s.t.size && !s.a.size) return false;
+  if (s.t.has(t.key)) return true;
+  if (!s.a.size) return false;
+  if (t.ars) { for (const a of t.ars) if (s.a.has(a)) return true; return false; }
+  return s.a.has(t.pa) || s.a.has(t.an);
+}
+export function banTrack(key) {
+  if (isBannedTrack(key)) return;
+  lib.ban.t.push(key); if (lib.ban.t.length > BAN_T) lib.ban.t.splice(0, lib.ban.t.length - BAN_T);
+  banVer++; saveLib();
+}
+export function unbanTrack(key) { lib.ban.t = lib.ban.t.filter((k) => k !== key); banVer++; saveLib(); }
+export function banArtist(an, name) {
+  if (isBannedArtist(an)) return;
+  lib.ban.a.push({ an, name }); if (lib.ban.a.length > BAN_A) lib.ban.a.splice(0, lib.ban.a.length - BAN_A);
+  banVer++; saveLib();
+}
+export function unbanArtist(an) { lib.ban.a = lib.ban.a.filter((x) => x.an !== an); banVer++; saveLib(); }
 
 // ---------- вкус с других устройств ----------
 // Каждое устройство (телефон, ПК) раз в несколько минут кладёт в облако Telegram свою выжимку прослушиваний:

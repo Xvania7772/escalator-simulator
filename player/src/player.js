@@ -1,6 +1,6 @@
 import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
-import { lib } from './cloud.js';
+import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks } from './mixes.js';
 import * as off from './offline.js';
@@ -104,6 +104,14 @@ function repickAhead() {
   P.queue = keep.concat(P.queue.slice(P.qi + 2).filter((x) => x.manual));
   ensureAhead();
 }
+// «Не нравится» из интерфейса: из очереди наперёд убираем скрытое (кроме поставленного вручную и того,
+// что уже ждёт переключения), добираем новое; если скрыли то, что играет, — сразу дальше
+export function onBanned(t, isCur) {
+  nudge(t, -2);
+  P.queue = P.queue.filter((x, j) => j <= P.qi || x.manual || (pend && pend.x === x) || !isBanned(x.t));
+  ensureAhead();
+  if (isCur) next(); else emit();
+}
 // ♥ / снять ♥ из интерфейса
 export function feedback(t, liked) {
   nudge(t, liked ? 3 : -1);
@@ -129,6 +137,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
     const cand = [], ws = [];
     let sum = 0;
     for (const t of list) {
+      if (isBanned(t)) continue; // «Не нравится» — никогда, даже если больше нечего
       if (relax === 0 && (recentKeys.has(t.key) || (K > 0 && (t.ars || [t.an]).some((a) => lastArt.includes(a))))) continue;
       if (relax === 1 && veryRecent.has(t.key)) continue;
       if (relax === 2 && t === last && list.length > 1) continue;
@@ -144,7 +153,8 @@ function pick(list, { strict = false, K: Kc } = {}) {
     for (let i = 0; i < cand.length; i++) { r -= ws[i]; if (r <= 0) return cand[i]; }
     return cand[cand.length - 1];
   }
-  return list[Math.floor(Math.random() * list.length)];
+  const ok = list.filter((t) => !isBanned(t));
+  return ok.length ? ok[Math.floor(Math.random() * ok.length)] : null;
 }
 
 // Подборка из частей («ваше», «похожее», «новое»…): часть выбираем по долям.
@@ -751,7 +761,10 @@ export function next(auto = false) {
   if (pend && auto) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) return playAt(k); }
   if (P.repeat === 'one' && auto) { audio.currentTime = 0; audio.play(); return; }
   const base = pendIdx();
-  if (base + 1 < P.queue.length) return go(base + 1);
+  // «Не нравится» в альбоме или плейлисте по порядку — перешагиваем (поставленное вручную играет)
+  let j = base + 1;
+  while (j < P.queue.length - 1 && !P.queue[j].manual && isBanned(P.queue[j].t)) j++;
+  if (j < P.queue.length) return go(j);
   if (P.repeat === 'all' && P.queue.length) return go(0);
   autoContinue();
   if (base + 1 < P.queue.length) return go(base + 1);

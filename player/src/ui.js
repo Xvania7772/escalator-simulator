@@ -3,12 +3,13 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt } from './catalog.js';
+import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
+import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, getVolumeNow, setVolume, toggleMute, onVolume } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -32,6 +33,7 @@ const I = {
   mute: 'M3 9v6h4l5 5V4L7 9zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z',
   share: 'M12 2.6l4.7 4.7-1.4 1.4L13 6.4V15h-2V6.4L8.7 8.7 7.3 7.3zM5 10h4v2H7v8h10v-8h-2v-2h4v12H5z',
   moon: 'M14.6 3.1A9 9 0 1 0 20.9 16 7.5 7.5 0 0 1 14.6 3.1z',
+  ban: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 1 1 0-16zM7 11h10v2H7z',
   lyr: 'M3 5h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm15-8h4v2.5h-2V16a3 3 0 1 1-2-2.8z',
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
 };
@@ -449,6 +451,21 @@ const VIEWS = {
       rest.length ? section(fresh.length ? 'Раньше' : 'Релизы', h('div', { class: 'grid' }, rest.map((x) => feedTile(x, list)))) : null);
   },
 
+  banned() {
+    const arts = lib.ban.a.slice().reverse(), trs = lib.ban.t.slice().reverse();
+    if (!arts.length && !trs.length) return h('div', { class: 'view' }, header('Не нравится'), h('div', { class: 'empty' }, 'Здесь пусто. Скрытые треки и артисты не попадают в «Мою волну», миксы и радио.'));
+    const back = (fn, msg) => (e) => { e.stopPropagation(); fn(); toast(msg); rerender(false); };
+    const arow = (x) => { const a = artistByKey(x.an); return h('div', { class: 'row' }, cover(a ? (a.albums[0] || a.tracks.find(hasCover) || null) : null, 'sm round', x.name),
+      h('div', { class: 'mid', onclick: () => a && go('artist', { an: x.an }) }, h('div', { class: 'tt' }, x.name), h('div', { class: 'ts' }, 'артист')),
+      h('button', { class: 'btn', onclick: back(() => unbanArtist(x.an), x.name + ' — снова в миксах') }, 'Вернуть')); };
+    const trow = (k) => { const t = trackByKey(k); return h('div', { class: 'row' }, cover(t, 'sm'),
+      h('div', { class: 'mid' }, h('div', { class: 'tt' }, t ? t.t : 'нет в каталоге'), h('div', { class: 'ts' }, t ? t.a : '')),
+      h('button', { class: 'btn', onclick: back(() => unbanTrack(k), 'Трек вернулся в миксы') }, 'Вернуть')); };
+    return h('div', { class: 'view' }, header('Не нравится', 'не попадает в «Мою волну», миксы и радио'),
+      arts.length ? section('Артисты', h('div', { class: 'list' }, arts.map(arow))) : null,
+      trs.length ? section('Треки', pager(trs, trow)) : null);
+  },
+
   // Дискография списком, как в Spotify: свои альбомы (новые сверху), потом сборники, где он есть
   discog({ an }) {
     const a = artistByKey(an);
@@ -619,6 +636,9 @@ const VIEWS = {
       section('Экран',
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
         h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
+      section('Не нравится', h('div', { class: 'kv lk', onclick: () => go('banned') }, lib.ban.t.length || lib.ban.a.length
+        ? plural(lib.ban.t.length, 'трек', 'трека', 'треков') + ', ' + plural(lib.ban.a.length, 'артист', 'артиста', 'артистов') + ' — посмотреть и вернуть ›'
+        : 'Пока ничего. В меню трека «🚫 Не нравится» — он и не попадётся в миксах и радио.')),
       familySection(),
       own ? indexerSection() : null,
       own ? logSec : h('details', { class: 'more' }, h('summary', null, 'Дополнительно'), loadSec, h('div', { class: 'pbtns' }, rebuildBtn), logSec),
@@ -889,10 +909,36 @@ function trackMenu(t, desc, playlist) {
     ['В плейлист…', () => choosePlaylist(t)],
     ['⬇️ Скачать файлом', () => sendFile(t)],
     ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + t.a)],
+    ...banItems(t),
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
     ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
     t.al ? ['Альбом: ' + t.al.title, () => go('album', { key: t.al.key })] : null,
   ]);
+}
+// ---------- «Не нравится» ----------
+// Скрытое не попадает в «Мою волну», миксы, радио и перемешку; в альбоме по порядку перешагивается.
+// Сам выбрал — играет. Вернуть: «Настройки → Не нравится».
+function banItems(t) {
+  const ar = artistByKey(t.pa || t.an);
+  return [
+    isBannedTrack(t.key) ? ['Вернуть трек (сейчас «Не нравится»)', () => { unbanTrack(t.key); toast('Трек вернулся в миксы'); }]
+      : ['🚫 Не нравится', () => banT(t)],
+    ar ? (isBannedArtist(ar.an) ? ['Вернуть артиста ' + ar.name, () => { unbanArtist(ar.an); toast(ar.name + ' — снова в миксах'); }]
+      : ['🚫 Не включать ' + ar.name, () => banA(ar, t)]) : null,
+  ];
+}
+function banT(t) {
+  haptic('medium'); banTrack(t.key);
+  toast('Больше не попадётся в миксах и радио');
+  onBanned(t, current() === t);
+  renderFull(true);
+}
+function banA(ar, t) {
+  haptic('medium'); banArtist(ar.an, ar.name);
+  toast(ar.name + ' — больше не в миксах и радио');
+  const c = current();
+  onBanned(t, !!c && isBanned(c));
+  renderFull(true);
 }
 // ---------- поделиться ----------
 // Ссылка t.me/<бот>?startapp=<что>: t_<ключ трека>, al_<ключ альбома>, a_<ключ трека этого артиста>.
@@ -1066,6 +1112,7 @@ function renderFull(force) {
       pane === 'q' ? queueView() : pane === 'ly' ? lyricsView(t) : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
         h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
+        ibtn('ban', () => { if (isBannedTrack(t.key)) { unbanTrack(t.key); toast('Трек вернулся в миксы'); renderFull(true); } else sheet(t.a + ' — ' + t.t, banItems(t)); }, 'fp-sh' + (isBanned(t) ? ' acc' : ''), 24, 'Не нравится'),
         ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + t.a), 'fp-sh', 24, 'Поделиться'),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
