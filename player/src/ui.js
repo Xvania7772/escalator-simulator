@@ -8,6 +8,7 @@ import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, de
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { coverColor, hsl } from './color.js';
+import { PC_MAX, shrink, saveCover, dropCover, coverOf, coverNow } from './plcover.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
@@ -141,6 +142,35 @@ function mosaic(tracks, cls, label) {
   }
   if (pics.length < 4) return cover(pics[0] || null, cls, label);
   return h('div', { class: 'cov mosaic ' + cls }, pics.map((x) => cover(x, 'mq')));
+}
+
+// обложка плейлиста: своё фото, если есть, иначе мозаика из обложек его треков
+function plCover(p, cls) {
+  const own = (u) => h('div', { class: 'cov has ' + cls, style: { backgroundImage: 'url(' + u + ')' } });
+  const u0 = coverNow(p);
+  if (u0) return own(u0);
+  const el = mosaic(p.tracks.map(trackByKey), cls, p.name);
+  if (p.cv) coverOf(p).then((u) => { if (u && el.isConnected) el.replaceWith(own(u)); });
+  return el;
+}
+// выбрать фото для обложки (вызывать прямо из нажатия — иначе iOS не откроет выбор фото)
+function pickCover(p) {
+  if (!p.cv && lib.playlists.filter((x) => x.cv).length >= PC_MAX) { toast('Своих обложек может быть не больше ' + PC_MAX); return; }
+  const inp = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  inp.addEventListener('change', async () => {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (!f) return;
+    try {
+      const d = await shrink(f);
+      await saveCover(p, d);
+      saveLib(); rerender(false);
+      toast('Обложка сохранена');
+      log('обложка плейлиста: ' + Math.round(d.length / 1024) + ' КБ');
+    } catch (e) { toast('Не получилось: ' + e.message); log('обложка плейлиста: ' + e.message); }
+  });
+  document.body.appendChild(inp);
+  inp.click();
 }
 
 // ---------- роутер ----------
@@ -468,7 +498,7 @@ const VIEWS = {
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
       rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
-      lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, mosaic(p.tracks.map(trackByKey), 'big', p.name), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
+      lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, plCover(p, 'big'), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
       myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
   },
@@ -502,7 +532,7 @@ const VIEWS = {
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
         // темы группы — подборки владельца; у родственника только его собственные плейлисты
         ...(ownerNow() ? C.topics : []).filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), null, mosaic(m.tracks, 'sm', m.title))),
-        ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }), null, mosaic(p.tracks.map(trackByKey), 'sm', p.name))));
+        ...lib.playlists.map((p) => listRow(p.name, 'плейлист · ' + plural(p.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'playlist', id: p.id, title: p.name }), null, plCover(p, 'sm'))));
     } else {
       // «Моя музыка» владельца — его группа; у родственника «Моё» — то, что он сам лайкал, слушал и добавлял в плейлисты
       const own = ownerNow();
@@ -662,6 +692,19 @@ const VIEWS = {
       trackList(a.tracks, desc, { numbered: true }));
   },
 
+  // плейлист, которым поделились: послушать или сохранить к себе
+  shpl({ name, keys }) {
+    const list = keys.map((k) => trackByKey(k)).filter(Boolean);
+    const desc = { type: 'list', title: name, list };
+    const mine = lib.playlists.find((p) => p.name === name && p.tracks.length === list.length && p.tracks.every((k, i) => k === list[i].key));
+    return h('div', { class: 'view' }, header(name, 'Вам прислали плейлист · ' + plural(list.length, 'трек', 'трека', 'треков') + (list.length < keys.length ? ' (ещё ' + (keys.length - list.length) + ' нет в каталоге)' : '')),
+      h('div', { class: 'hero-a' }, mosaic(list, 'xl', name)),
+      playButtons(desc, list),
+      h('div', { class: 'fbtns l' }, mine ? h('button', { class: 'btn', onclick: () => go('coll', { type: 'playlist', id: mine.id, title: mine.name }) }, '✓ Уже в медиатеке') :
+        h('button', { class: 'btn', onclick: () => { const p = newPlaylist(name); p.tracks = list.map((t) => t.key); saveLib(); haptic('medium'); toast('Сохранено в медиатеку'); rerender(false); } }, icon('plus', 18), 'Сохранить к себе')),
+      trackList(list, desc, { numbered: true }));
+  },
+
   coll(desc) {
     let list = [], extra = null, onMore = null;
     if (desc.type === 'likes') list = likedTracks();
@@ -688,7 +731,9 @@ const VIEWS = {
       p.tracks = keys.concat(p.tracks.filter((k) => !keys.includes(k)));
       saveLib(); rerender(false);
     } : null;
-    return h('div', { class: 'view' }, header(desc.title, null, extra), playButtons(desc, list),
+    const pl = desc.type === 'playlist' ? lib.playlists.find((z) => z.id === desc.id) : null;
+    const hero = pl ? h('div', { class: 'hero-a pl-hero' }, h('div', { class: 'pl-cv', onclick: () => pickCover(pl) }, plCover(pl, 'xl'), h('span', { class: 'pl-cvb' }, pl.cv ? 'Сменить' : 'Обложка'))) : null;
+    return h('div', { class: 'view' }, header(desc.title, null, extra), hero, playButtons(desc, list),
       trackList(list, desc, { onMore, reorder, limit: reorder ? 1000 : undefined, empty: desc.type === 'playlist' ? 'Добавляйте треки через ⋯ → «В плейлист»' : 'Пусто' }));
   },
 
@@ -1187,6 +1232,15 @@ function share(kind, id, text) {
 }
 // открыли по такой ссылке: ждём, пока каталог прочитается (до 2 минут), и открываем
 export async function openShared(sp) {
+  const pm = /^pl_([A-Za-z0-9_-]+)$/.exec(sp || '');
+  if (pm) {
+    let d; try { d = decodePlaylist(pm[1]); } catch (e) { log('ссылка на плейлист не читается: ' + e.message); toast('Ссылка на плейлист повреждена'); return true; }
+    const found = () => d.keys.filter((k) => trackByKey(k)).length;
+    for (let i = 0; i < 120 && found() < d.keys.length && !(C.full && i > 5); i++) await new Promise((r) => setTimeout(r, 1000));
+    log('ссылка на плейлист: ' + found() + ' из ' + d.keys.length + ' треков нашлись');
+    go('shpl', { name: d.name, keys: d.keys });
+    return true;
+  }
   const m = /^(t|al|ar|a)_([A-Za-z0-9_-]+)$/.exec(sp || '');
   if (!m) return false;
   let id = m[2];
@@ -1230,9 +1284,67 @@ async function createPlaylist() {
 }
 function playlistMenu(p) {
   sheet(p.name, [
+    ['↗ Поделиться', () => sharePlaylist(p)],
+    ['🖼 ' + (p.cv ? 'Сменить обложку' : 'Своя обложка (фото)'), () => pickCover(p)],
+    p.cv ? ['Убрать свою обложку', () => { p.cv = 0; saveLib(); dropCover(p.id); rerender(false); }] : null,
     ['Переименовать', async () => { const n = await prompt('Переименовать', 'Название', p.name); if (n) renamePlaylist(p, n); }],
-    ['Удалить плейлист', async () => { if (await confirmBox('Удалить «' + p.name + '»?')) { deletePlaylist(p); back(); } }, 'danger'],
+    ['Удалить плейлист', async () => { if (await confirmBox('Удалить «' + p.name + '»?')) { if (p.cv) dropCover(p.id); deletePlaylist(p); back(); } }, 'danger'],
   ]);
+}
+// Плейлист — целиком в ссылке (без сервера): pl_<base64url>. Внутри: имя и ключи треков
+// (источник + номер поста, номера — разностью от предыдущего того же источника, переменной длины).
+// Telegram пропускает до 512 символов — это ~80–200 треков; если не влезло, делимся первыми.
+const PL_BYTES = 375; // ≈ 500 символов base64 + «pl_»
+function varint(out, n) { while (n > 127) { out.push((n & 127) | 128); n = Math.floor(n / 128); } out.push(n); }
+function encodePlaylist(name, keys) {
+  const nb = [...new TextEncoder().encode(name)].slice(0, 60);
+  const srcs = [], last = {}, body = [];
+  let n = 0;
+  for (const k of keys) {
+    const m = /^([a-z]{1,4})(\d+)$/.exec(k);
+    if (!m) continue;
+    let si = srcs.indexOf(m[1]), added = false;
+    if (si < 0) { if (srcs.length >= 8) continue; si = srcs.push(m[1]) - 1; added = true; }
+    const id = +m[2], d = id - (last[m[1]] || 0), z = d >= 0 ? d * 2 : -d * 2 - 1;
+    const part = []; varint(part, z * 8 + si);
+    const head = 3 + nb.length + srcs.reduce((a, x) => a + 1 + x.length, 0);
+    if (head + body.length + part.length > PL_BYTES) { if (added) srcs.pop(); break; }
+    last[m[1]] = id; body.push(...part); n++;
+  }
+  const out = [1, nb.length, ...nb, srcs.length];
+  for (const x of srcs) out.push(x.length, ...[...x].map((c) => c.charCodeAt(0)));
+  out.push(...body);
+  const b64 = btoa(String.fromCharCode(...out)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return { param: 'pl_' + b64, n };
+}
+function decodePlaylist(b64) {
+  const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+  const b = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  let i = 0;
+  if (b[i++] !== 1) throw new Error('версия');
+  const nl = b[i++]; const name = new TextDecoder().decode(b.slice(i, i + nl)); i += nl;
+  const sc = b[i++], srcs = [];
+  for (let j = 0; j < sc; j++) { const l = b[i++]; srcs.push(String.fromCharCode(...b.slice(i, i + l))); i += l; }
+  const last = {}, keys = [];
+  while (i < b.length) {
+    let v = 0, mul = 1, c;
+    do { c = b[i++]; v += (c & 127) * mul; mul *= 128; } while (c & 128 && i < b.length);
+    const si = v % 8, z = Math.floor(v / 8), d = z % 2 ? -(z + 1) / 2 : z / 2;
+    const s = srcs[si]; if (!s) break;
+    last[s] = (last[s] || 0) + d; keys.push(s + last[s]);
+  }
+  return { name, keys };
+}
+function sharePlaylist(p) {
+  const keys = p.tracks.filter((k) => trackByKey(k));
+  if (!keys.length) { toast('Плейлист пустой'); return; }
+  const { param, n } = encodePlaylist(p.name, keys);
+  if (n < keys.length) toast('В ссылку влезли первые ' + n + ' из ' + keys.length + ' треков');
+  log('поделиться плейлистом: ' + n + ' из ' + keys.length + ' треков, ссылка ' + param.length + ' символов');
+  haptic('light');
+  const link = 'https://t.me/' + BOT + '?startapp=' + param;
+  const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent('🎧 Плейлист «' + p.name + '» · ' + plural(n, 'трек', 'трека', 'треков'));
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u);
 }
 
 // ---------- модальные окна ----------

@@ -17,7 +17,7 @@ function csDel(keys) {
 }
 
 // Значение произвольной длины хранится как name = число кусков, name_0..name_n
-async function cloudRead(name) {
+export async function cloudRead(name) {
   if (!CS) return null;
   const head = await csGet([name]);
   if (!head || !head[name]) return null;
@@ -28,13 +28,19 @@ async function cloudRead(name) {
   if (!parts) return null;
   return keys.map((k) => parts[k] || '').join('');
 }
-async function cloudWrite(name, value) {
+export async function cloudWrite(name, value) {
   if (!CS) return;
   const n = Math.ceil(value.length / CHUNK);
   for (let i = 0; i < n; i++) await csSet(name + '_' + i, value.slice(i * CHUNK, (i + 1) * CHUNK));
   const old = parseInt(((await csGet([name])) || {})[name] || '0', 10);
   await csSet(name, String(n));
   if (old > n) await csDel(Array.from({ length: old - n }, (_, i) => name + '_' + (n + i)));
+}
+
+export async function cloudRemove(name) {
+  if (!CS) return;
+  const n = parseInt(((await csGet([name])) || {})[name] || '0', 10);
+  await csDel([name].concat(Array.from({ length: n }, (_, i) => name + '_' + i)));
 }
 
 // ---------- модель ----------
