@@ -419,7 +419,7 @@ const VIEWS = {
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name), h('h1', null, a.name),
         h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · ')),
-         h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', 'aria-label': 'Поделиться', onclick: () => share('ar', a.an, a.name) }, '↗'), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
+         h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', 'aria-label': 'Поделиться', onclick: () => { const t = a.tracks[0]; if (t) share('a', t.key, a.name); } }, '↗'), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
       playButtons(desc, list),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
@@ -893,31 +893,33 @@ function trackMenu(t, desc, playlist) {
   ]);
 }
 // ---------- поделиться ----------
-// Ссылка t.me/<бот>?startapp=<что>: t_<ключ трека>, al_<ключ альбома>, ar_<имя артиста в base64url>.
-// Открывший её (из семьи — плеер у него уже настроен) попадает прямо на трек, альбом или артиста.
-const b64u8 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// Ссылка t.me/<бот>?startapp=<что>: t_<ключ трека>, al_<ключ альбома>, a_<ключ трека этого артиста>.
+// Telegram передаёт это плееру (start_param), только если в @BotFather включено основное мини-приложение (Main App).
+// Запасной путь — ссылка ?start=<что>: бот отвечает кнопкой на плеер с ?share=<что> (tgcloud/handlers/message.js),
+// но он работает только после перезапуска бота. Старые ссылки ar_<имя в base64url> по-прежнему понимаются.
 const unb64u8 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
 function share(kind, id, text) {
   haptic('light');
-  const p = kind + '_' + (kind === 'ar' ? b64u8(id) : id);
-  if (p.length > 500) { toast('Слишком длинное имя для ссылки'); return; }
+  const p = kind + '_' + id;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(p)) { toast('Этим не поделиться: ссылка не получается'); log('поделиться: не вышло — ' + kind); return; }
   const link = 'https://t.me/' + BOT + '?startapp=' + p;
   const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent('🎧 ' + text);
   if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u);
 }
 // открыли по такой ссылке: ждём, пока каталог прочитается (до 2 минут), и открываем
 export async function openShared(sp) {
-  const m = /^(t|al|ar)_([A-Za-z0-9_-]+)$/.exec(sp || '');
+  const m = /^(t|al|ar|a)_([A-Za-z0-9_-]+)$/.exec(sp || '');
   if (!m) return false;
   let id = m[2];
   if (m[1] === 'ar') { try { id = unb64u8(id); } catch (e) { return false; } }
-  const find = () => (m[1] === 't' ? trackByKey(id) : m[1] === 'al' ? C.albums.get(id) : artistByKey(id));
+  const artOf = (t) => t && (artistByKey(t.pa) || artistByKey(t.an));
+  const find = () => (m[1] === 't' ? trackByKey(id) : m[1] === 'al' ? C.albums.get(id) : m[1] === 'a' ? artOf(trackByKey(id)) : artistByKey(id));
   for (let i = 0; i < 120 && !find(); i++) await new Promise((r) => setTimeout(r, 1000));
   const x = find();
   log('ссылка «поделиться» (' + m[1] + '): ' + (x ? 'открываю' : 'не нашёл в каталоге'));
   if (!x) { toast('Не нашёл в каталоге то, чем поделились'); return true; }
   if (m[1] === 'al') go('album', { key: id });
-  else if (m[1] === 'ar') go('artist', { an: x.an });
+  else if (m[1] === 'ar' || m[1] === 'a') go('artist', { an: x.an });
   else {
     if (x.al) go('album', { key: x.al.key });
     sheet('Вам прислали: ' + x.a + ' — ' + x.t, [

@@ -91,7 +91,7 @@ window.alert = (m) => log('alert: ' + m);
   {
     const q = (k) => { try { return new URLSearchParams(location.search).get(k) || new URLSearchParams(location.hash.slice(1)).get(k); } catch (e) { return null; } };
     const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || q('tgWebAppStartParam') || q('share') || '';
-    const kind = /^(t|al|ar)_/.test(sp) ? sp.split('_')[0] : '';
+    const kind = /^(t|al|ar|a)_/.test(sp) ? sp.split('_')[0] : '';
     log('запуск: ' + (kind ? 'по ссылке «поделиться» (' + kind + ')' : sp ? 'с параметром (не «поделиться»)' : 'без параметра'));
     if (kind) openShared(sp);
   }
