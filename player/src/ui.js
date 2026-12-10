@@ -1081,7 +1081,7 @@ function sleepIcon() {
   if (!b) return;
   const l = sleepLeft();
   b.classList.toggle('acc', l !== 0);
-  b.replaceChildren(icon('moon', 24), l > 0 ? h('small', null, String(Math.ceil(l / 60000))) : l === -1 ? h('small', null, '♪') : null);
+  fill(b, icon('moon', 24), l > 0 ? h('small', null, String(Math.ceil(l / 60000))) : l === -1 ? h('small', null, '♪') : null);
 }
 function sleepMenu() {
   haptic('light');
