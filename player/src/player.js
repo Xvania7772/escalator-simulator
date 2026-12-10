@@ -341,7 +341,7 @@ function entry(t, isCurrent, noLevel) {
     if (lv === undefined && levelling && raw && !raw[2]) { ent.last = null; mkLevel(raw[0].length); if (lv && !lv.failed) lv.feed(raw[0], raw[1], raw[2]); else if (raw) toSink(raw[0], raw[1], raw[2]); }
   };
   // готовый файл: с выравниванием — исправленный (подождём фоновый поток, но не вечно)
-  const finalUrl = async (blob, bytes) => {
+  const finalUrl = async (blob, bytes, saved) => {
     if (lv === undefined && levelling) { mkLevel(bytes ? bytes.length : blob.size, bytes ? null : blob); if (lv) await feedAll(lv, blob, bytes); }
     if (lv && !lv.failed) {
       // трек, который ждут прямо сейчас, ждёт не дольше LEVEL_WAIT: лучше сыграть как есть, чем молчать.
@@ -353,14 +353,19 @@ function entry(t, isCurrent, noLevel) {
         out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
         all++; if (current() === t && !ent.patient) mine++; // patient — трек готовят заранее, его ещё никто не ждёт
       }
-      if (out && out !== TICK) return URL.createObjectURL(new Blob([out], { type: 'audio/flac' }));
+      // на диск вместо исходного — только точно выровненный (по началу — следующий раз выровняется заново)
+      if (out && out !== TICK) return diskUrl(t, out, lv.exact ? saved : null);
       if (!lv.failed) { log('громкость «' + t.t + '»: не успела за ' + all + ' с — играю как есть'); lv.cancel(); }
     }
     return URL.createObjectURL(blob);
   };
   ent.p = (async () => {
     const cb = await off.getBlob(t.key);
-    if (cb) { ent.got = true; log('«' + t.t + '» — из памяти телефона'); return finalUrl(cb, null); }
+    if (cb) {
+      ent.got = true;
+      if (off.isLevelled(t.key)) { log('«' + t.t + '» — из памяти телефона, громкость уже выровнена'); return URL.createObjectURL(cb); }
+      log('«' + t.t + '» — из памяти телефона'); return finalUrl(cb, null, Promise.resolve(true));
+    }
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
@@ -373,8 +378,8 @@ function entry(t, isCurrent, noLevel) {
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ ' + fmtName(r.mime, r.bytes) + ' за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     ent.got = true;
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
-    off.save(t.key, blob).catch(() => {});
-    return finalUrl(blob, r.bytes);
+    const saved = off.save(t.key, blob).catch(() => false);
+    return finalUrl(blob, r.bytes, saved);
   })();
   ent.p.then(() => {
     // файл готов — копии байтов для потока больше не нужны (память телефона: иначе +1 файл на каждый трек в запасе)
@@ -391,6 +396,19 @@ function entry(t, isCurrent, noLevel) {
   });
   cache.set(t.key, ent);
   return ent;
+}
+// Выровненный трек — на диск телефона вместо исходного, играем оттуда. Раньше каждый трек очереди лежал
+// в оперативной памяти страницы (~30 МБ), а во время выравнивания следующего — ещё 3–4 копии сразу.
+// Вместе с каталогом (~220 МБ) это и могло быть причиной, по которой iOS закрывал плеер в машине.
+async function diskUrl(t, out, saved) {
+  const b = new Blob([out], { type: 'audio/flac' });
+  try {
+    if (saved && (await saved) && (await off.replace(t.key, b, { lv: 1 }))) {
+      const d = await off.getBlob(t.key);
+      if (d) return URL.createObjectURL(d);
+    }
+  } catch (e) { log('громкость «' + t.t + '»: на диск не записалось (' + (e.message || e) + ') — держу в памяти'); }
+  return URL.createObjectURL(b);
 }
 let progT = 0;
 function emitProgress() { const n = performance.now(); if (n - progT > 300) { progT = n; emit(); } }
@@ -1127,7 +1145,8 @@ function persist() {
     ctx: P.ctx ? { type: P.ctx.type, id: P.ctx.id, title: P.ctx.title } : null,
   });
 }
-setInterval(() => { aliveMark(!audio.paused); if (!audio.paused) persist(); }, 5000);
+const mmss = (x) => (isFinite(x) ? Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0') : '?');
+setInterval(() => { const t = current(); aliveMark(!audio.paused, t ? '«' + t.t + '» ' + mmss(audio.currentTime) + ' из ' + mmss(audio.duration) : ''); if (!audio.paused) persist(); }, 5000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && pend) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) playAt(k); return; }
   if (!document.hidden) return;

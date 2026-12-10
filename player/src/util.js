@@ -39,7 +39,8 @@ function sessSoon() { if (!sessT) sessT = setTimeout(sessSave, 3000); }
 export function crumb(view) { sess.view = view; sessSave(); }
 try {
   const p = JSON.parse(localStorage.getItem('sess') || 'null');
-  const ago = p ? Math.round((Date.now() - p.t) / 60000) : 0, agoS = ago < 1 ? 'только что' : ago + ' мин назад';
+  const ago = p ? Math.round((Date.now() - p.t) / 60000) : 0;
+  const agoS = (ago < 1 ? 'только что' : ago + ' мин назад') + (p && p.t ? ', в ' + new Date(p.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '') + (p && p.what ? '; играло ' + p.what : '');
   if (p && p.open) {
     prevLog = localStorage.getItem('sesslog') || '';
     setTimeout(() => log('⚠ прошлый запуск оборвался внезапно (' + agoS + ', экран: ' + (p.view || '?') + ') — похоже, iOS закрыл плеер; лог того запуска — в начале'), 0);
@@ -52,8 +53,10 @@ document.addEventListener('visibilitychange', () => { sess.open = !document.hidd
 // плеер закрыли сами — это не обрыв
 window.addEventListener('pagehide', () => { sess.open = false; sess.playing = false; sessSave(); });
 // играет ли музыка; пока играет — раз в 30 с отмечаемся, чтобы было видно, когда плеер перестал жить
-export function aliveMark(playing) {
-  if (sess.playing !== playing || (playing && Date.now() - sess.t > 30000)) { sess.playing = playing; sessSave(); }
+// what — что и на какой секунде играло: по нему после обрыва видно, умер плеер посреди песни или на переходе
+export function aliveMark(playing, what) {
+  if (what != null) sess.what = what;
+  if (sess.playing !== playing || (playing && Date.now() - sess.t > (document.hidden ? 10000 : 30000))) { sess.playing = playing; sessSave(); }
 }
 window.addEventListener('pagehide', () => { sess.open = false; sessSave(); });
 sess.open = !document.hidden;

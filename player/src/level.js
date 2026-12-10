@@ -46,6 +46,7 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
   const W = worker(cur ? 0 : 1);
   if (!W) return null;
   const id = ++seq, kn = knownOf(key);
+  let whole = null; // файл пришёл целиком первым же куском — громкость известна по всему файлу
   let sent = 0, obuf = new Uint8Array(Math.ceil(size * 1.15) + 65536), olen = 0, finished = false, doneRes;
   const t0 = performance.now();
   const j = { size, failed: false, done: new Promise((r) => { doneRes = r; }), get len() { return olen; } };
@@ -66,6 +67,8 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
       const sec = ((performance.now() - t0) / 1000).toFixed(1);
       log('громкость «' + title + '»: ' + m.lufs.toFixed(1) + ' LUFS → поправка ' + (m.gain > 0 ? '+' : '') + m.gain.toFixed(1) + ' дБ' +
         (kn ? '' : m.pre != null ? ' (заранее по всему файлу ' + m.pre.toFixed(1) + ')' : m.first != null ? ' (по началу было ' + m.first.toFixed(1) + ')' : '') + (m.clip ? ', срезано ' + m.clip + ' сэмплов' : '') + ' — ' + sec + ' с');
+      // поправка точная, если громкость знали заранее (по прошлому разу или по всему файлу), а не по началу
+      j.exact = !!(kn || m.pre != null || whole);
       doneRes(obuf.subarray(0, olen));
     }
     onOut(obuf, olen, m.fin);
@@ -75,6 +78,7 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
   j.feed = (b, end, fin) => {
     if (j.failed || finished) return;
     if (end > sent || fin) {
+      if (whole === null) whole = !!fin;
       const chunk = b.slice(sent, end).buffer;
       sent = end;
       W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
@@ -83,6 +87,7 @@ export function levelJob(key, title, size, onOut, onFail, cur, blob) {
   // кусок целиком (файл из памяти телефона читается частями)
   j.feedPart = (u, fin) => {
     if (j.failed || finished) return;
+    if (whole === null) whole = !!fin;
     const chunk = u.byteOffset === 0 && u.byteLength === u.buffer.byteLength ? u.buffer : u.slice().buffer;
     W.postMessage({ op: 'feed', id, chunk, fin: !!fin }, [chunk]);
   };

@@ -86,6 +86,19 @@ export async function save(key, blob, pin = false) {
   return true;
 }
 
+// Заменить файл тем же треком, но уже выровненным по громкости (extra.lv): дальше он играет с диска телефона,
+// а не из оперативной памяти. Лимит тот же (размер почти тот же), «скачано кнопкой» сохраняется
+export async function replace(key, blob, extra) {
+  const old = meta.get(key);
+  if (!old) return false;
+  try { await db.putStrict('files', key, blob); } catch (e) { log('память: не заменил файл (' + ((e && e.name) || e) + ')'); return false; }
+  Object.assign(old, extra || {}, { size: blob.size, mime: blob.type, t: Date.now() });
+  await db.put('fmeta', key, old);
+  emit();
+  return true;
+}
+export const isLevelled = (key) => !!(meta.get(key) || {}).lv;
+
 // Удаляем самые давние незакреплённые: обычно — пока не влезем в лимит, при нехватке места — сколько нужно
 async function evict(need, hard) {
   const lim = limitMB() * 1048576;
