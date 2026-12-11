@@ -7,7 +7,7 @@ try {
   class PremiumWait extends TgErr.FloodWaitError { constructor(a) { super(a); this.premium = true; } }
   const all = [...re.entries()]; re.clear(); re.set(/FLOOD_PREMIUM_WAIT_(\d+)/, PremiumWait); for (const [k, v] of all) re.set(k, v);
 } catch (e) {}
-import { floodGate, floodHit, waitTurn, track, yieldToNow } from './dlsched.js';
+import { floodGate, floodHit, waitTurn, track, yieldToNow, paceSlot, PACE_MIN } from './dlsched.js';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { CTR as TgCTR } from 'telegram/crypto/crypto';
@@ -891,7 +891,10 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   let next = 0, bytes = 0, contig = 0, prefixSent = false;
   const got = new Uint8Array(parts);
   const tw = performance.now();
-  let tFirst = 0, bFirst = 0;
+  let tFirst = 0, bFirst = 0, paceLogged = false;
+  // экономно: втрое быстрее, чем трек играет (не меньше PACE_MIN). ctl.pace(скачано подряд, размер) — решает плеер
+  const rate = Math.max(PACE_MIN, ctl.dur ? (2.5 * size) / ctl.dur : 0);
+  const pacing = () => !ctl.cancelled && !!ctl.pace && ctl.pace(contig * CHUNK, size);
   async function worker() {
     while (!ctl.cancelled) {
       // на паузе (с экрана блокировки переключили на другой трек — весь канал ему): ждём, не отменяя
@@ -900,6 +903,10 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       await waitTurn(ctl);
       const i = next++;
       if (i >= parts) return;
+      if (pacing()) {
+        if (!paceLogged) { paceLogged = true; if (ctl.paceLog) ctl.paceLog(Math.round(rate / 1024), Math.round((contig * CHUNK) / 1048576)); }
+        await paceSlot(CHUNK, rate, pacing);
+      }
       const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
       if (ctl.cancelled) return;
       out.set(b, i * CHUNK);
@@ -946,22 +953,26 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
 // Telegram подождать. Нужна, чтобы понять, на что лимит — на аккаунт или на адрес сети: запустить на двух
 // телефонах по очереди и одновременно (один — на мобильной сети). Если вместе каждый качает вдвое медленнее —
 // лимит на аккаунт, и второй аккаунт удвоит скорость
-export async function speedTest(src, id, secs = 30, threads = 8) {
+export async function speedTest(src, id, secs = 30, threads = 8, rate = 0) {
   const m = await getMsgOrCopy(src, id);
   const doc = m.media.document;
   const parts = Math.max(1, Math.floor(Number(doc.size) / CHUNK)); // только полные куски — чтобы считать честно
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const f0 = { ...fstat }, t0 = performance.now(), end = t0 + secs * 1000;
-  let next = 0, bytes = 0, err = '', tFirst = 0;
+  let next = 0, bytes = 0, err = '', tFirst = 0, floodAt = null;
+  const going = () => performance.now() < end && !err;
   async function w() {
-    while (performance.now() < end && !err) {
-      try { const b = await getPart(loc, doc.dcId, (next++ % parts) * CHUNK, CHUNK); bytes += b.length; if (!tFirst) tFirst = performance.now(); }
-      catch (e) { err = e.errorMessage || e.message || String(e); }
+    while (going()) {
+      try {
+        if (rate) { await paceSlot(CHUNK, rate, going); if (!going()) return; }
+        const b = await getPart(loc, doc.dcId, (next++ % parts) * CHUNK, CHUNK); bytes += b.length; if (!tFirst) tFirst = performance.now();
+        if (floodAt == null && fstat.n > f0.n) floodAt = { mb: bytes / 1048576, s: (performance.now() - t0) / 1000 };
+      } catch (e) { err = e.errorMessage || e.message || String(e); }
     }
   }
   await Promise.all(Array.from({ length: threads }, w));
   const el = (performance.now() - t0) / 1000;
-  return { mb: bytes / 1048576, secs: el, first: tFirst ? (tFirst - t0) / 1000 : null, floods: fstat.n - f0.n, prem: fstat.prem - f0.prem, wait: fstat.sec - f0.sec, threads, err };
+  return { mb: bytes / 1048576, secs: el, first: tFirst ? (tFirst - t0) / 1000 : null, floods: fstat.n - f0.n, prem: fstat.prem - f0.prem, wait: fstat.sec - f0.sec, threads, rate, floodAt, err };
 }
 
 // «Скачать файлом»: аккаунт плеера присылает трек файлом в личку тому, кто нажал (Telegram на телефоне сам

@@ -23,3 +23,17 @@ export function track(ctl) { active.add(ctl); return () => active.delete(ctl); }
 // обложки и прочее второстепенное ждут, пока качается песня, которую ждут прямо сейчас (не дольше maxMs):
 // иначе десяток обложек главной упирается в тот же лимит Telegram и песня стартует позже
 export async function yieldToNow(maxMs = 20000) { const end = Date.now() + maxMs; while (Date.now() < end && [...active].some(isNow)) await sleep(250); }
+// Экономная загрузка. Замер 11.12: аккаунту без Premium Telegram даёт выкачать ~40 МБ подряд на полной скорости,
+// потом останавливает ВСЕ загрузки на 9–16 с (FLOOD_PREMIUM_WAIT). Попадёт эта пауза на старт песни — «долгая
+// загрузка», на конец запаса в потоке — песня встаёт. Поэтому всё, что не нужно прямо сейчас (запас следующих
+// треков, трек с прошлого раза, конец текущего, когда он и так далеко впереди), качаем ровным темпом — общим на
+// все загрузки: каждый кусок получает своё время. Порция Telegram остаётся на то, что ждут.
+export const PACE_MIN = 384 * 1024; // байт/с — втрое быстрее, чем играет обычный FLAC
+let paceAt = 0;
+export async function paceSlot(bytes, rate, still) {
+  const slot = Math.max(Date.now(), paceAt), share = (bytes / rate) * 1000;
+  paceAt = slot + share;
+  // темп больше не нужен (перемотали, переключили на этот трек) — возвращаем своё время: иначе следующие
+  // экономные загрузки ждали бы за ушедших
+  while (Date.now() < slot) { if (!still()) { paceAt = Math.max(Date.now(), paceAt - share); return; } await sleep(Math.min(250, slot - Date.now())); }
+}

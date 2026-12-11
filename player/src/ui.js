@@ -836,6 +836,8 @@ const VIEWS = {
     const pre = h('input', { type: 'checkbox', onchange: (e) => store.set('prefetch', e.target.checked ? '1' : '0') });
     pre.checked = store.get('prefetch') !== '0';
     const quick = h('input', { type: 'checkbox', onchange: (e) => store.set('quick', e.target.checked ? '1' : '0') });
+    const eco = h('input', { type: 'checkbox', onchange: (e) => store.set('pace', e.target.checked ? '1' : '0') });
+    eco.checked = store.get('pace') !== '0';
     quick.checked = store.get('quick') !== '0';
     const aheadSel = h('select', { class: 'inp small', onchange: (e) => store.set('ahead', e.target.value) }, ['1', '2', '3', '4', '5'].map((v) => h('option', { value: v }, v)));
     aheadSel.value = store.get('ahead') || '2';
@@ -853,6 +855,7 @@ const VIEWS = {
       h('label', { class: 'kv' }, 'Потоков загрузки ', thr),
       h('label', { class: 'kv' }, pre, ' Предзагружать следующий трек'),
       h('label', { class: 'kv' }, quick, ' Быстрый старт (играть, пока докачивается)'),
+      h('label', { class: 'kv' }, eco, ' Экономная загрузка', h('div', { class: 'sub' }, 'Запас следующих песен качается ровным темпом — у Telegram остаётся скорость на песню, которую включили. Без Premium он иначе заставляет ждать 9–16 с.')),
       h('label', { class: 'kv' }, 'Треков в запасе ', aheadSel, h('div', { class: 'sub' }, 'Скачаны заранее — музыка не прервётся в тоннеле. 1 трек ≈ 30 МБ памяти.')));
     const rl = h('input', { type: 'checkbox', onchange: (e) => store.set('rlog', e.target.checked ? '1' : '0') });
     rl.checked = remoteLogOn();
@@ -861,7 +864,8 @@ const VIEWS = {
       h('div', { class: 'pbtns' },
         own ? h('button', { class: 'btn pri', onclick: () => familyLogs() }, 'Логи семьи') : null,
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
-        h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget) }, 'Проверить скорость'),
+        h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget, false) }, 'Проверить скорость'),
+        h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget, true) }, 'Проверить экономный режим'),
         own ? h('button', { class: 'btn', onclick: () => { try { artistReport(); toast('Отчёт об артистах — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Отчёт об артистах') : null,
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится код от владельца.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
     return h('div', { class: 'view' }, header('Настройки'),
@@ -994,21 +998,25 @@ function showKey(code) {
 
 // Проверка скорости Telegram (30 с): результат — в тост и в лог, лог сразу уходит владельцу
 let speedBusy = false;
-async function speedCheck(btn) {
+// Экономный режим: 3 минуты ровным темпом, как плеер качает запас (~67 МБ — больше порции Telegram в ~40 МБ).
+// Без просьб подождать — экономный темп Telegram устраивает
+async function speedCheck(btn, eco) {
   if (speedBusy) return;
   const t = current();
   if (!t || !t.src) { toast('Сначала включите любую песню — на ней и проверим'); return; }
-  speedBusy = true; btn.disabled = true; btn.textContent = 'Проверяю… 30 с';
-  log('проверка скорости: начало (сеть: ' + ((navigator.connection && navigator.connection.type) || 'неизвестно') + ')');
+  const secs = eco ? 180 : 30, label = btn.textContent, rate = eco ? 384 * 1024 : 0;
+  speedBusy = true; btn.disabled = true; btn.textContent = 'Проверяю… ' + (eco ? '3 мин' : '30 с');
+  const name = eco ? 'проверка экономного режима' : 'проверка скорости';
+  log(name + ': начало' + (eco ? ' (' + Math.round(rate / 1024) + ' КБ/с, 3 мин)' : '') + ' (сеть: ' + ((navigator.connection && navigator.connection.type) || 'неизвестно') + ')');
   try {
-    const r = await backend.speedTest(t.src, t.id, 30);
+    const r = await backend.speedTest(t.src, t.id, secs, 8, rate);
     const sp = r.mb / r.secs;
-    const line = 'проверка скорости: ' + r.mb.toFixed(1) + ' МБ за ' + r.secs.toFixed(1) + ' с = ' + sp.toFixed(2) + ' МБ/с (одна песня ≈ ' + Math.round(30 / Math.max(sp, 0.01)) + ' с), первый кусок через ' + (r.first == null ? '—' : r.first.toFixed(1) + ' с') +
-      ', потоков ' + r.threads + '; Telegram просил подождать: ' + r.floods + ' раз' + (r.floods ? ' (из них «без Premium»: ' + r.prem + '), в сумме ' + r.wait + ' с' : '') + (r.err ? '; ошибка: ' + r.err : '');
+    const line = name + ': ' + r.mb.toFixed(1) + ' МБ за ' + r.secs.toFixed(1) + ' с = ' + sp.toFixed(2) + ' МБ/с' + (eco ? '' : ' (одна песня ≈ ' + Math.round(30 / Math.max(sp, 0.01)) + ' с)') + ', первый кусок через ' + (r.first == null ? '—' : r.first.toFixed(1) + ' с') +
+      ', потоков ' + r.threads + '; Telegram просил подождать: ' + r.floods + ' раз' + (r.floods ? ' (из них «без Premium»: ' + r.prem + '), в сумме ' + r.wait + ' с, первый раз — после ' + (r.floodAt ? r.floodAt.mb.toFixed(1) + ' МБ, на ' + r.floodAt.s.toFixed(0) + ' с' : '?') : '') + (r.err ? '; ошибка: ' + r.err : '');
     log(line);
     toast(sp.toFixed(1) + ' МБ/с' + (r.floods ? ', Telegram просил подождать ' + r.floods + ' раз' : ', без ожиданий'));
-  } catch (e) { log('проверка скорости: ошибка ' + (e.errorMessage || e.message)); toast('Не вышло: ' + (e.errorMessage || e.message)); }
-  finally { speedBusy = false; btn.disabled = false; btn.textContent = 'Проверить скорость'; flushNow().catch(() => {}); }
+  } catch (e) { log(name + ': ошибка ' + (e.errorMessage || e.message)); toast('Не вышло: ' + (e.errorMessage || e.message)); }
+  finally { speedBusy = false; btn.disabled = false; btn.textContent = label; flushNow().catch(() => {}); }
 }
 
 // Логи семьи: запуски плееров всех родственников, новые сверху; ⚠ — был сбой или обрыв

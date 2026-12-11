@@ -80,6 +80,8 @@ export async function download(src, id, onProgress, ctl) {
     if (i === 3 && window.__mockHang > 0) { const h = window.__mockHang; window.__mockHang = 0; await sleep(h); }
     if (i === 3 && window.__mockBreak > 0) { window.__mockBreak--; throw new Error('mock: связь пропала'); }
     onProgress((b.length * i) / 4, b.length);
+    // тест экономной загрузки: что решил плеер про темп на каждой четверти файла
+    if (ctl.pace) (window.__paceLog = window.__paceLog || []).push([id, i, ctl.pace((b.length * i) / 4, b.length)]);
     if (ctl.onContig) ctl.onContig(b, Math.floor((b.length * i) / 4), i === 4, 'audio/flac');
     if (i === 2 && ctl.onPrefix) ctl.onPrefix(b.slice(0, b.length / 2), 'audio/flac', window.__mockEta);
   }
@@ -98,7 +100,7 @@ export async function cover(src, id) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
 export function logout() {}
-export async function speedTest(src, id, secs = 30, threads = 8) { await sleep(Math.min(secs, 3) * 1000); return { mb: 12.5, secs: Math.min(secs, 3), first: 0.4, floods: 1, prem: 1, wait: 5, threads, err: '' }; }
+export async function speedTest(src, id, secs = 30, threads = 8, rate = 0) { await sleep(Math.min(secs, 3) * 1000); return { mb: 12.5, secs: Math.min(secs, 3), first: 0.4, floods: rate ? 0 : 1, prem: rate ? 0 : 1, wait: rate ? 0 : 5, threads, rate, floodAt: rate ? null : { mb: 10, s: 2.4 }, err: '' }; }
 // логи семьи: в тесте — в памяти страницы
 const mlog = window.__mockLog = [];
 export async function logPost(text) { await sleep(50); if (window.__mockLogFail) throw new Error('нет связи'); mlog.push({ date: Math.floor(Date.now() / 1000), text }); }

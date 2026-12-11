@@ -373,6 +373,20 @@ function entry(t, isCurrent, noLevel) {
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
     ctl.isNow = () => current() === t && !ent.patient && !ent.done; // эту песню ждут — у неё приоритет в загрузках
+    // экономная загрузка (dlsched.js): ровным темпом качается всё, что не ждут прямо сейчас, — запас следующих,
+    // трек с прошлого раза и конец текущего, когда скачано больше чем на PACE_AHEAD с вперёд от того, что звучит.
+    // Перемотали дальше скачанного, переключили на этот трек — снова на полной скорости
+    ctl.dur = t.d || 0;
+    ctl.pace = (have, size) => {
+      if (store.get('pace') === '0') return false;
+      if (current() !== t || ent.patient) return true;
+      // текущий — только если он уже играет потоком: без потока плеер ждёт весь файл, и его надо качать быстро
+      if (!curStream || curStream.ent !== ent) return false;
+      const d = t.d || audio.duration;
+      if (!d || !size || !isFinite(d)) return false;
+      return (have / size) * d - posNow() > PACE_AHEAD;
+    };
+    ctl.paceLog = (kbs, mb) => log('«' + t.t + '»: дальше качаю экономно, ~' + kbs + ' КБ/с (скачано ' + mb + ' МБ' + (current() === t && !ent.patient ? ', запас больше ' + PACE_AHEAD + ' с' : ', его ещё не ждут') + ')');
     ent.dl = true; // пока качается — полоса показывает загрузку, потом — выравнивание громкости
     const r = await B.download(t.src, t.id, (done, total) => {
       if (current() === t) { P.progress = done / total; emitProgress(); }
@@ -418,6 +432,7 @@ let progT = 0;
 function emitProgress() { const n = performance.now(); if (n - progT > 300) { progT = n; emit(); } }
 
 const ahead = () => Math.max(0, Math.min(5, parseInt(store.get('ahead') || '2', 10)));
+const PACE_AHEAD = 45; // с: на столько вперёд скачанного хватает, чтобы пережить паузу Telegram (9–16 с) с запасом
 function cleanup() {
   const keep = new Set();
   const cur = current();
