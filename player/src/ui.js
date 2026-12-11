@@ -861,6 +861,7 @@ const VIEWS = {
       h('div', { class: 'pbtns' },
         own ? h('button', { class: 'btn pri', onclick: () => familyLogs() }, 'Логи семьи') : null,
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
+        h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget) }, 'Проверить скорость'),
         own ? h('button', { class: 'btn', onclick: () => { try { artistReport(); toast('Отчёт об артистах — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Отчёт об артистах') : null,
         h('button', { class: 'btn', onclick: async () => { if (await confirmBox(own ? 'Выйти из аккаунта твинка? Нужно будет войти заново.' : 'Выйти? Чтобы вернуться, понадобится код от владельца.')) { backend.logout(); location.reload(); } } }, 'Выйти')));
     return h('div', { class: 'view' }, header('Настройки'),
@@ -989,6 +990,25 @@ function showKey(code) {
       } }, 'Скопировать ключ'),
       h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
   $('modal').classList.add('open');
+}
+
+// Проверка скорости Telegram (30 с): результат — в тост и в лог, лог сразу уходит владельцу
+let speedBusy = false;
+async function speedCheck(btn) {
+  if (speedBusy) return;
+  const t = current();
+  if (!t || !t.src) { toast('Сначала включите любую песню — на ней и проверим'); return; }
+  speedBusy = true; btn.disabled = true; btn.textContent = 'Проверяю… 30 с';
+  log('проверка скорости: начало (сеть: ' + ((navigator.connection && navigator.connection.type) || 'неизвестно') + ')');
+  try {
+    const r = await backend.speedTest(t.src, t.id, 30);
+    const sp = r.mb / r.secs;
+    const line = 'проверка скорости: ' + r.mb.toFixed(1) + ' МБ за ' + r.secs.toFixed(1) + ' с = ' + sp.toFixed(2) + ' МБ/с (одна песня ≈ ' + Math.round(30 / Math.max(sp, 0.01)) + ' с), первый кусок через ' + (r.first == null ? '—' : r.first.toFixed(1) + ' с') +
+      ', потоков ' + r.threads + '; Telegram просил подождать: ' + r.floods + ' раз' + (r.floods ? ' (из них «без Premium»: ' + r.prem + '), в сумме ' + r.wait + ' с' : '') + (r.err ? '; ошибка: ' + r.err : '');
+    log(line);
+    toast(sp.toFixed(1) + ' МБ/с' + (r.floods ? ', Telegram просил подождать ' + r.floods + ' раз' : ', без ожиданий'));
+  } catch (e) { log('проверка скорости: ошибка ' + (e.errorMessage || e.message)); toast('Не вышло: ' + (e.errorMessage || e.message)); }
+  finally { speedBusy = false; btn.disabled = false; btn.textContent = 'Проверить скорость'; flushNow().catch(() => {}); }
 }
 
 // Логи семьи: запуски плееров всех родственников, новые сверху; ⚠ — был сбой или обрыв

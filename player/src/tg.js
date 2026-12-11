@@ -767,6 +767,7 @@ setInterval(() => {
 const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connected/i.test((e && (e.errorMessage || e.message)) || String(e));
 
 const CHUNK = 512 * 1024;
+const fstat = { n: 0, prem: 0, sec: 0 }; // сколько раз Telegram просил подождать (для проверки скорости)
 const HEAD = 2 * 1048576, HEAD_THREADS = 4;
 async function getPart(loc, dcId, offset, limit) {
   let attempt = 0, floods = 0;
@@ -785,6 +786,7 @@ async function getPart(loc, dcId, offset, limit) {
       const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
       if (fw) {
         // ожидание по просьбе Telegram — не ошибка куска: попыток на это больше
+        fstat.n++; fstat.sec += parseInt(fw[1], 10); if (e.premium) fstat.prem++;
         if (++floods > 12) throw e;
         if (floodHit(parseInt(fw[1], 10))) log((e.premium ? 'ограничение скорости аккаунта без Premium: ' : '') + 'Telegram просит подождать ' + fw[1] + ' с — все загрузки ждут');
         continue;
@@ -938,6 +940,28 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   try { await Promise.all(ws); ramp(); await Promise.all(ws); } finally { clearTimeout(rampT); untrack(); }
   if (ctl.cancelled) throw new Error('отменено');
   return { bytes: out, mime: doc.mimeType || 'audio/flac' };
+}
+
+// Проверка скорости: secs секунд качаем куски файла по кругу (никуда не сохраняя) и считаем МБ/с и просьбы
+// Telegram подождать. Нужна, чтобы понять, на что лимит — на аккаунт или на адрес сети: запустить на двух
+// телефонах по очереди и одновременно (один — на мобильной сети). Если вместе каждый качает вдвое медленнее —
+// лимит на аккаунт, и второй аккаунт удвоит скорость
+export async function speedTest(src, id, secs = 30, threads = 8) {
+  const m = await getMsgOrCopy(src, id);
+  const doc = m.media.document;
+  const parts = Math.max(1, Math.floor(Number(doc.size) / CHUNK)); // только полные куски — чтобы считать честно
+  const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+  const f0 = { ...fstat }, t0 = performance.now(), end = t0 + secs * 1000;
+  let next = 0, bytes = 0, err = '', tFirst = 0;
+  async function w() {
+    while (performance.now() < end && !err) {
+      try { const b = await getPart(loc, doc.dcId, (next++ % parts) * CHUNK, CHUNK); bytes += b.length; if (!tFirst) tFirst = performance.now(); }
+      catch (e) { err = e.errorMessage || e.message || String(e); }
+    }
+  }
+  await Promise.all(Array.from({ length: threads }, w));
+  const el = (performance.now() - t0) / 1000;
+  return { mb: bytes / 1048576, secs: el, first: tFirst ? (tFirst - t0) / 1000 : null, floods: fstat.n - f0.n, prem: fstat.prem - f0.prem, wait: fstat.sec - f0.sec, threads, err };
 }
 
 // «Скачать файлом»: аккаунт плеера присылает трек файлом в личку тому, кто нажал (Telegram на телефоне сам

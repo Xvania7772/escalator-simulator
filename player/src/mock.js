@@ -98,6 +98,7 @@ export async function cover(src, id) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
 export function logout() {}
+export async function speedTest(src, id, secs = 30, threads = 8) { await sleep(Math.min(secs, 3) * 1000); return { mb: 12.5, secs: Math.min(secs, 3), first: 0.4, floods: 1, prem: 1, wait: 5, threads, err: '' }; }
 // логи семьи: в тесте — в памяти страницы
 const mlog = window.__mockLog = [];
 export async function logPost(text) { await sleep(50); if (window.__mockLogFail) throw new Error('нет связи'); mlog.push({ date: Math.floor(Date.now() / 1000), text }); }

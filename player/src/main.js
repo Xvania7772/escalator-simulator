@@ -55,6 +55,7 @@ const backend = {
   logPost: async (x) => { await ready; return impl.logPost(x); },
   logRead: async (n) => { await ready; return impl.logRead(n); },
   logPrune: async () => { await ready; return impl.logPrune(); },
+  speedTest: async (...a) => { await ready; return impl.speedTest(...a); },
   isOwner: () => ownerNow(),
 };
 setBackend(backend);
