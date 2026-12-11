@@ -1,5 +1,5 @@
 // Архивы из чата обсуждений clubfanlossless → треки в закрытом канале «Vinyl · архивы».
-// Твинк (ключ TG_INDEXER) только читает чат и скачивает архивы. Заливает отдельный бот (ARCH_BOT):
+// Читает чат и скачивает архивы второй аккаунт (TG_WORK, см. work.mjs), а если его нет — твинк (TG_INDEXER). Заливает отдельный бот (ARCH_BOT):
 // если Telegram его ограничит, плеер семьи не пострадает.
 // Канал создаёт твинк — все входы плеера (это один аккаунт) видят его сами.
 // Формат постов как у канала: фото-обложка с подписью «Исполнитель - Альбом (год)» и жанрами, за ним треки.
@@ -11,7 +11,7 @@ import { CustomFile } from 'telegram/client/uploads.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseKey } from './index.mjs';
+import { WORK as ON_WORK, workKey, workDevice, NO_CHANNEL } from './index.mjs';
 import { runBackup } from './backup.mjs';
 
 const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
@@ -44,10 +44,10 @@ const N = { arch: 0, archMB: 0, dlSec: 0, upMB: 0, upSec: 0, albums: 0, tracks: 
 const failed = (why) => { N.fail[why] = (N.fail[why] || 0) + 1; };
 
 // ---------- подключение ----------
-const key = parseKey(process.env.TG_INDEXER);
+const key = workKey();
 const ss = new StringSession(key.session);
 ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
-const tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 120, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
+const tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 120, deviceModel: workDevice(), systemVersion: 'GitHub Actions', appVersion: '1.0' });
 tw.setLogLevel('none'); // «Unhandled error while receiving data» при обрывах доп. соединений — шум, ошибки ловим сами
 await tw.connect();
 const bot = new TelegramClient(new StringSession(''), key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0 });
@@ -59,12 +59,15 @@ say('бот вошёл');
 // ---------- канал ----------
 let chan = null;
 for await (const d of tw.iterDialogs({})) if (d.isChannel && d.title === TITLE) { chan = d.entity; break; }
+if (!chan && ON_WORK) throw new Error(NO_CHANNEL(TITLE));
+say(ON_WORK ? 'аккаунт: рабочий (второй)' : 'аккаунт: твинк');
 if (!chan) {
   const r = await tw.invoke(new Api.channels.CreateChannel({ broadcast: true, title: TITLE, about: 'Распакованные архивы для плеера' }));
   chan = r.chats[0];
   say('канал создан');
 }
-try {
+// права бота раздаёт твинк (владелец канала); рабочий аккаунт админов не назначает — бот уже админ (это делает привязка)
+if (!ON_WORK) try {
   await tw.invoke(new Api.channels.EditAdmin({ channel: chan, userId: await tw.getInputEntity(botMe.username), rank: '',
     adminRights: new Api.ChatAdminRights({ postMessages: true, editMessages: true, deleteMessages: true }) }));
 } catch (e) { const m = e.errorMessage || e.message; if (!/NOT_MODIFIED/.test(m)) say('права бота: ' + m); }

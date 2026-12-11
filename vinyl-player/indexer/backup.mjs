@@ -1,6 +1,6 @@
 // Копия каналов на случай, если их удалят: всё из каталога (треки и обложки альбомов) пересылается
 // в закрытый канал твинка «Vinyl · копия» — без имени автора (drop_author), файлы не перезаливаются.
-// Пересылает твинк (ключ TG_INDEXER): бот не состоит в чужих каналах.
+// Пересылает второй аккаунт (TG_WORK, см. work.mjs), а если его нет — твинк (TG_INDEXER): бот не состоит в чужих каналах.
 //
 // Список постов берём из каталога («Vinyl · каталог», файлы индексатора), а соответствие
 // «пост источника → пост копии» кладём туда же файлами вида bk:<источник> (только последний, старые удаляем).
@@ -20,7 +20,7 @@ import { CustomFile } from 'telegram/client/uploads.js';
 import { generateRandomLong } from 'telegram/Helpers.js';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
-import { parseKey, decode, filesOf, SOURCES } from './index.mjs';
+import { decode, filesOf, SOURCES, WORK, workKey, workDevice, NO_CHANNEL } from './index.mjs';
 
 let LIMIT = parseInt(process.env.BK_LIMIT || '0', 10) || Infinity;     // сообщений за запуск (0 — без предела)
 let BUDGET = parseInt(process.env.BK_MINUTES || '300', 10) * 60000;
@@ -57,10 +57,10 @@ export function decodeMap(buf) {
 // ---------- подключение ----------
 let tw, svc, copy;
 async function connect() {
-  const key = parseKey(process.env.TG_INDEXER);
+  const key = workKey();
   const ss = new StringSession(key.session);
   ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
-  tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
+  tw = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0, deviceModel: workDevice(), systemVersion: 'GitHub Actions', appVersion: '1.0' });
   tw.setLogLevel('error');
   await tw.connect();
   if (!(await tw.checkAuthorization())) throw new Error('ключ не работает');
@@ -72,9 +72,10 @@ async function channels(create) {
     if (d.title === SVC_TITLE) svc = d.entity;
     if (d.title === TITLE) copy = d.entity;
   }
-  if (!svc) throw new Error('нет канала каталога');
+  if (!svc) throw new Error(WORK ? NO_CHANNEL(SVC_TITLE) : 'нет канала каталога');
   if (!copy) {
     if (!create) return false;
+    if (WORK) throw new Error(NO_CHANNEL(TITLE));
     const r = await tw.invoke(new Api.channels.CreateChannel({ broadcast: true, title: TITLE, about: 'Копия каналов для плеера. Не удалять.' }));
     copy = r.chats[0];
     say('канал копии создан');
@@ -262,7 +263,7 @@ async function backupAll(create, minutes, limit) {
 }
 
 async function main() {
-  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER'); return; }
+  if (!process.env.TG_INDEXER && !WORK) { console.log('::warning::Нет секрета TG_INDEXER'); return; }
   await connect();
   await runBackup(tw, { create: true });
 }

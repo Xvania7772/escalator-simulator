@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 350
     env:
       TG_INDEXER: ${{ secrets.TG_INDEXER }}
+      # второй аккаунт (необязательно): каталог и копия идут с него, лимит скорости твинка остаётся плееру семьи
+      TG_WORK: ${{ secrets.TG_WORK }}
     defaults:
       run:
         working-directory: vinyl-player/indexer
@@ -35,4 +37,5 @@ jobs:
         if: ${{ env.TG_INDEXER != '' }}
         run: |
           npm ci --no-audit --no-fund
+          if [ -n "$TG_WORK" ]; then node work.mjs; fi
           node index.mjs

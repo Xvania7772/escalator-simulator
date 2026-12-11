@@ -3,6 +3,7 @@
 //   node run.mjs          — работать, пока все архивы не будут залиты
 //   node run.mjs --check  — только проверить программы, ключи и место
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
+//   node run.mjs --login2 — войти во второй аккаунт (login2.cmd): архивы и каталог пойдут с него, плеер семьи — на твинке
 // Ключи — в keys.txt рядом (TG_INDEXER=… и ARCH_BOT=…). Их никому не показывать и никуда не отправлять.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,6 +37,18 @@ if (fs.existsSync(keysPath)) {
   }
 }
 const keysOk = /\S{100,}/.test(env.TG_INDEXER || '') && /^\d+:[\w-]{30,}$/.test(env.ARCH_BOT || '');
+const workOn = /\S{100,}/.test(env.TG_WORK || '');
+if (!workOn) delete env.TG_WORK;
+
+// ---------- вход во второй аккаунт ----------
+if (process.argv.includes('--login2')) {
+  if (!keysOk) { console.log('Сначала заполните keys.txt (TG_INDEXER и ARCH_BOT).'); process.exit(1); }
+  const step = (args) => new Promise((res) => { const ch = spawn(process.execPath, args, { env: { ...env, KEYS_FILE: keysPath }, cwd: DIR, stdio: 'inherit' }); ch.on('close', res); ch.on('error', () => res(-1)); });
+  if ((await step(['work.mjs', '--login'])) !== 0) process.exit(1);
+  // ключ уже в keys.txt — перечитываем и привязываем к каналам
+  for (const line of fs.readFileSync(keysPath, 'utf8').split(/\r?\n/)) { const m = /^\s*TG_WORK\s*=\s*(.*?)\s*$/.exec(line); if (m && m[1]) env.TG_WORK = m[1]; }
+  process.exit((await step(['work.mjs'])) === 0 ? 0 : 1);
+}
 
 // ---------- проверка ----------
 const has = (cmd) => { try { execFileSync(cmd, [], { stdio: 'ignore', timeout: 15000 }); return true; } catch (e) { return e.code !== 'ENOENT'; } };
@@ -50,10 +63,12 @@ function check() {
     ['ffprobe', has('ffprobe')],
     ['библиотека telegram (npm install)', fs.existsSync(path.join(DIR, 'node_modules', 'telegram'))],
     ['ключи в keys.txt', keysOk],
+    ['файл work.mjs (второй аккаунт)', fs.existsSync(path.join(DIR, 'work.mjs'))],
     ['свободно ' + free + ' ГБ (нужно от 20)', free >= 20],
   ];
   for (const [n, ok] of rows) console.log((ok ? '  ок   ' : '  НЕТ  ') + n);
   console.log('  ' + (has('unrar') ? 'ок   unrar' : '—    unrar нет: RAR распакует 7-Zip'));
+  console.log('  ' + (workOn ? 'ок   второй аккаунт (TG_WORK): архивы и каталог идут с него' : '—    второго аккаунта нет: всё идёт с твинка (login2.cmd — подключить)'));
   return rows.every((r) => r[1]);
 }
 if (process.argv.includes('--check')) process.exit(check() ? 0 : 1);
@@ -103,6 +118,13 @@ function runScript(file, extra = {}) {
 
 // ---------- главный цикл ----------
 say('Старт. Пауза — pause.cmd (или node run.mjs --pause), либо просто закрыть окно.');
+// второй аккаунт: проверить, что он в служебных каналах (быстро, если уже всё сделано). Не вышло — не работаем:
+// с него не создаются каналы, а молча уходить на твинк — значит снова отнимать скорость у семьи
+if (workOn) {
+  say('Второй аккаунт: проверяю привязку к каналам');
+  const w = await runScript('work.mjs');
+  if (w.code !== 0) { say('Второй аккаунт не привязан (см. выше). Исправьте или уберите строку TG_WORK из keys.txt — тогда всё пойдёт с твинка.'); bye(1); }
+} else say('Второго аккаунта нет — качаю с твинка (тот же лимит Telegram, что у плеера семьи). Подключить — login2.cmd');
 let fails = 0;
 for (let pass = 1; ; pass++) {
   say('Проход ' + pass + ': архивы');

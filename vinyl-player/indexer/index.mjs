@@ -71,6 +71,15 @@ const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m)
 const notice = (m) => { m = srcName(SRC) + ': ' + m; console.log('::notice::' + m); summary(m); };
 function summary(m) { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, m + '\n\n'); }
 
+// ---------- рабочий аккаунт ----------
+// Второй Telegram-аккаунт (ключ TG_WORK, см. work.mjs): архивы, каталог и копия идут с него, чтобы их тяжёлые
+// загрузки не съедали лимит скорости Telegram у плеера семьи (твинк, TG_INDEXER). Нет TG_WORK — всё через твинк.
+// С рабочего аккаунта служебные каналы НЕ создаются: плеер ищет их у твинка, и новый канал он бы не увидел.
+export const WORK = !!(process.env.TG_WORK || '').trim();
+export const workKey = () => parseKey(WORK ? process.env.TG_WORK : process.env.TG_INDEXER);
+export const workDevice = () => (WORK ? 'Vinyl · работа' : 'Vinyl · индексатор');
+export const NO_CHANNEL = (t) => 'рабочий аккаунт не состоит в «' + t + '» — запустите привязку: node work.mjs';
+
 // ---------- ключ: тот же формат, что у ссылок плеера ----------
 export function parseKey(code) {
   const c = (code || '').trim().replace(/^.*startapp=/, '').replace(/[^A-Za-z0-9_-].*$/, '');
@@ -200,7 +209,7 @@ async function connect(key) {
   const ss = new StringSession(key.session);
   // ключ сделан в браузере (адреса вида venus.web.telegram.org) — здесь подключаемся напрямую по IP
   ss.setDC(ss.dcId, DC_IP[ss.dcId], 443);
-  client = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 900, deviceModel: 'Vinyl · индексатор', systemVersion: 'GitHub Actions', appVersion: '1.0' });
+  client = new TelegramClient(ss, key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 900, deviceModel: workDevice(), systemVersion: 'GitHub Actions', appVersion: '1.0' });
   client.setLogLevel('error');
   await client.connect();
   if (!(await client.checkAuthorization())) throw new Error('ключ не работает (вход отключён?) — сделайте новый в плеере');
@@ -211,6 +220,7 @@ async function findOrCreateSvc() {
   for await (const d of client.iterDialogs({})) {
     if (d.isChannel && d.title === SVC_TITLE) return d.entity;
   }
+  if (WORK) throw new Error(NO_CHANNEL(SVC_TITLE));
   const r = await client.invoke(new Api.channels.CreateChannel({ title: SVC_TITLE, about: 'Служебный: каталог канала для плеера. Не удалять.', broadcast: true }));
   say('создал закрытый канал «' + SVC_TITLE + '»');
   return r.chats[0];
@@ -483,8 +493,9 @@ async function runSource(all) {
 }
 
 async function main() {
-  if (!process.env.TG_INDEXER) { console.log('::warning::Нет секрета TG_INDEXER — добавьте его (Settings → Secrets and variables → Actions). Ключ — в плеере: ⚙ → «Ключ для индексатора»'); return; }
-  await connect(parseKey(process.env.TG_INDEXER));
+  if (!process.env.TG_INDEXER && !WORK) { console.log('::warning::Нет секрета TG_INDEXER — добавьте его (Settings → Secrets and variables → Actions). Ключ — в плеере: ⚙ → «Ключ для индексатора»'); return; }
+  await connect(workKey());
+  say(WORK ? 'аккаунт: рабочий (второй)' : 'аккаунт: твинк');
   svc = await findOrCreateSvc();
   // каналы независимы: ошибка в одном не мешает другому
   let failed = 0;
