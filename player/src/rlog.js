@@ -62,11 +62,13 @@ function soon(ms, why) { if (!soonT) soonT = setTimeout(() => { soonT = null; fl
 export function startRemoteLog(backend, isPlaying) {
   api = backend; playing = isPlaying || playing;
   if (!remoteLogOn()) return;
-  if (prevCut()) soon(3000, 'старт');
-  else soon(60000, 'старт');
+  // первая часть — через 10 с (было 60): короткий запуск, закрытый крестиком, иначе не доходил вовсе —
+  // iOS при закрытии мини-приложения не всегда сообщает плееру «свернули»
+  soon(prevCut() ? 3000 : 10000, 'старт');
   // сбой — отправляем быстро
   onLog((m) => { if (/⚠|ОШИБКА|JS-ошибка|Promise-ошибка|зависла|не кнопкой|прервала система/.test(m)) soon(15000, 'сбой'); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastAt > 20000) flush('свернули'); });
+  window.addEventListener('pagehide', () => flush('закрыли')); // успеет не всегда, но часто
   setInterval(() => {
     const gap = Date.now() - lastAt;
     if (gap > (document.hidden && playing() ? 5 : 15) * 60000) flush('');
