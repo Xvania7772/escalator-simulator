@@ -1,7 +1,7 @@
 // Лог каждого плеера семьи уходит в закрытый канал твинка «Vinyl · логи» — владелец читает его в настройках.
 // Нужен, чтобы понять, что случилось у человека (зависло в машине и т. п.), не прося его копировать лог.
 // На телефоне ничего не хранится: в памяти — только номер последней отправленной строки.
-import { log, logSince, onLog, prevCut, store, UNAME, UID, tg } from './util.js';
+import { log, logSince, onLog, prevCut, prevUnsentTail, sessInfo, markSent, store, UNAME, UID, tg } from './util.js';
 
 const PART = 3800;          // лимит сообщения Telegram — 4096
 const MAX_PARTS = 8;        // за раз не больше; лог в памяти и так ≤ 600 строк
@@ -12,10 +12,11 @@ export const remoteLogOn = () => store.get('rlog') !== '0';
 // номера пользователей Telegram в отправленный лог не попадают
 const redact = (s) => { s = s.replace(/(\bid\s*:?\s*|пользователь:\s*)-?\d{5,}/gi, '$1…'); return UID.length > 4 ? s.split(UID).join('…') : s; };
 
-function head(extra) {
+function head(extra, tg2, ver) {
   const p = tg ? tg.platform : 'браузер';
-  return '#' + tag + ' ' + (UNAME || 'без имени') + ' · v' + (window.APP_VER || '?') + ' · ' + p + (extra ? ' · ' + extra : '');
+  return '#' + (tg2 || tag) + ' ' + (UNAME || 'без имени') + ' · v' + (ver || window.APP_VER || '?') + ' · ' + p + (extra ? ' · ' + extra : '');
 }
+let unsentDone = false;
 function chunks(lines) {
   const out = [];
   let cur = '';
@@ -38,6 +39,14 @@ async function flush(why) {
       for (const c of chunks(redact(prev).split('\n')).slice(-MAX_PARTS)) await api.logPost(head('ОБОРВАВШИЙСЯ прошлый запуск') + '\n' + c);
       prevDone = true;
     }
+    // хвост прошлого запуска, который не успел уйти — с меткой того запуска, чтобы в списке он встал к нему
+    const un = prevUnsentTail();
+    if (un && !unsentDone) {
+      const when = un.when ? new Date(un.when).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      const ex = 'конец запуска' + (when ? ' (до ' + when + ')' : '') + ' — дошёл при следующем открытии';
+      for (const c of chunks(un.lines.map(redact)).slice(-MAX_PARTS)) await api.logPost(head(ex, un.tag || tag + 'p', un.ver) + '\n' + c);
+      unsentDone = true;
+    }
     const s = logSince(sent);
     if (!s.lines.length) return;
     let cs = chunks(s.lines.map(redact));
@@ -48,7 +57,7 @@ async function flush(why) {
       const note = i === 0 && skipped ? (skipped > 0 ? 'пропущено строк: ' + skipped + '\n' : 'начало пропущено\n') : '';
       await api.logPost(head('часть ' + part + (why ? ', ' + why : '')) + '\n' + note + cs[i]);
     }
-    sent = s.n;
+    sent = s.n; markSent(sent);
     lastAt = Date.now();
   } catch (e) {
     // не вышло — отправим вместе со следующими строками. В лог не пишем, чтобы не плодить строки
@@ -62,9 +71,10 @@ function soon(ms, why) { if (!soonT) soonT = setTimeout(() => { soonT = null; fl
 export function startRemoteLog(backend, isPlaying) {
   api = backend; playing = isPlaying || playing;
   if (!remoteLogOn()) return;
+  sessInfo(tag, window.APP_VER || '');
   // первая часть — через 10 с (было 60): короткий запуск, закрытый крестиком, иначе не доходил вовсе —
   // iOS при закрытии мини-приложения не всегда сообщает плееру «свернули»
-  soon(prevCut() ? 3000 : 10000, 'старт');
+  soon(prevCut() || prevUnsentTail() ? 3000 : 10000, 'старт');
   // сбой — отправляем быстро
   onLog((m) => { if (/⚠|ОШИБКА|JS-ошибка|Promise-ошибка|зависла|не кнопкой|прервала система/.test(m)) soon(15000, 'сбой'); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastAt > 3000) flush('свернули'); });

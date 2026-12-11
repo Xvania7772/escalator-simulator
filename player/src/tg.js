@@ -7,7 +7,7 @@ try {
   class PremiumWait extends TgErr.FloodWaitError { constructor(a) { super(a); this.premium = true; } }
   const all = [...re.entries()]; re.clear(); re.set(/FLOOD_PREMIUM_WAIT_(\d+)/, PremiumWait); for (const [k, v] of all) re.set(k, v);
 } catch (e) {}
-import { floodGate, floodHit, waitTurn, track } from './dlsched.js';
+import { floodGate, floodHit, waitTurn, track, yieldToNow } from './dlsched.js';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { CTR as TgCTR } from 'telegram/crypto/crypto';
@@ -1017,6 +1017,7 @@ function pickSize(sizes) {
 
 // Обложка: kind 'photo' (пост-обложка альбома) или 'doc' (миниатюра внутри аудиофайла)
 export async function cover(src, id, kind) {
+  await yieldToNow();
   const m = await getMsgOrCopy(src, id);
   let loc, dc, sz;
   if (kind === 'photo') {

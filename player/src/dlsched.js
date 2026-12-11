@@ -20,3 +20,6 @@ export async function waitTurn(ctl) {
   while (!ctl.cancelled && !isNow(ctl) && [...active].some((c) => c !== ctl && isNow(c))) await sleep(250);
 }
 export function track(ctl) { active.add(ctl); return () => active.delete(ctl); }
+// обложки и прочее второстепенное ждут, пока качается песня, которую ждут прямо сейчас (не дольше maxMs):
+// иначе десяток обложек главной упирается в тот же лимит Telegram и песня стартует позже
+export async function yieldToNow(maxMs = 20000) { const end = Date.now() + maxMs; while (Date.now() < end && [...active].some(isNow)) await sleep(250); }

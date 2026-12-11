@@ -28,12 +28,18 @@ export function logText() { return (prevLog ? '--- лог прошлого за�
 // open=true — страница была на экране; при уходе в фон / закрытии ставим false (это не сбой).
 // playing=true — играла музыка. Если страницу убили в фоне посреди музыки (экран заблокирован), open=false,
 // но playing=true и закрытия (pagehide) не было — это тоже обрыв, лог того запуска показываем.
-let sess = { open: true, view: '', t: 0, playing: false }, sessT = null, prevLog = '';
+const TAIL = 150; // строк хвоста в localStorage (~20 КБ)
+let sess = { open: true, view: '', t: 0, playing: false }, sessT = null, prevLog = '', prevUnsent = null;
 function sessSave() {
   clearTimeout(sessT); sessT = null;
-  sess.t = Date.now();
-  try { localStorage.setItem('sess', JSON.stringify(sess)); localStorage.setItem('sesslog', lines.slice(-80).join('\n')); } catch (e) {}
+  sess.t = Date.now(); sess.n = logN;
+  try { localStorage.setItem('sess', JSON.stringify(sess)); localStorage.setItem('sesslog', lines.slice(-TAIL).join('\n')); } catch (e) {}
 }
+// для «Логов семьи»: метка запуска и сколько строк уже ушло владельцу. Не ушедший хвост (песня зависла,
+// iPhone усыпил плеер, его закрыли — и последние строки так и не отправились) досылается при следующем запуске
+export function sessInfo(tag, ver) { sess.tag = tag; sess.ver = ver; sessSoon(); }
+export function markSent(n) { sess.sent = n; sessSoon(); }
+export const prevUnsentTail = () => prevUnsent;
 function sessSoon() { if (!sessT) sessT = setTimeout(sessSave, 3000); }
 // экран, который сейчас открывается: пишем сразу — если на нём упадёт, будем знать где
 export function crumb(view) { sess.view = view; sessSave(); }
@@ -47,6 +53,12 @@ try {
   } else if (p && p.playing && ago < 12 * 60) {
     prevLog = localStorage.getItem('sesslog') || '';
     setTimeout(() => log('⚠ прошлый запуск оборвался, когда музыка играла в фоне (последний признак жизни — ' + agoS + ') — похоже, iOS усыпил или закрыл плеер; лог того запуска — в начале'), 0);
+  } else if (p && ago < 7 * 24 * 60) {
+    // закончился «нормально», но владельцу ушло не всё: досылаем хвост. Версии до 11.12 счёт не вели —
+    // тогда весь сохранённый хвост (один раз)
+    const all = (localStorage.getItem('sesslog') || '').split('\n').filter(Boolean);
+    const left = p.tag ? Math.min(all.length, (p.n || 0) - (p.sent || 0)) : all.length;
+    if (left > 0) prevUnsent = { tag: p.tag || '', ver: p.ver || '', lines: all.slice(-left), when: p.t };
   }
 } catch (e) {}
 document.addEventListener('visibilitychange', () => { sess.open = !document.hidden; sessSave(); });
