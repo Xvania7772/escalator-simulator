@@ -16,7 +16,8 @@ const DC_IP = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 
 const say = (m) => console.log(new Date().toISOString().slice(11, 19) + ' ' + m);
 const errOf = (e) => (e && (e.errorMessage || e.message)) || String(e);
 export const WORK_DEVICE = 'Vinyl · работа';
-const CHANNELS = ['Vinyl · каталог', 'Vinyl · копия', 'Vinyl · архивы'];
+// каталог — последним: если ссылка не сработает, твинк найдёт второй аккаунт в уже привязанных каналах
+const CHANNELS = ['Vinyl · архивы', 'Vinyl · копия', 'Vinyl · каталог'];
 
 async function open(key, device) {
   const ss = new StringSession(key.session);
@@ -75,6 +76,44 @@ async function login() {
 }
 
 // ---------- привязка ----------
+async function findUser(tw, ch, me) {
+  const parts = await tw.getParticipants(ch, { limit: 200 });
+  return parts.find((p) => String(p.id) === String(me.id)) || null;
+}
+// Вступить в канал твинка. Сначала — по одноразовой ссылке-приглашению (без срока: срок считается по часам
+// компьютера, и с «Vinyl · каталог» ссылка оказалась «истёкшей» — INVITE_HASH_EXPIRED). Не вышло — твинк
+// добавляет сам, найдя второй аккаунт в другом своём канале, куда тот уже вступил
+async function join(tw, wk, ch, t, me, chans) {
+  let last = null;
+  for (let a = 1; a <= 2; a++) {
+    let link = null;
+    try {
+      const inv = await tw.invoke(new Api.messages.ExportChatInvite({ peer: ch, usageLimit: 1, title: WORK_DEVICE }));
+      link = inv.link;
+      await wk.invoke(new Api.messages.ImportChatInvite({ hash: link.split('/').pop().replace(/^\+/, '') }));
+      say(t + ': второй аккаунт вступил');
+      return;
+    } catch (e) {
+      last = e;
+      if (/ALREADY/.test(errOf(e))) return;
+      say(t + ': по ссылке не вышло (' + errOf(e) + ')' + (a === 1 ? ', ещё раз' : ''));
+    } finally {
+      // ссылку — отозвать, чтобы не висела
+      if (link) try { await tw.invoke(new Api.messages.EditExportedChatInvite({ peer: ch, link, revoked: true })); } catch (e) {}
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  for (const [name, other] of Object.entries(chans)) {
+    if (other === ch) continue;
+    let u = null;
+    try { u = await findUser(tw, other, me); } catch (e) {}
+    if (!u) continue;
+    await tw.invoke(new Api.channels.InviteToChannel({ channel: ch, users: [u] }));
+    say(t + ': второй аккаунт добавлен твинком (нашёлся в «' + name + '»)');
+    return;
+  }
+  throw last || new Error('не вступил');
+}
 export async function link() {
   if (!process.env.TG_INDEXER || !process.env.TG_WORK) throw new Error('нужны оба ключа: TG_INDEXER и TG_WORK');
   const tw = await open(parseKey(process.env.TG_INDEXER), 'Vinyl · индексатор');
@@ -91,15 +130,9 @@ export async function link() {
       const ch = chans[t];
       if (!ch) { say(t + ': у твинка такого канала нет — пропускаю'); continue; }
       try {
-        if (!mine.has(String(ch.id))) {
-          const inv = await tw.invoke(new Api.messages.ExportChatInvite({ peer: ch, expireDate: Math.floor(Date.now() / 1000) + 600, usageLimit: 1, title: WORK_DEVICE }));
-          const hash = inv.link.split('/').pop().replace(/^\+/, '').replace(/^joinchat\//, '');
-          await wk.invoke(new Api.messages.ImportChatInvite({ hash }));
-          say(t + ': второй аккаунт вступил');
-        }
+        if (!mine.has(String(ch.id))) await join(tw, wk, ch, t, me, chans);
         // твинк узнаёт второй аккаунт среди участников канала (иначе у него нет ключа доступа к этому пользователю)
-        const parts = await tw.getParticipants(ch, { limit: 200 });
-        const u = parts.find((p) => String(p.id) === String(me.id));
+        const u = await findUser(tw, ch, me);
         if (!u) throw new Error('второго аккаунта не видно среди участников');
         try {
           await tw.invoke(new Api.channels.EditAdmin({ channel: ch, userId: u, rank: '',
