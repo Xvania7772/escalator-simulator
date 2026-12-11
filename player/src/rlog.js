@@ -67,7 +67,7 @@ export function startRemoteLog(backend, isPlaying) {
   soon(prevCut() ? 3000 : 10000, 'старт');
   // сбой — отправляем быстро
   onLog((m) => { if (/⚠|ОШИБКА|JS-ошибка|Promise-ошибка|зависла|не кнопкой|прервала система/.test(m)) soon(15000, 'сбой'); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastAt > 20000) flush('свернули'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastAt > 3000) flush('свернули'); });
   window.addEventListener('pagehide', () => flush('закрыли')); // успеет не всегда, но часто
   setInterval(() => {
     const gap = Date.now() - lastAt;

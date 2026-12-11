@@ -1,5 +1,6 @@
 // Реальный бэкенд: MTProto через GramJS, вход под твинком
 import { TelegramClient, Api } from 'telegram';
+import { floodGate, floodHit, waitTurn, track } from './dlsched.js';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { CTR as TgCTR } from 'telegram/crypto/crypto';
@@ -761,11 +762,12 @@ const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connecte
 const CHUNK = 512 * 1024;
 const HEAD = 2 * 1048576, HEAD_THREADS = 4;
 async function getPart(loc, dcId, offset, limit) {
-  let attempt = 0;
+  let attempt = 0, floods = 0;
   lastUse.set(dcId || 0, Date.now());
   if (offset === 0) probe(dcId, 'перед загрузкой');
   for (;;) {
     try {
+      await floodGate();
       if (reviving) await reviving;
       const r = await Promise.race([withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 15000, 'кусок файла'), killP]);
       lastOk.set(dcId || 0, Date.now());
@@ -773,10 +775,16 @@ async function getPart(loc, dcId, offset, limit) {
       return r.bytes;
     } catch (e) {
       const m = e.errorMessage || e.message || String(e);
-      if (++attempt > 6) throw e;
       const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
-      const wait = fw ? (parseInt(fw[1], 10) + 1) * 1000 : 600 * attempt;
-      if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m + (fw ? ' (Telegram просит подождать ' + fw[1] + ' с)' : ''));
+      if (fw) {
+        // ожидание по просьбе Telegram — не ошибка куска: попыток на это больше
+        if (++floods > 12) throw e;
+        if (floodHit(parseInt(fw[1], 10))) log('Telegram просит подождать ' + fw[1] + ' с — все загрузки ждут');
+        continue;
+      }
+      if (++attempt > 6) throw e;
+      const wait = 600 * attempt;
+      if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m);
       if (isTimeout(e)) { await revive('кусок файла'); continue; }
       await sleep(wait);
     }
@@ -879,6 +887,8 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
     while (!ctl.cancelled) {
       // на паузе (с экрана блокировки переключили на другой трек — весь канал ему): ждём, не отменяя
       while (ctl.paused && !ctl.cancelled) await sleep(250);
+      // песню ждут прямо сейчас — остальные загрузки (предзагрузка, трек с прошлого раза) стоят, пока она не скачается
+      await waitTurn(ctl);
       const i = next++;
       if (i >= parts) return;
       const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
@@ -917,7 +927,8 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   for (let k = 0; k < first; k++) ws.push(worker());
   const rampT = first < all ? setTimeout(ramp, 4000) : 0; // начало застряло — всё равно качаем остальное
   if (first >= all) ramped = true;
-  try { await Promise.all(ws); ramp(); await Promise.all(ws); } finally { clearTimeout(rampT); }
+  const untrack = track(ctl);
+  try { await Promise.all(ws); ramp(); await Promise.all(ws); } finally { clearTimeout(rampT); untrack(); }
   if (ctl.cancelled) throw new Error('отменено');
   return { bytes: out, mime: doc.mimeType || 'audio/flac' };
 }

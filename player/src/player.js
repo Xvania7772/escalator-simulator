@@ -372,6 +372,7 @@ function entry(t, isCurrent, noLevel) {
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
+    ctl.isNow = () => current() === t && !ent.patient && !ent.done; // эту песню ждут — у неё приоритет в загрузках
     ent.dl = true; // пока качается — полоса показывает загрузку, потом — выравнивание громкости
     const r = await B.download(t.src, t.id, (done, total) => {
       if (current() === t) { P.progress = done / total; emitProgress(); }

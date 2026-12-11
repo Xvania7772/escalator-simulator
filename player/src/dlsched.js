@@ -1,0 +1,22 @@
+// Очередь загрузок из Telegram (отдельно от tg.js — чтобы проверять без сети).
+// 1) FLOOD_WAIT — ограничение на весь аккаунт плеера (он один на всю семью). Раньше каждый кусок каждой
+//    загрузки ждал сам и повторял одновременно с остальными — и снова получал FLOOD (лог A 11.12: 16 с подряд,
+//    песня так и не началась). Теперь «Telegram просит подождать» — ждут все загрузки разом.
+// 2) Песню, которую ждут прямо сейчас (ctl.isNow()), качают одну: предзагрузка и трек с прошлого раза стоят.
+import { sleep } from './util.js';
+
+let floodUntil = 0;
+const active = new Set();
+export const isNow = (c) => { try { return !!(c.isNow && c.isNow()); } catch (e) { return false; } };
+export async function floodGate() { while (Date.now() < floodUntil) await sleep(Math.min(1000, floodUntil - Date.now())); }
+// true — это новое ожидание (стоит написать в лог)
+export function floodHit(sec) {
+  const until = Date.now() + (sec + 1) * 1000;
+  const fresh = until > floodUntil + 1500;
+  floodUntil = Math.max(floodUntil, until);
+  return fresh;
+}
+export async function waitTurn(ctl) {
+  while (!ctl.cancelled && !isNow(ctl) && [...active].some((c) => c !== ctl && isNow(c))) await sleep(250);
+}
+export function track(ctl) { active.add(ctl); return () => active.delete(ctl); }
