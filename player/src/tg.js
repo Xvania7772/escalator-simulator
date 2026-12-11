@@ -1,5 +1,12 @@
 // Реальный бэкенд: MTProto через GramJS, вход под твинком
-import { TelegramClient, Api } from 'telegram';
+import { TelegramClient, Api, errors as TgErr } from 'telegram';
+// GramJS превращает и FLOOD_WAIT, и FLOOD_PREMIUM_WAIT в одну ошибку «FLOOD» — а это разные вещи: второе —
+// ограничение скорости скачивания у аккаунта без Telegram Premium. Помечаем его, чтобы в логе было видно, какое
+try {
+  const re = TgErr.rpcErrorRe;
+  class PremiumWait extends TgErr.FloodWaitError { constructor(a) { super(a); this.premium = true; } }
+  const all = [...re.entries()]; re.clear(); re.set(/FLOOD_PREMIUM_WAIT_(\d+)/, PremiumWait); for (const [k, v] of all) re.set(k, v);
+} catch (e) {}
 import { floodGate, floodHit, waitTurn, track } from './dlsched.js';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
@@ -779,7 +786,7 @@ async function getPart(loc, dcId, offset, limit) {
       if (fw) {
         // ожидание по просьбе Telegram — не ошибка куска: попыток на это больше
         if (++floods > 12) throw e;
-        if (floodHit(parseInt(fw[1], 10))) log('Telegram просит подождать ' + fw[1] + ' с — все загрузки ждут');
+        if (floodHit(parseInt(fw[1], 10))) log((e.premium ? 'ограничение скорости аккаунта без Premium: ' : '') + 'Telegram просит подождать ' + fw[1] + ' с — все загрузки ждут');
         continue;
       }
       if (++attempt > 6) throw e;
