@@ -893,7 +893,9 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   const tw = performance.now();
   let tFirst = 0, bFirst = 0, paceLogged = false;
   // экономно: втрое быстрее, чем трек играет (не меньше PACE_MIN). ctl.pace(скачано подряд, размер) — решает плеер
-  const rate = Math.max(PACE_MIN, ctl.dur ? (2.5 * size) / ctl.dur : 0);
+  // замер 11.12: 384 КБ/с три минуты подряд — ни одной просьбы подождать. Быстрее берём только для тяжёлых
+  // (hi-res) треков — чуть быстрее, чем они играют, а не в 2,5 раза: иначе сами упрёмся в лимит
+  const rate = Math.max(PACE_MIN, ctl.dur ? (1.3 * size) / ctl.dur : 0);
   const pacing = () => !ctl.cancelled && !!ctl.pace && ctl.pace(contig * CHUNK, size);
   async function worker() {
     while (!ctl.cancelled) {
