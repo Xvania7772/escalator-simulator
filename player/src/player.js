@@ -322,9 +322,19 @@ function entry(t, isCurrent, noLevel) {
   const toSink = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
   let lv, raw = null;
   const mkLevel = (size, blob) => {
-    lv = levelJob(t.key, t.t, size, (b, end, fin) => { if (!ent.dl && current() === t) { P.progress = Math.min(1, end / size); P.lvl = !fin; emitProgress(); } toSink(b, end, fin); },
+    lv = levelJob(t.key, t.t, size, (b, end, fin) => { ent.lvSent = true; if (!ent.dl && current() === t) { P.progress = Math.min(1, end / size); P.lvl = !fin; emitProgress(); } toSink(b, end, fin); },
       (got) => { if (!got && raw) toSink(raw[0], raw[1], raw[2]); }, isCurrent, blob);
     ent.lv = lv;
+  };
+  // Бросить выравнивание («не успело», нажали ▶, экран заблокирован). Поток получает байты из выравнивания,
+  // и раньше, если его бросали, когда поток уже играл выровненное, поток так и оставался с половиной песни:
+  // звук вставал посреди (11.12, ПК: «Лесная царевна» встала на 2:30, через 15 с сторож переключил на файл).
+  // Теперь: поток уже играет выровненное — выравнивание доделывается для него; иначе поток получит исходник
+  ent.dropLevel = (why) => {
+    if (!lv || lv.failed) return;
+    if (ent.sink && ent.lvSent) { log('громкость «' + t.t + '»: поток уже играет выровненное — досчитываю для него'); return; }
+    log(why); lv.cancel();
+    if (raw) toSink(raw[0], raw[1], raw[2]); else ent.last = null;
   };
   // Громкость по ходу загрузки (по уже скачанному началу) — только у трека, который ждут сейчас.
   // Предзагрузка выравнивается, когда скачана целиком: по всему файлу, без поправки посреди песни
@@ -358,7 +368,7 @@ function entry(t, isCurrent, noLevel) {
       }
       // на диск вместо исходного — только точно выровненный (по началу — следующий раз выровняется заново)
       if (out && out !== TICK) return diskUrl(t, out, lv.exact ? saved : null);
-      if (!lv.failed) { log('громкость «' + t.t + '»: не успела за ' + all + ' с — играю как есть'); lv.cancel(); }
+      if (!lv.failed) ent.dropLevel('громкость «' + t.t + '»: не успела за ' + all + ' с — играю как есть');
     }
     return URL.createObjectURL(blob);
   };
@@ -586,8 +596,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (levelOn() && noLevel && !cache.has(t.key)) log('громкость «' + t.t + '»: этот трек — как есть, чтобы не ждать (следующие выровняю заранее)');
   const ent = entry(t, true, noLevel);
   // нажали ▶, пока трек из прошлого запуска ещё выравнивался заранее: не ждём — этот раз как есть
-  if (ent.patient) { ent.patient = false; if (!ent.done && ent.lv && !ent.lv.failed) { log('громкость «' + t.t + '»: ещё не готова — этот раз как есть'); ent.lv.cancel(); } }
-  else if (document.hidden && ent.got && !ent.done && ent.lv && !ent.lv.failed) { log('экран заблокирован: громкость «' + t.t + '» ещё выравнивается — играю как есть, ждать нельзя'); ent.lv.cancel(); }
+  if (ent.patient) { ent.patient = false; if (!ent.done && ent.lv && !ent.lv.failed) ent.dropLevel('громкость «' + t.t + '»: ещё не готова — этот раз как есть'); }
+  else if (document.hidden && ent.got && !ent.done && ent.lv && !ent.lv.failed) ent.dropLevel('экран заблокирован: громкость «' + t.t + '» ещё выравнивается — играю как есть, ждать нельзя');
   if (willStream && !ent.done) ent.ctl.headFirst = true; // сначала начало файла — поток заиграет раньше
   busy.loading = !ent.done;
   let url, partial = false, st = null;
@@ -760,12 +770,13 @@ setInterval(() => {
   if (!stallAt || audio.currentTime !== stallPos) { stallPos = audio.currentTime; stallAt = Date.now(); return; }
   const ent = cache.get(t.key);
   if (document.hidden && Date.now() - stallAt > (ent && ent.done ? 1500 : 4000) && ent) { stallAt = 0; onStarve(); return; }
-  if (stallAt && Date.now() - stallAt > 15000 && ent && ent.done) {
+  // файл уже весь скачан — ждать нечего: на полный через 3–6 с (раньше 15 с тишины и на виду)
+  if (stallAt && Date.now() - stallAt > 3000 && ent && ent.done) {
+    log('звук стоит ' + Math.round((Date.now() - stallAt) / 1000) + ' с, а файл уже скачан — переключаюсь на полный');
     stallAt = 0;
-    log('звук стоит 15 с, а файл уже скачан — переключаюсь на полный');
     ent.p.then((full) => { if (current() !== t) return; closeStream(curStream); audio.disableRemotePlayback = false; waitingFull = true; swapToFull(full, null); }).catch(() => {});
   }
-}, 3000);
+}, 1000); // раз в секунду: при проверке раз в 3 с остановку ловили только через 6 с
 
 // Сторож файла: трек играет целиком из памяти, плеер думает «играет», а время стоит (iPhone молча
 // остановил звук — событий нет, в логе тишина). Через 6 с ставим место заново, ещё через 6 — открываем
