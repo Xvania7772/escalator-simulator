@@ -37,8 +37,11 @@ async function cleanup() {
 }
 
 // лимит под музыку; не больше 80% того, что вообще разрешено браузером
+// По умолчанию (сам человек не выбирал) — по месту: чем больше песен, которые уже играли, лежит в телефоне,
+// тем чаще песня стартует сразу, без Telegram и его пауз для аккаунта без Premium
+const defMB = () => (quotaMB >= 7000 ? 5000 : quotaMB >= 3500 ? 2000 : 1000);
 export const limitMB = () => {
-  const want = parseInt(store.get('cacheMB') || '1000', 10);
+  const want = parseInt(store.get('cacheMB') || String(defMB()), 10);
   return quotaMB ? Math.min(want, Math.floor(quotaMB * 0.8)) : want;
 };
 // влезет ли список: сколько нужно докачать и сколько свободно под лимитом с учётом уже скачанного кнопкой
