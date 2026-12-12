@@ -1312,4 +1312,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, playAt, audio, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, P, playContext, playAt, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });

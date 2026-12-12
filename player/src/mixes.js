@@ -14,7 +14,7 @@ function inc(m, a, b, w = 1) {
 }
 function profile() {
   const own = ownerNow();
-  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own + ':' + remoteTaste.v;
+  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own + ':' + remoteTaste.v + ':' + lib.follows.map((f) => f.an).join(',');
   if (prof && key === profKey) return prof;
   // Вес артиста для вас. Главное — что вы слушаете сейчас, а не что когда-то легло в группу:
   //   группа владельца — только «стартовый» вес, растёт как корень из числа треков (300 треков ≈ 35, 10 треков ≈ 6);
@@ -30,6 +30,8 @@ function profile() {
     for (const [a, n] of gc) aw.set(a, 2 * Math.sqrt(n));
   }
   for (const t of likedTracks()) add(t, 3);
+  // подписка — человек сам сказал «мне это нравится»: как ~4 трека с ♥. Пропуски этого артиста вес снижают
+  for (const an of followedArtists()) aw.set(an, (aw.get(an) || 0) + FOLLOW_W);
   for (const [an, w] of listenWeights()) aw.set(an, (aw.get(an) || 0) + w);
   // то же с других устройств этого человека (телефон ↔ ПК), из облака Telegram
   for (const [an, w] of remoteTaste.aw) aw.set(an, (aw.get(an) || 0) + w);
@@ -59,6 +61,12 @@ function profile() {
   relMemo.clear();
   return prof;
 }
+
+const FOLLOW_W = 12;
+// артисты, на которых подписан человек (только те, что есть в каталоге и не в «Не нравится»)
+function followedArtists() { return lib.follows.map((f) => f.an).filter((an) => artistByKey(an) && !isBannedArtist(an)); }
+// треки подписок для волны: до 40 у каждого артиста
+const followPool = () => uniq(followedArtists().flatMap((an) => artistPool(an, 40)));
 
 // Насколько вам нравится артист — множитель для перемешки в миксах: 0.4 (пропускаете) … 1 (нейтрально) … 2.5 (любимый)
 export function affinity(an) {
@@ -229,18 +237,21 @@ export function resolveMix(desc) {
         for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
         const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
         const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(related(an, 4).flatMap((r) => artistPool(r, 25)))));
-        const parts = [{ list: library, p: 0.5 }, { list: liked, p: 0.2 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length);
-        return { list: uniq(library.concat(liked, near, discovery)), parts };
+        const fol = followPool();
+        const parts = [{ list: library, p: 0.5 }, { list: liked, p: 0.2 }, { list: fol, p: 0.15 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length);
+        return { list: uniq(library.concat(liked, fol, near, discovery)), parts };
       }
-      // родственник: своё + похожее на своё; пока своего нет — популярные жанры канала и популярное
+      // родственник: своё + подписки + похожее на своё; пока ничего нет — популярные жанры канала и популярное.
+      // Подписки — отдельная часть поверх прежних долей (без подписок волна та же; с ними ~26–42%): артист с 300 треками иначе утопил бы «своё»
       const mineL = personalTracks();
+      const fol = followPool();
       const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => related(an, 4)).flatMap((r) => artistPool(r, 30)));
       const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
       const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
       const family = popularTracks();
       const parts = mineL.length >= 15
-        ? [{ list: mineL, p: 0.5 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
-        : [{ list: mineL, p: 0.3 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
+        ? [{ list: mineL, p: 0.5 }, { list: fol, p: 0.35 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
+        : [{ list: mineL, p: 0.3 }, { list: fol, p: 0.5 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
       const ps = parts.filter((x) => x.list.length);
       return { list: uniq(ps.flatMap((x) => x.list)), parts: ps };
     }
