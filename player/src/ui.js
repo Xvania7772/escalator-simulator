@@ -5,7 +5,7 @@ import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
 import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
-import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX } from './cloud.js';
+import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { coverColor, hsl } from './color.js';
@@ -14,7 +14,7 @@ import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOf
 import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks } from './mixes.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums } from './mixes.js';
 import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
 
 // ---------- иконки ----------
@@ -188,6 +188,7 @@ const stacks = { home: [{ v: 'home' }], search: [{ v: 'search' }], library: [{ v
 let tab = 'home';
 let viewsEl;
 const top = () => stacks[tab][stacks[tab].length - 1];
+if (typeof location !== 'undefined' && location.search.includes('mock=1')) setTimeout(() => { window.__go = go; }, 0); // для проверок
 export function go(v, args) {
   // уходим со страницы поиска — убираем клавиатуру заранее, а не во время перерисовки
   const ae = document.activeElement;
@@ -469,6 +470,35 @@ function simBox(a) {
   }, 60);
   return box;
 }
+// «♥ В любимое» для альбома
+function albumLikeBtn(a) {
+  const b = h('button', { class: 'btn' });
+  const upd = () => { const on = isSavedAlbum(a.key); b.classList.toggle('pri', !on); fill(b, on ? '♥ В любимом' : '♡ В любимое'); };
+  b.onclick = () => {
+    haptic('light');
+    if (isSavedAlbum(a.key)) { unsaveAlbum(a.key); toast('Альбом убран из любимого'); }
+    else {
+      if (saveAlbum(a.key) === null) { toast('Любимых альбомов уже ' + ALBUM_MAX + ' — уберите какой-нибудь'); return; }
+      toast('Альбом в любимом и в «Моей волне»');
+    }
+    upd();
+  };
+  upd();
+  return b;
+}
+// «Лучшее» на странице артиста: хиты по Deezer + ваше; если Deezer ещё не спрашивали — спрашиваем и дорисовываем
+function bestBox(a) {
+  const box = h('div');
+  const draw = () => {
+    const best = artistBest(a, 10);
+    if (best.length < 3) { box.replaceChildren(); return; } // три и меньше трека — «Лучшее» ничего не добавляет к списку ниже
+    const desc = { type: 'best', id: a.an, title: 'Лучшее: ' + a.name };
+    fill(box, section('Лучшее', h('div', { class: 'sub' }, bestHasHits(a) ? 'популярное по Deezer и ваше' : 'что вы чаще слушаете и лайкаете'), trackList(best, desc, { numbered: true })));
+  };
+  draw();
+  if (!bestAsked(a) && a.tracks.length > 3) loadBest(a).then(() => { if (box.isConnected) draw(); });
+  return box;
+}
 // ---------- виды ----------
 let homeAlbums = null;
 let mixWait = 0;
@@ -539,6 +569,7 @@ const VIEWS = {
       add(body,
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
+        lib.albums.length ? listRow('Любимые альбомы', plural(savedAlbums().length, 'альбом', 'альбома', 'альбомов'), () => go('salbums'), icon('heart', 22)) : null,
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
         // темы группы — подборки владельца; у родственника только его собственные плейлисты
         ...(ownerNow() ? C.topics : []).filter((x) => x !== C.favTopic && x.id !== 1).map((m) => listRow(m.title, 'тема группы · ' + plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), null, mosaic(m.tracks, 'sm', m.title))),
@@ -589,11 +620,20 @@ const VIEWS = {
         h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · ')),
          h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', 'aria-label': 'Поделиться', onclick: () => { const t = a.tracks[0]; if (t) share('a', t.key, a.name); } }, '↗'), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
       playButtons(desc, list),
+      bestBox(a),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
         hscroll(discog(a).flat().slice(0, 20).map(albumTile))) : null,
-      section('Треки', trackList(list, desc, { limit: 50 })),
+      section('Все треки', trackList(list, desc, { limit: 50 })),
       simBox(a));
+  },
+
+  // Любимые альбомы: последние добавленные сверху
+  salbums() {
+    const als = savedAlbums();
+    if (!als.length) return h('div', { class: 'view' }, header('Любимые альбомы'), h('div', { class: 'empty' }, 'Здесь пусто. Откройте альбом и нажмите «♥ В любимое» — он появится здесь и попадёт в «Мою волну».'));
+    return h('div', { class: 'view' }, header('Любимые альбомы', plural(als.length, 'альбом', 'альбома', 'альбомов') + ' · попадают в «Мою волну»'),
+      h('div', { class: 'grid' }, als.map(albumTile)));
   },
 
   // Подписки: лента новых альбомов и треков артистов, на которых подписаны
@@ -698,7 +738,7 @@ const VIEWS = {
         artistByKey(a.ark) ? h('div', { class: 'sub link', onclick: () => go('artist', { an: a.ark }) }, a.artist) : h('div', { class: 'sub' }, a.artist),
         h('div', { class: 'sub' }, [a.year, ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
       playButtons(desc, a.tracks),
-      h('div', { class: 'fbtns l' }, h('button', { class: 'btn', onclick: () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')) }, '↗ Поделиться')),
+      h('div', { class: 'fbtns l' }, albumLikeBtn(a), h('button', { class: 'btn', onclick: () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')) }, '↗ Поделиться')),
       trackList(a.tracks, desc, { numbered: true }));
   },
 

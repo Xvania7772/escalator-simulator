@@ -49,6 +49,7 @@ export const lib = {
   unlikes: [],    // треки из темы «Любимое», которые сняли с лайка
   playlists: [],  // {id, name, tracks:[ключи], created}
   follows: [],    // подписки на артистов: {an: ключ артиста, name, at: когда подписались (мс)}
+  albums: [],     // любимые альбомы: {k: ключ альбома, at: когда добавили (мс)}
   fseen: {},      // до какого поста (по источникам: c, m, h, a, g) новинки подписок уже видели
   ban: { t: [], a: [] }, // «Не нравится»: ключи треков и {an, name} артистов — не попадают в миксы, радио и перемешку
 };
@@ -56,11 +57,11 @@ const listeners = new Set();
 export function onLib(fn) { listeners.add(fn); }
 function emit() { listeners.forEach((f) => f()); }
 
-function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists, follows: lib.follows, fseen: lib.fseen, ban: lib.ban }); }
+function serialize() { return JSON.stringify({ v: 1, likes: lib.likes, unlikes: lib.unlikes, playlists: lib.playlists, follows: lib.follows, albums: lib.albums, fseen: lib.fseen, ban: lib.ban }); }
 function apply(j) {
   if (!j || j.v !== 1) return false;
   lib.likes = j.likes || []; lib.unlikes = j.unlikes || []; lib.playlists = j.playlists || [];
-  lib.follows = j.follows || []; lib.fseen = j.fseen || {};
+  lib.follows = j.follows || []; lib.fseen = j.fseen || {}; lib.albums = j.albums || [];
   lib.ban = { t: (j.ban && j.ban.t) || [], a: (j.ban && j.ban.a) || [] }; banVer++;
   return true;
 }
@@ -126,6 +127,19 @@ export function markFollowsSeen(hi) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => cloudWrite('lib', v).catch(() => {}), 800);
 }
+
+// ---------- любимые альбомы ----------
+// В той же записи «lib» (облако, у каждого своё): ~30 байт на альбом, не больше ALBUM_MAX.
+export const ALBUM_MAX = 300;
+export const isSavedAlbum = (k) => lib.albums.some((x) => x.k === k);
+export function saveAlbum(k) {
+  if (isSavedAlbum(k)) return false;
+  if (lib.albums.length >= ALBUM_MAX) return null;
+  lib.albums.unshift({ k, at: Date.now() });
+  saveLib();
+  return true;
+}
+export function unsaveAlbum(k) { lib.albums = lib.albums.filter((x) => x.k !== k); saveLib(); }
 
 // ---------- «Не нравится» ----------
 // Тоже в записи «lib» (облако, у каждого своё). Пределы: BAN_T треков (~15 КБ) и BAN_A артистов —

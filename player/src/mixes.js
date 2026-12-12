@@ -1,8 +1,8 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
-import { C, likedTracks, artistByKey, ownerNow } from './catalog.js';
+import { C, likedTracks, artistByKey, ownerNow, fold } from './catalog.js';
 import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist, isBanned } from './cloud.js';
 import { hash, store, log, norm } from './util.js';
-import { relCached, topCached, prepare } from './deezer.js';
+import { relCached, topCached, prepare, topByName, fetchTopByName } from './deezer.js';
 import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
 
 // ---------- профиль вкуса ----------
@@ -14,7 +14,7 @@ function inc(m, a, b, w = 1) {
 }
 function profile() {
   const own = ownerNow();
-  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own + ':' + remoteTaste.v + ':' + lib.follows.map((f) => f.an).join(',');
+  const key = C.version + ':' + lib.likes.length + ':' + statsVer.v + ':' + own + ':' + remoteTaste.v + ':' + lib.follows.map((f) => f.an).join(',') + ':' + lib.albums.map((x) => x.k).join(',');
   if (prof && key === profKey) return prof;
   // Вес артиста для вас. Главное — что вы слушаете сейчас, а не что когда-то легло в группу:
   //   группа владельца — только «стартовый» вес, растёт как корень из числа треков (300 треков ≈ 35, 10 треков ≈ 6);
@@ -32,6 +32,8 @@ function profile() {
   for (const t of likedTracks()) add(t, 3);
   // подписка — человек сам сказал «мне это нравится»: как ~4 трека с ♥. Пропуски этого артиста вес снижают
   for (const an of followedArtists()) aw.set(an, (aw.get(an) || 0) + FOLLOW_W);
+  // любимый альбом — артисту как ~3 трека с ♥ (за каждый альбом)
+  for (const al of savedAlbums()) { const an = al.ark || (al.tracks[0] && al.tracks[0].pa); if (an) aw.set(an, (aw.get(an) || 0) + ALBUM_W); }
   for (const [an, w] of listenWeights()) aw.set(an, (aw.get(an) || 0) + w);
   // то же с других устройств этого человека (телефон ↔ ПК), из облака Telegram
   for (const [an, w] of remoteTaste.aw) aw.set(an, (aw.get(an) || 0) + w);
@@ -62,7 +64,10 @@ function profile() {
   return prof;
 }
 
-const FOLLOW_W = 12;
+const FOLLOW_W = 12, ALBUM_W = 9;
+// любимые альбомы, которые есть в каталоге
+export function savedAlbums() { return lib.albums.map((x) => C.albums.get(x.k)).filter(Boolean); }
+const savedAlbumTracks = () => savedAlbums().flatMap((al) => al.tracks).filter((t) => !isBanned(t));
 // артисты, на которых подписан человек (только те, что есть в каталоге и не в «Не нравится»)
 function followedArtists() { return lib.follows.map((f) => f.an).filter((an) => artistByKey(an) && !isBannedArtist(an)); }
 // треки подписок для волны: до 40 у каждого артиста
@@ -192,9 +197,9 @@ export function topGenres(n = 6) {
 export function popularGenres(n = 6) {
   return [...C.genres.entries()].sort((a, b) => b[1].albums.length - a[1].albums.length).map((x) => x[0]).slice(0, n);
 }
-// своё: лайки и дослушанное этим человеком
+// своё: лайки, любимые альбомы и дослушанное этим человеком
 function personalTracks() {
-  const out = new Set(likedTracks());
+  const out = new Set(likedTracks().concat(savedAlbumTracks()));
   for (const k of Object.keys(plays)) { const t = C.byKey.get(k); if (t) out.add(t); }
   return [...out];
 }
@@ -218,6 +223,34 @@ export function myTopArtists(n = 15) {
     .sort((a, b) => b[1] - a[1]).slice(0, n).map(([an]) => C.artists.get(an));
 }
 
+// ---------- «Лучшее» у артиста ----------
+// Сначала хиты артиста по Deezer (в их порядке), потом ваше: ♥ и что вы чаще дослушиваете.
+// Одна песня — одна строка: версии («Remastered», «Live», другой альбом) склеиваются, берётся версия из группы, иначе из альбома.
+const baseTitle = (s) => fold(String(s || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
+export function artistBest(a, n = 10) {
+  const own = a.tracks.filter((t) => !isBanned(t));
+  const main = own.filter((t) => t.pa === a.an);
+  const byT = new Map();
+  for (const t of main.length ? main : own) {
+    const b = baseTitle(t.t), c = byT.get(b);
+    const rank = (x) => (x.src === 'g' ? 2 : 0) + (x.al ? 1 : 0);
+    if (!c || rank(t) > rank(c)) byT.set(b, t);
+  }
+  const out = [], seen = new Set();
+  const put = (t) => { if (t && !seen.has(t)) { seen.add(t); out.push(t); } };
+  for (const tt of topByName(a.name) || []) { put(byT.get(fold(tt))); if (out.length >= n) return out; }
+  const mine = [...byT.values()].map((t) => [t, (plays[t.key] || 0) + (isLikedT(t) ? 3 : 0)]).filter((x) => x[1] > 0).sort((x, y) => y[1] - x[1]);
+  for (const [t] of mine) { put(t); if (out.length >= n) break; }
+  return out;
+}
+const likedSet = () => new Set(likedTracks());
+let lsMemo = null, lsKey = '';
+function isLikedT(t) { const k = lib.likes.length + ':' + C.version; if (k !== lsKey) { lsKey = k; lsMemo = likedSet(); } return lsMemo.has(t); }
+// есть ли хиты из Deezer (иначе «Лучшее» — только ваше) и догрузка их
+export const bestHasHits = (a) => (topByName(a.name) || []).length > 0;
+export const bestAsked = (a) => topByName(a.name) !== null;
+export function loadBest(a) { return fetchTopByName(a.name, (nm) => fold(nm) === fold(a.name)); }
+
 // ---------- пулы для плеера ----------
 // Возвращает {list, parts}. parts — доли: из какой части брать следующий трек
 export function resolveMix(desc) {
@@ -225,7 +258,7 @@ export function resolveMix(desc) {
   switch (desc.type) {
     case 'wave': {
       const own = ownerNow();
-      const liked = likedTracks();
+      const liked = uniq(likedTracks().concat(savedAlbumTracks()));
       if (own) {
         const library = C.tracks.filter((t) => t.src === 'g');
         const myArtists = new Set([...p.aw.keys()].filter((a) => (C.artists.get(a) || {}).mine));

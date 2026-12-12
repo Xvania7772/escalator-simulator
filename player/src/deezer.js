@@ -84,3 +84,28 @@ export function prepare(seeds, pickIds) {
   })().finally(() => { busy = null; });
   return busy;
 }
+
+// ---------- «Лучшее» на странице артиста ----------
+// Популярные треки артиста по его имени из каталога: [названия] (пусто — Deezer такого артиста не знает) или null — ещё не спрашивали.
+// Хранится в том же `dzTop` (тот же предел), под ключом 'n:' + имя. same(имя в Deezer) — тот ли это артист (сравнение с транслитом — у вызывающего).
+export function topByName(name) { const e = load('dzTop')['n:' + norm(name)]; return e ? e.t : null; }
+const topBusy = new Map();
+export function fetchTopByName(name, same) {
+  const k = 'n:' + norm(name);
+  if (fresh(load('dzTop')[k])) return Promise.resolve(true);
+  if (topBusy.has(k)) return topBusy.get(k);
+  const p = (async () => {
+    try {
+      const s = await dz('/search/artist?limit=5&q=' + encodeURIComponent(name));
+      const d = ((s && s.data) || []).find((x) => same(x.name));
+      const v = d ? await dz('/artist/' + d.id + '/top?limit=20') : null;
+      const top = load('dzTop');
+      top[k] = { at: now(), t: ((v && v.data) || []).map((x) => norm(x.title_short || x.title)) };
+      save('dzTop', top, TOP_MAX);
+      log('Deezer: «Лучшее» у «' + name + '» — ' + (d ? top[k].t.length + ' популярных' : 'артист не найден'));
+      return true;
+    } catch (e) { log('Deezer: «Лучшее» у «' + name + '» — не ответил (' + e.message + ')'); return false; }
+  })().finally(() => topBusy.delete(k));
+  topBusy.set(k, p);
+  return p;
+}
