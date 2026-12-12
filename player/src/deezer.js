@@ -6,7 +6,7 @@ import { store, log, norm } from './util.js';
 
 const API = 'https://api.deezer.com';
 const TTL = 7 * 86400;
-const REL_MAX = 40, TOP_MAX = 150;
+const REL_MAX = 80, TOP_MAX = 300;
 let seq = 0;
 function jsonp(path) {
   return new Promise((res, rej) => {
@@ -31,10 +31,13 @@ async function dz(path) {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
-function load(key) { return store.json(key, {}); }
+// разобранное держим в памяти: волна спрашивает хиты десятков артистов за раз
+const mem = {};
+function load(key) { return mem[key] || (mem[key] = store.json(key, {})); }
 function save(key, m, max) {
   const ks = Object.keys(m);
   if (ks.length > max) ks.sort((a, b) => m[a].at - m[b].at).slice(0, ks.length - max).forEach((k) => delete m[k]);
+  mem[key] = m;
   store.setJson(key, m);
 }
 const fresh = (e) => e && now() - e.at < TTL;

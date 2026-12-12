@@ -14,8 +14,8 @@ import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOf
 import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
-import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums } from './mixes.js';
-import { autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
+import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
+import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -451,6 +451,26 @@ function waveCard(own, arts, rec) {
       h('div', null, h('b', null, 'Моя волна'), h('span', null, own ? 'ваше и немного нового' : 'под ваш вкус', ' · без конца'))),
     h('div', { class: 'wave-f' }, pics.map((x, i) => cover(x, 'wf' + i))));
 }
+// под «Моей волной»: больше знакомого / баланс / больше нового. Если волна играет — пересобирается сразу
+function waveModes() {
+  const M = [['fam', 'Знакомое'], ['bal', 'Баланс'], ['new', 'Новое']];
+  const box = h('div', { class: 'chips wmode' });
+  const draw = () => fill(box, M.map(([k, n]) => h('button', { class: 'chip' + (waveMode() === k ? ' on' : ''), onclick: () => {
+    if (waveMode() === k) return;
+    haptic('light'); setWaveMode(k); draw();
+    refreshMix();
+    toast(k === 'fam' ? 'Волна: больше знакомого' : k === 'new' ? 'Волна: больше нового' : 'Волна: поровну знакомого и нового');
+  } }, n)));
+  draw();
+  return box;
+}
+// новичку: выбрать любимых артистов — с них начнётся волна
+function onboardCard() {
+  return h('div', { class: 'onb' },
+    h('div', { class: 'onb-t' }, h('b', null, 'Настройте «Мою волну»'), h('span', null, 'Выберите 3–5 любимых исполнителей — волна сразу начнётся с них и похожих')),
+    h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => go('onboard') }, 'Выбрать'),
+      h('button', { class: 'btn', onclick: () => { store.set(ukey('onb'), '1'); rerender(false); } }, 'Не сейчас')));
+}
 function followsSection() {
   const feed = followFeed(20);
   const nNew = feed.filter((x) => x.isNew).length;
@@ -465,7 +485,7 @@ function simBox(a) {
   setTimeout(() => {
     if (!box.isConnected) return;
     let rel = [];
-    try { rel = related(a.an, 15).map((k) => artistByKey(k)).filter((x) => x && x !== a); } catch (e) {}
+    try { rel = similar(a.an, 15).map((k) => artistByKey(k)).filter((x) => x && x !== a); } catch (e) {}
     if (rel.length) fill(box, section('Похожие', hscroll(rel.map(artistTile))));
   }, 60);
   return box;
@@ -521,10 +541,14 @@ const VIEWS = {
     const forgot = ready ? forgotten() : [];
     const myArtists = ready ? myTopArtists(15) : [];
     const pop = own ? [] : popularTracks();
+    // похожие и хиты из Deezer — заранее, чтобы волна по нажатию уже была с ними (не чаще раза в 10 минут)
+    if (ready && C.full) setTimeout(() => warmWave(refreshMix).catch(() => {}), 5000);
     const wk = (ready && weekly(() => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); })) || [];
     return h('div', { class: 'view' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
+      needsOnboard() ? onboardCard() : null,
       waveCard(own, myArtists, rec),
+      waveModes(),
       h('div', { class: 'cards' },
         own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
           : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
@@ -626,6 +650,47 @@ const VIEWS = {
         hscroll(discog(a).flat().slice(0, 20).map(albumTile))) : null,
       section('Все треки', trackList(list, desc, { limit: 50 })),
       simBox(a));
+  },
+
+  // Быстрый старт: выбрать любимых артистов (станут подписками)
+  onboard(args, s) {
+    s.sel = s.sel || new Set(lib.follows.map((f) => f.an));
+    const base = onboardArtists(60);
+    const out = h('div', { class: 'grid pk' });
+    const done = h('button', { class: 'btn pri wide onb-done' });
+    const upd = () => { done.disabled = !s.sel.size; fill(done, s.sel.size ? 'Готово · ' + s.sel.size : 'Выберите хотя бы одного'); };
+    const tile = (a) => {
+      const el = h('div', { class: 'tile pick' + (s.sel.has(a.an) ? ' sel' : ''), onclick: () => { haptic('light'); s.sel.has(a.an) ? s.sel.delete(a.an) : s.sel.add(a.an); el.classList.toggle('sel', s.sel.has(a.an)); upd(); } },
+        cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name), h('div', { class: 'tt c' }, a.name));
+      return el;
+    };
+    const flt = h('input', { class: 'inp', type: 'search', placeholder: 'Найти исполнителя', value: s.f || '' });
+    const draw = () => {
+      const f = norm(flt.value); s.f = flt.value;
+      let list = base;
+      if (f) {
+        const ff = fold(f);
+        list = [];
+        for (const a of C.artists.values()) if (a.main && a.tracks.length >= 3 && (a.an.includes(f) || (a._f || (a._f = fold(a.an))).includes(ff))) { list.push(a); if (list.length >= 60) break; }
+      }
+      // выбранные — всегда видны сверху
+      const sel = [...s.sel].map((an) => artistByKey(an)).filter((a) => a && !list.includes(a));
+      fill(out, sel.concat(list).map(tile));
+      if (!list.length && f) out.appendChild(h('div', { class: 'empty' }, 'Не нашлось'));
+    };
+    let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(draw, 200); });
+    done.onclick = () => {
+      if (!s.sel.size) return;
+      haptic('medium');
+      let n = 0;
+      for (const an of s.sel) { const a = artistByKey(an); if (a && !isFollowed(an) && follow(an, a.name, catalogHi())) n++; }
+      store.set(ukey('onb'), '1');
+      toast(n ? 'Готово: волна начнётся с ваших исполнителей' : 'Готово');
+      back();
+    };
+    draw(); upd();
+    return h('div', { class: 'view' }, header('Ваши исполнители', 'Выберите 3–5. Они станут подписками, а «Моя волна» начнётся с них и похожих'),
+      flt, out, h('div', { class: 'onb-bar' }, done));
   },
 
   // Любимые альбомы: последние добавленные сверху

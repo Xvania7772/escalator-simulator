@@ -1,7 +1,7 @@
 // Подборки: «Моя волна», миксы по артистам, жанровые миксы, радио по треку, забытое, новое в канале
 import { C, likedTracks, artistByKey, ownerNow, fold } from './catalog.js';
 import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist, isBanned } from './cloud.js';
-import { hash, store, log, norm } from './util.js';
+import { hash, store, log, norm, ukey } from './util.js';
 import { relCached, topCached, prepare, topByName, fetchTopByName } from './deezer.js';
 import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
 
@@ -175,7 +175,9 @@ function artistPool(an, cap = 60) {
   if (!a) return [];
   const mine = a.tracks.filter((t) => t.src === 'g');
   const other = a.tracks.filter((t) => t.src !== 'g');
-  return mine.concat(other).slice(0, cap);
+  // хиты по Deezer — в начало: иначе в первые cap треков большого артиста они могут не попасть
+  const hits = topByName(a.name) ? artistHits(a, 10) : [];
+  return uniq(hits.concat(mine, other)).slice(0, cap);
 }
 const uniq = (arr) => [...new Set(arr)];
 
@@ -203,6 +205,17 @@ function personalTracks() {
   for (const k of Object.keys(plays)) { const t = C.byKey.get(k); if (t) out.add(t); }
   return [...out];
 }
+// Новичку показываем «выберите любимых артистов»: родственник, у которого ещё мало своего и меньше 3 подписок
+export function needsOnboard() {
+  if (ownerNow() || store.get(ukey('onb')) === '1') return false;
+  return lib.follows.length < 3 && personalTracks().length < 15;
+}
+// кандидаты для выбора: самые «выкладываемые» артисты каналов, потом ваши
+export function onboardArtists(n = 60) {
+  const seen = new Set(), out = [];
+  for (const t of popularTracks()) { if (!seen.has(t.pa)) { seen.add(t.pa); const a = C.artists.get(t.pa); if (a && !isBannedArtist(a.an)) out.push(a); } if (out.length >= n) break; }
+  return out;
+}
 // «Моё» в медиатеке родственника: лайки, дослушанное и треки из его плейлистов (группа владельца — не его)
 export function personalLibrary() {
   const ts = new Set(personalTracks());
@@ -227,7 +240,7 @@ export function myTopArtists(n = 15) {
 // Сначала хиты артиста по Deezer (в их порядке), потом ваше: ♥ и что вы чаще дослушиваете.
 // Одна песня — одна строка: версии («Remastered», «Live», другой альбом) склеиваются, берётся версия из группы, иначе из альбома.
 const baseTitle = (s) => fold(String(s || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
-export function artistBest(a, n = 10) {
+function byTitle(a) {
   const own = a.tracks.filter((t) => !isBanned(t));
   const main = own.filter((t) => t.pa === a.an);
   const byT = new Map();
@@ -236,6 +249,18 @@ export function artistBest(a, n = 10) {
     const rank = (x) => (x.src === 'g' ? 2 : 0) + (x.al ? 1 : 0);
     if (!c || rank(t) > rank(c)) byT.set(b, t);
   }
+  return byT;
+}
+// только хиты по Deezer (то, что есть в каталоге), в их порядке
+export function artistHits(a, n = 10) {
+  const tops = topByName(a.name);
+  if (!tops || !tops.length) return [];
+  const byT = byTitle(a), out = [];
+  for (const tt of tops) { const t = byT.get(fold(tt)); if (t && !out.includes(t)) out.push(t); if (out.length >= n) break; }
+  return out;
+}
+export function artistBest(a, n = 10) {
+  const byT = byTitle(a);
   const out = [], seen = new Set();
   const put = (t) => { if (t && !seen.has(t)) { seen.add(t); out.push(t); } };
   for (const tt of topByName(a.name) || []) { put(byT.get(fold(tt))); if (out.length >= n) return out; }
@@ -250,6 +275,93 @@ function isLikedT(t) { const k = lib.likes.length + ':' + C.version; if (k !== l
 export const bestHasHits = (a) => (topByName(a.name) || []).length > 0;
 export const bestAsked = (a) => topByName(a.name) !== null;
 export function loadBest(a) { return fetchTopByName(a.name, (nm) => fold(nm) === fold(a.name)); }
+
+// ---------- похожие артисты: сначала Deezer (по поведению слушателей), иначе — по жанрам и темам ----------
+// Имена Deezer сводятся к каталогу напрямую или через транслит («Kino» → «Кино»).
+let foldIdx = null, foldVer = -1;
+function byFold(name) {
+  if (foldVer !== C.version) {
+    foldIdx = new Map();
+    for (const [an, a] of C.artists) if (a.main && a.tracks.length >= 3) { const f = fold(an); if (!foldIdx.has(f)) foldIdx.set(f, an); }
+    foldVer = C.version;
+  }
+  return foldIdx.get(fold(name));
+}
+const simMemo = new Map();
+let simVer = '';
+export function similar(an, n = 6) {
+  const a = C.artists.get(an);
+  const r = a ? relCached(a.name) : null;
+  const key = an + ':' + n;
+  const ver = C.version + ':' + profKey;
+  if (ver !== simVer) { simMemo.clear(); simVer = ver; }
+  const m = simMemo.get(key);
+  if (m && m.r === r) return m.out;
+  const out = [];
+  if (r) for (const [nm] of r) {
+    const k0 = norm(nm), k = C.artists.has(k0) && C.artists.get(k0).tracks.length >= 3 ? k0 : byFold(nm);
+    if (k && k !== an && !out.includes(k)) out.push(k);
+    if (out.length >= n) break;
+  }
+  if (out.length < n) for (const k of related(an, n + 4)) { if (!out.includes(k) && k !== an) out.push(k); if (out.length >= n) break; }
+  simMemo.set(key, { r, out });
+  return out;
+}
+
+// ---------- догрузка из Deezer для волны: похожие на ваших артистов и хиты артистов волны ----------
+// Не чаще раза в 10 минут; ответы — в dzRel/dzTop на неделю (CACHE.md). onDone — если что-то новое пришло.
+let warmAt = 0, warmSig = '', warmJob = null;
+function waveSeeds() {
+  const p = profile();
+  const rc = new Map();
+  for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
+  const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
+  const top = [...p.aw.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  return uniq(followedArtists().concat(recentA, top)).filter((an) => C.artists.has(an) && !isBannedArtist(an)).slice(0, 15);
+}
+export function warmWave(onDone) {
+  if (warmJob) return warmJob;
+  if (!C.full) return Promise.resolve(false);
+  // те же артисты — не чаще раза в 10 минут; появились новые (подписались, выбрали при старте) — сразу
+  const seeds = waveSeeds(), sig = seeds.join(',');
+  if (!seeds.length || (sig === warmSig && Date.now() - warmAt < 10 * 60e3)) return Promise.resolve(false);
+  warmAt = Date.now(); warmSig = sig;
+  warmJob = (async () => {
+    const names = seeds.map((an) => C.artists.get(an).name);
+    const missRel = () => names.filter((nm) => !relCached(nm));
+    const before = missRel().length;
+    // prepare общий с «Открытиями недели»: если он был занят их запросами — повторяем для своих
+    for (let i = 0; i < 2 && missRel().length; i++) await prepare(names, () => []).catch(() => false);
+    // хиты: подписки и ваши артисты, затем похожие на первые 8
+    const arts = uniq(seeds.concat(seeds.slice(0, 8).flatMap((an) => similar(an, 4)))).slice(0, 30).map((an) => C.artists.get(an)).filter(Boolean);
+    const need = arts.filter((a) => topByName(a.name) === null);
+    let i = 0;
+    await Promise.all([0, 1, 2].map(async () => { while (i < need.length) await loadBest(need[i++]).catch(() => false); }));
+    const changed = need.length > 0 || missRel().length < before;
+    if (changed && onDone) onDone();
+    return changed;
+  })().finally(() => { warmJob = null; });
+  return warmJob;
+}
+
+// ---------- режим волны: больше знакомого / баланс / больше нового ----------
+// Хранится у человека на этом устройстве (localStorage `wmode`). Меняет доли частей волны: знакомые части ×2 или ×0.5.
+export const waveMode = () => store.get(ukey('wmode')) || 'bal';
+export function setWaveMode(m) { store.set(ukey('wmode'), m); }
+function modeParts(parts) {
+  const m = waveMode();
+  if (m === 'bal') return parts;
+  const k = m === 'fam' ? 2 : 0.5;
+  return parts.map((x) => ({ ...x, p: x.p * (x.fam ? k : 1 / k) }));
+}
+// хиты по Deezer у артистов этих треков — в перемешке весят больше (×2.5)
+function hitSet(lists) {
+  const ans = new Set();
+  for (const l of lists) for (const t of l) ans.add(t.pa);
+  const out = new Set();
+  for (const an of ans) { const a = C.artists.get(an); if (a && topByName(a.name)) for (const t of artistHits(a, 10)) out.add(t.key); }
+  return out;
+}
 
 // ---------- пулы для плеера ----------
 // Возвращает {list, parts}. parts — доли: из какой части брать следующий трек
@@ -269,30 +381,30 @@ export function resolveMix(desc) {
         const rc = new Map();
         for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
         const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
-        const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(related(an, 4).flatMap((r) => artistPool(r, 25)))));
+        const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(similar(an, 4).flatMap((r) => artistPool(r, 25)))));
         const fol = followPool();
-        const parts = [{ list: library, p: 0.5 }, { list: liked, p: 0.2 }, { list: fol, p: 0.15 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length);
-        return { list: uniq(library.concat(liked, fol, near, discovery)), parts };
+        const parts = modeParts([{ list: library, p: 0.5, fam: 1 }, { list: liked, p: 0.2, fam: 1 }, { list: fol, p: 0.15, fam: 1 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length));
+        return { list: uniq(library.concat(liked, fol, near, discovery)), parts, hits: hitSet([fol, near]) };
       }
       // родственник: своё + подписки + похожее на своё; пока ничего нет — популярные жанры канала и популярное.
       // Подписки — отдельная часть поверх прежних долей (без подписок волна та же; с ними ~26–42%): артист с 300 треками иначе утопил бы «своё»
       const mineL = personalTracks();
       const fol = followPool();
-      const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => related(an, 4)).flatMap((r) => artistPool(r, 30)));
+      const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => similar(an, 4)).flatMap((r) => artistPool(r, 30)));
       const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
       const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
       const family = popularTracks();
       const parts = mineL.length >= 15
-        ? [{ list: mineL, p: 0.5 }, { list: fol, p: 0.35 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
-        : [{ list: mineL, p: 0.3 }, { list: fol, p: 0.5 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
-      const ps = parts.filter((x) => x.list.length);
-      return { list: uniq(ps.flatMap((x) => x.list)), parts: ps };
+        ? [{ list: mineL, p: 0.5, fam: 1 }, { list: fol, p: 0.35, fam: 1 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
+        : [{ list: mineL, p: 0.3, fam: 1 }, { list: fol, p: 0.5, fam: 1 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
+      const ps = modeParts(parts.filter((x) => x.list.length));
+      return { list: uniq(ps.flatMap((x) => x.list)), parts: ps, hits: hitSet([fol, near]) };
     }
     case 'amix': {
-      const rel = related(desc.id, 6);
+      const rel = similar(desc.id, 6);
       const core = artistPool(desc.id, 80);
       const near = uniq(rel.flatMap((r) => artistPool(r, 40)));
-      return { list: uniq(core.concat(near)), parts: [{ list: core, p: 0.45 }, { list: near, p: 0.55 }].filter((x) => x.list.length) };
+      return { list: uniq(core.concat(near)), parts: [{ list: core, p: 0.45 }, { list: near, p: 0.55 }].filter((x) => x.list.length), hits: hitSet([core, near]) };
     }
     case 'gmix': {
       const ch = genreTracks(desc.id, 1500);
@@ -304,10 +416,10 @@ export function resolveMix(desc) {
       const t = C.byKey.get(desc.id);
       if (!t) return { list: [] };
       const core = uniq(t.ars.flatMap((a) => artistPool(a, 60)));
-      const near = uniq(related(t.pa, 6).flatMap((r) => artistPool(r, 40)));
+      const near = uniq(similar(t.pa, 6).flatMap((r) => artistPool(r, 40)));
       const gen = t.al ? uniq(t.al.genres.flatMap((g) => genreTracks(g.toLowerCase(), 300))) : [];
       const parts = [{ list: core, p: 0.35 }, { list: near, p: 0.45 }, { list: gen, p: 0.2 }].filter((x) => x.list.length);
-      return { list: uniq([t].concat(core, near, gen)), parts, first: t };
+      return { list: uniq([t].concat(core, near, gen)), parts, first: t, hits: hitSet([core, near]) };
     }
     case 'forgot': return { list: forgotten() };
     default: return null;

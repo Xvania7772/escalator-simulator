@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity, related, followTracks, weekly, artistBest } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
@@ -99,7 +99,7 @@ function nudge(t, v) {
   if (!t) return;
   const ars = t.ars || [t.pa];
   for (const a of ars) sess.set(a, Math.max(-6, Math.min(6, (sess.get(a) || 0) + v)));
-  try { for (const r of related(t.pa, 4)) if (!ars.includes(r)) sess.set(r, Math.max(-6, Math.min(6, (sess.get(r) || 0) + v / 2))); } catch (e) {}
+  try { for (const r of similar(t.pa, 4)) if (!ars.includes(r)) sess.set(r, Math.max(-6, Math.min(6, (sess.get(r) || 0) + v / 2))); } catch (e) {}
 }
 function repickAhead() {
   if (!P.ctx || !P.shuffle || !TASTE_TYPES.includes(P.ctx.type)) return;
@@ -134,6 +134,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
   const veryRecent = new Set(qKeys.slice(-Math.min(list.length - 1, 20)));
   const last = P.queue.length ? P.queue[P.queue.length - 1].t : null;
   const byTaste = P.ctx && TASTE_TYPES.includes(P.ctx.type);
+  const hits = P.ctx && P.ctx.hits;
   const aff = new Map();
   if (byTaste) for (const a of cnt.keys()) aff.set(a, affinity(a));
   for (const relax of [0, 1, 2]) {
@@ -149,6 +150,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
       w /= 1 + (skips[t.key] || 0);
       if (!plays[t.key]) w *= 1.25;
       if (byTaste) w *= aff.get(t.pa) * sessW(t.pa);
+      if (hits && hits.has(t.key)) w *= 2.5; // хит артиста по Deezer
       cand.push(t); ws.push(w); sum += w;
     }
     if (!cand.length) { if (strict) return null; continue; }
@@ -215,7 +217,8 @@ export function playContext(desc, start, opts = {}) {
   if (!list.length) return;
   if (MIX_TYPES.includes(desc.type) && opts.shuffle == null) opts.shuffle = true; // миксы всегда перемешаны
   if (opts.shuffle != null) { P.shuffle = opts.shuffle; store.set(ukey('shuffle'), P.shuffle ? '1' : '0'); }
-  P.ctx = { ...desc, list, parts: r.parts };
+  P.ctx = { ...desc, list, parts: r.parts, hits: r.hits };
+  if (MIX_TYPES.includes(desc.type)) warmWave(refreshMix).catch(() => {});
   if (P.shuffle) {
     P.queue = P.queue.slice(Math.max(0, P.qi - 30), P.qi + 1); // хвост истории для «назад»
     P.qi = P.queue.length - 1;
@@ -228,6 +231,16 @@ export function playContext(desc, start, opts = {}) {
     P.qi = Math.max(0, start ? list.indexOf(start) : 0);
   }
   playAt(P.qi);
+}
+
+// Пересобрать играющий микс (пришли похожие/хиты из Deezer, сменили режим волны): играющий и следующий остаются
+export function refreshMix() {
+  if (!P.ctx || !MIX_TYPES.includes(P.ctx.type)) return;
+  const r = resolveMix(P.ctx);
+  if (!r || !r.list.length) return;
+  P.ctx.list = r.list; P.ctx.parts = r.parts; P.ctx.hits = r.hits; P.ctx._k = undefined;
+  repickAhead();
+  emit();
 }
 
 export function setShuffle(on) {
