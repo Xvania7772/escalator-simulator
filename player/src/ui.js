@@ -460,7 +460,7 @@ function waveModes() {
     haptic('light'); setWaveMode(k); draw();
     refreshMix();
     toast(k === 'fam' ? 'Волна: больше знакомого' : k === 'new' ? 'Волна: больше нового' : 'Волна: поровну знакомого и нового');
-  } }, n)));
+  } }, n)), h('button', { class: 'chip', onclick: () => { haptic('light'); go('onboard'); } }, '⚙ Исполнители'));
   draw();
   return box;
 }
@@ -655,10 +655,11 @@ const VIEWS = {
   // Быстрый старт: выбрать любимых артистов (станут подписками)
   onboard(args, s) {
     s.sel = s.sel || new Set(lib.follows.map((f) => f.an));
+    s.was = s.was || new Set(s.sel); // уже подписан — снятая галочка отписывает
     const base = onboardArtists(60);
     const out = h('div', { class: 'grid pk' });
     const done = h('button', { class: 'btn pri wide onb-done' });
-    const upd = () => { done.disabled = !s.sel.size; fill(done, s.sel.size ? 'Готово · ' + s.sel.size : 'Выберите хотя бы одного'); };
+    const upd = () => { done.disabled = !s.sel.size && !s.was.size; fill(done, s.sel.size ? 'Готово · ' + s.sel.size : s.was.size ? 'Готово · отписаться от всех' : 'Выберите хотя бы одного'); };
     const tile = (a) => {
       const el = h('div', { class: 'tile pick' + (s.sel.has(a.an) ? ' sel' : ''), onclick: () => { haptic('light'); s.sel.has(a.an) ? s.sel.delete(a.an) : s.sel.add(a.an); el.classList.toggle('sel', s.sel.has(a.an)); upd(); } },
         cover(a.albums[0] || a.tracks.find((t) => hasCover(t)) || null, 'big round', a.name), h('div', { class: 'tt c' }, a.name));
@@ -680,10 +681,12 @@ const VIEWS = {
     };
     let ft; flt.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(draw, 200); });
     done.onclick = () => {
-      if (!s.sel.size) return;
+      if (!s.sel.size && !s.was.size) return;
       haptic('medium');
       let n = 0;
       for (const an of s.sel) { const a = artistByKey(an); if (a && !isFollowed(an) && follow(an, a.name, catalogHi())) n++; }
+      for (const an of s.was) if (!s.sel.has(an) && isFollowed(an)) { unfollow(an); n++; }
+      refreshMix();
       store.set(ukey('onb'), '1');
       toast(n ? 'Готово: волна начнётся с ваших исполнителей' : 'Готово');
       back();
@@ -991,6 +994,7 @@ const VIEWS = {
       section('Экран',
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
         h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
+      section('Моя волна', h('div', { class: 'kv lk', onclick: () => go('onboard') }, (lib.follows.length ? 'Ваши исполнители: ' + lib.follows.length : 'Исполнители не выбраны') + ' — выбрать заново ›')),
       section('Не нравится', h('div', { class: 'kv lk', onclick: () => go('banned') }, lib.ban.t.length || lib.ban.a.length
         ? plural(lib.ban.t.length, 'трек', 'трека', 'треков') + ', ' + plural(lib.ban.a.length, 'артист', 'артиста', 'артистов') + ' — посмотреть и вернуть ›'
         : 'Пока ничего. В меню трека «🚫 Не нравится» — он и не попадётся в миксах и радио.')),
