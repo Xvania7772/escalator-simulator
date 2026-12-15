@@ -1308,9 +1308,11 @@ function runSearch() {
   const desc = { type: 'list', title: 'Поиск: ' + q, list: r.tracks };
   const serverBox = h('div');
   fill(searchOut,
+    // сразу после запуска часть названий ещё не подготовлена для поиска: результаты неполные, поиск повторится сам
+    r.partial ? h('div', { class: 'sub partial' }, '⏳ Каталог ещё готовится — показаны не все результаты, список дополнится сам') : null,
     r.artists.length ? section('Артисты', hscroll(r.artists.map((a) => rsOn(artistTile(a), 'a', a.an)))) : null,
     r.albums.length ? section('Альбомы', hscroll(r.albums.map((a) => rsOn(albumTile(a), 'al', a.key)))) : null,
-    section('Треки', trackList(r.tracks, desc, { limit: 60, empty: channelComplete() ? 'Ничего не найдено' : 'В индексе нет — ищу в канале…' })),
+    section('Треки', trackList(r.tracks, desc, { limit: 60, empty: r.partial ? 'Каталог ещё готовится — ищу…' : channelComplete() ? 'Ничего не найдено' : 'В индексе нет — ищу в канале…' })),
     serverBox);
   // Пока канал не проиндексирован целиком — дополнительно ищем на сервере Telegram
   if (!channelComplete() && q.length >= 2) {
