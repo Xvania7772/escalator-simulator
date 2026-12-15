@@ -457,3 +457,29 @@ export function gainFor(lufs, peak) {
 }
 
 export { NEED };
+
+// ---------- диагностика: номера первых кадров ----------
+// Браузер считает время песни по номерам в заголовках кадров. Если в файле они сбиты (все 0, не по порядку),
+// звук идёт, а позиция стоит — так в логе видно, виноват ли сам файл
+function codedNum(b, i) {
+  const c = b[i];
+  const n = c < 0x80 ? 1 : (c & 0xe0) === 0xc0 ? 2 : (c & 0xf0) === 0xe0 ? 3 : (c & 0xf8) === 0xf0 ? 4 : (c & 0xfc) === 0xf8 ? 5 : (c & 0xfe) === 0xfc ? 6 : 7;
+  let v = n === 1 ? c : n === 7 ? 0 : c & (0xff >> (n + 1));
+  for (let k = 1; k < n; k++) v = v * 64 + (b[i + k] & 0x3f);
+  return v;
+}
+export function probeFrames(b, end, k = 12) {
+  const info = parseInfo(b, end);
+  if (!info) return null;
+  const frames = [];
+  let i = info.first, varBlock = null;
+  while (frames.length < k) {
+    let fr = null;
+    try { fr = decodeFrame(b, i, end, info); } catch (e) { break; }
+    if (!fr) break;
+    varBlock = b[i + 1] & 1;
+    frames.push([codedNum(b, i + 4), fr.h.bs]);
+    i = fr.end;
+  }
+  return { rate: info.rate, total: info.total, varBlock, frames };
+}

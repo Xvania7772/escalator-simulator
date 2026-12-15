@@ -7,6 +7,7 @@ import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
 import { getLyrics, lineAt } from './lyrics.js';
+import { probeFrames } from './flac.js';
 
 let B = null;
 export function setPlayerBackend(b) { B = b; }
@@ -715,6 +716,30 @@ function watchStart() {
     if (now > end) clearInterval(watchT);
   }, 100);
 }
+
+// Диагностика «звук есть, а полоска стоит» (ПК, «Атлантида»): позиция не двигается ≥5 с, хотя плеер играет и
+// данные есть. Раз на трек — в лог: готовность, длительность, файл/поток, сколько пришло timeupdate, и для
+// файла — номера первых кадров FLAC (по ним браузер считает время)
+let tuN = 0, stuckPos = -1, stuckAt = 0, stuckTu = 0, stuckSaid = null;
+audio.addEventListener('timeupdate', () => { tuN++; });
+setInterval(() => {
+  const t = current();
+  if (!t || audio.paused || audio.ended || audio.readyState < 3 || silent || P.loading) { stuckPos = -1; return; }
+  const pos = audio.currentTime, now = Date.now();
+  if (Math.abs(pos - stuckPos) > 0.05) { stuckPos = pos; stuckAt = now; stuckTu = tuN; return; }
+  if (now - stuckAt < 5000 || stuckSaid === t) return;
+  stuckSaid = t;
+  const isFile = !curStream, src = audio.src || '';
+  log('позиция стоит на ' + pos.toFixed(1) + ' с уже ' + Math.round((now - stuckAt) / 1000) + ' с, а плеер играет: «' + t.t + '», готовность ' + audio.readyState +
+    ', длительность ' + audio.duration + ', ' + (isFile ? 'файл' : 'поток') + ', timeupdate за это время: ' + (tuN - stuckTu) + (document.hidden ? ', экран скрыт' : ''));
+  if (!isFile || !src.startsWith('blob:')) return;
+  fetch(src).then((r) => r.blob()).then((bl) => bl.slice(0, 1 << 20).arrayBuffer()).then((ab) => {
+    const b = new Uint8Array(ab), p = probeFrames(b, b.length);
+    if (!p) { log('кадры «' + t.t + '»: заголовок не прочитан'); return; }
+    log('кадры «' + t.t + '»: ' + p.rate + ' Гц, всего сэмплов ' + p.total + ', ' + (p.varBlock ? 'переменный размер (номер = сэмпл)' : 'постоянный размер (номер = кадр)') +
+      ', первые: ' + p.frames.map((f) => f[0] + '/' + f[1]).join(' '));
+  }).catch((e) => log('кадры «' + t.t + '»: не прочитать — ' + (e && e.message)));
+}, 1000);
 
 // Песня уже играет (поток или начало файла), а докачка оборвалась — пропала связь (тоннель, трасса).
 // Раньше песня так и висела. Теперь качаем заново, сколько-то подождав, и продолжаем с того же места;
