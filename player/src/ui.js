@@ -827,7 +827,10 @@ const VIEWS = {
     let list = [], extra = null, onMore = null;
     if (desc.type === 'likes') list = likedTracks();
     else if (desc.type === 'offline') list = ctxList(desc);
-    else if (desc.type === 'topic') { const x = C.topics.find((z) => String(z.id) === String(desc.id)); list = x ? x.tracks : []; }
+    else if (desc.type === 'topic') {
+      const x = C.topics.find((z) => String(z.id) === String(desc.id)); list = x ? x.tracks : [];
+      if (list.length) extra = ibtn('share', () => shareList(desc.title || (x && x.title) || 'Плейлист', list.map((t) => t.key)), '', 24, 'Поделиться');
+    }
     else if (desc.type === 'weekly') {
       list = weekly() || [];
       return h('div', { class: 'view' }, header(desc.title, 'Новое для вас: похожие артисты, которых вы ещё не слушали. Обновляется каждый понедельник.'), playButtons(desc, list),
@@ -1547,9 +1550,12 @@ function decodePlaylist(b64) {
   }
   return { name, keys };
 }
-function sharePlaylist(p) {
-  const keys = p.tracks.filter((k) => trackByKey(k));
+function sharePlaylist(p) { shareList(p.name, p.tracks); }
+// плейлист, раздел группы — одной ссылкой со списком треков
+function shareList(name, all) {
+  const keys = all.filter((k) => trackByKey(k));
   if (!keys.length) { toast('Плейлист пустой'); return; }
+  const p = { name };
   const { param, n } = encodePlaylist(p.name, keys);
   if (n < keys.length) toast('В ссылку влезли первые ' + n + ' из ' + keys.length + ' треков');
   log('поделиться плейлистом: ' + n + ' из ' + keys.length + ' треков, ссылка ' + param.length + ' символов');
