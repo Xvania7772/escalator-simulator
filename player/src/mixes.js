@@ -66,7 +66,8 @@ function profile() {
 
 const FOLLOW_W = 12, ALBUM_W = 9;
 // любимые альбомы, которые есть в каталоге
-export function savedAlbums() { return lib.albums.map((x) => C.albums.get(x.k)).filter(Boolean); }
+// склеенный альбом мог быть сохранён под двумя ключами — показываем один раз
+export function savedAlbums() { return [...new Set(lib.albums.map((x) => C.albums.get(x.k)).filter(Boolean))]; }
 const savedAlbumTracks = () => savedAlbums().flatMap((al) => al.tracks).filter((t) => !isBanned(t));
 // артисты, на которых подписан человек (только те, что есть в каталоге и не в «Не нравится»)
 function followedArtists() { return lib.follows.map((f) => f.an).filter((an) => artistByKey(an) && !isBannedArtist(an)); }

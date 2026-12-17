@@ -15,8 +15,62 @@ const IDX_NAME = { c: 'каталог канала', m: 'каталог MusicBox
 const meta = {}; // 'g:audio' -> {top,bottom,done,total}
 let topicList = [];
 
+// Альбомы по ключу. Склеенный альбом (см. mergeSameAlbums) находится и по старому ключу: любимые альбомы,
+// ссылки «Поделиться», недавние поиски и обложки миксов не теряются. Перебор — только настоящие альбомы.
+class AlbumMap extends Map {
+  constructor() { super(); this.alias = new Map(); }
+  get(k) { const a = super.get(k); return a !== undefined ? a : this.alias.size ? super.get(this.alias.get(k)) : undefined; }
+  has(k) { return super.has(k) || (this.alias.size > 0 && super.has(this.alias.get(k))); }
+}
+// Один альбом из группы и из канала (или из двух каналов) — один альбом: совпали исполнитель и название,
+// год тот же или у одного из них не указан. Треки — все из обоих (по порядку основного, недостающие — в конец).
+// Основной — альбом канала (он и в «Новом»); если склеен с альбомом группы — отметка mine (виден в «Группе»).
+// Старые ключи — в alt (для «♥ В любимом») и albums.alias (для поиска по ключу).
+const ALB_RANK = { c: 0, m: 1, a: 2, h: 3, g: 9 };
+const albFold = (s) => norm(s).replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
+function mergeSameAlbums(albums, alArr) {
+  const by = new Map();
+  for (const al of albums.values()) {
+    if (al.nt) continue; // подписи без названия («Альбом») не сравниваем
+    const fa = albFold(al.artist), ft = albFold(al.title);
+    if (!fa || !ft) continue;
+    const k = fa + '|' + ft;
+    (by.get(k) || by.set(k, []).get(k)).push(al);
+  }
+  let n = 0;
+  for (const list of by.values()) {
+    if (list.length < 2) continue;
+    // основной первым: канал раньше группы, потом больше треков, потом раньше выложен
+    list.sort((a, b) => (ALB_RANK[a.src] ?? 5) - (ALB_RANK[b.src] ?? 5) || b.tracks.length - a.tracks.length || a.pid - b.pid);
+    const groups = []; // разные годы — разные издания: в одну кучу только совместимые
+    for (const al of list) {
+      const y = String(al.year || '');
+      const g = groups.find((x) => !x.y || !y || x.y === y);
+      if (g) { g.items.push(al); if (!g.y) g.y = y; } else groups.push({ y, items: [al] });
+    }
+    for (const { items } of groups) {
+      if (items.length < 2) continue;
+      const keep = items[0];
+      const has = new Set(keep.tracks);
+      for (const o of items.slice(1)) {
+        o.tracks.forEach((t, i) => { if (!has.has(t)) { has.add(t); keep.tracks.push(t); keep.ix.push(o.ix[i]); } });
+        for (const i of o.ix) if (alArr[i] === o) alArr[i] = keep;
+        for (const g of o.genres) if (!keep.genres.some((x) => x.toLowerCase() === g.toLowerCase())) keep.genres.push(g);
+        if (!keep.year && o.year) keep.year = o.year;
+        if (o.src === 'g' || o.mine) keep.mine = true;
+        (keep.alt || (keep.alt = [])).push(o.key, ...(o.alt || []));
+        albums.delete(o.key);
+        albums.alias.set(o.key, keep.key);
+        n++;
+      }
+    }
+  }
+  if (n !== lastMerged) { lastMerged = n; if (n) log('одинаковых альбомов склеено: ' + n); }
+}
+let lastMerged = 0;
+
 export const C = {
-  tracks: [], byKey: new Map(), artists: new Map(), alias: new Map(), albums: new Map(), genres: new Map(),
+  tracks: [], byKey: new Map(), artists: new Map(), alias: new Map(), albums: new AlbumMap(), genres: new Map(),
   topics: [], favTopic: null, version: 0,
   full: false, // каталог дочитан с диска целиком (до этого главная показывает заглушки, чтобы не прыгала)
   status: { g: '', c: '', stage: '' },
@@ -550,7 +604,7 @@ async function rebuildOnce(background) {
   const T0 = performance.now(); let yN = 0, yMs = 0; const ph = [];
   const mark = (n) => { const w = performance.now() - T0 - yMs; ph.push(n + ' ' + ((w - (ph.w || 0)) / 1000).toFixed(1)); ph.w = w; };
   const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { const a = performance.now(); await yieldNow(); sliceT = performance.now(); yN++; yMs += sliceT - a; } };
-  const tracks = [], byKey = new Map(), artists = new Map(), albums = new Map(), genres = new Map();
+  const tracks = [], byKey = new Map(), artists = new Map(), albums = new AlbumMap(), genres = new Map();
   // новые значения полей трека — по номеру трека в tracks (записываются в сами треки в конце)
   const alArr = [], tpsArr = [];
   // нормализованное название -> номер трека или [номера] (массив — только при совпадении названий)
@@ -593,7 +647,7 @@ async function rebuildOnce(background) {
         al = albums.get(key);
         if (!al) {
           const pc = p._pc2 || (p._pc2 = parseCaption(src, p.cap));
-          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0 };
+          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0, nt: !pc.title };
           albums.set(key, al);
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста.
@@ -654,6 +708,10 @@ async function rebuildOnce(background) {
       al.artist = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0][0];
       al.an = norm(al.artist);
     }
+  }
+  await pause();
+  mergeSameAlbums(albums, alArr);
+  for (const al of albums.values()) {
     for (const g of al.genres) {
       const gk = g.toLowerCase();
       (genres.get(gk) || genres.set(gk, { name: g, albums: [] }).get(gk)).albums.push(al);
@@ -938,7 +996,7 @@ function searchMode(q, mode) {
   const artists = artAll.slice()
     .sort((x, y) => (y.an === qn) - (x.an === qn) || (y.an.startsWith(qn)) - (x.an.startsWith(qn)) || y.main - x.main || y.mine - x.mine || y.tracks.length - x.tracks.length).slice(0, 8);
   const albums = [...C.albums.values()].filter(albHit)
-    .sort((x, y) => (isOwner ? (x.src === 'g' ? 0 : 1) - (y.src === 'g' ? 0 : 1) : 0) || (y.year || 0) - (x.year || 0)).slice(0, 20);
+    .sort((x, y) => (isOwner ? (x.src === 'g' || x.mine ? 0 : 1) - (y.src === 'g' || y.mine ? 0 : 1) : 0) || (y.year || 0) - (x.year || 0)).slice(0, 20);
   // опечатки в названиях треков проверяем у своей группы и у найденных исполнителей (на весь канал — слишком долго)
   const fuzzyArt = mode === 2 ? new Set(artAll.map((a) => a.an)) : null;
   const scored = [];

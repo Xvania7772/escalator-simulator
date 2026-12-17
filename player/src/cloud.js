@@ -131,7 +131,8 @@ export function markFollowsSeen(hi) {
 // ---------- любимые альбомы ----------
 // В той же записи «lib» (облако, у каждого своё): ~30 байт на альбом, не больше ALBUM_MAX.
 export const ALBUM_MAX = 300;
-export const isSavedAlbum = (k) => lib.albums.some((x) => x.k === k);
+// alt — прежние ключи склеенного альбома (catalog.js, mergeSameAlbums): лайк, поставленный по ним, тоже засчитан
+export const isSavedAlbum = (k, alt) => lib.albums.some((x) => x.k === k || (alt && alt.includes(x.k)));
 export function saveAlbum(k) {
   if (isSavedAlbum(k)) return false;
   if (lib.albums.length >= ALBUM_MAX) return null;
@@ -139,7 +140,7 @@ export function saveAlbum(k) {
   saveLib();
   return true;
 }
-export function unsaveAlbum(k) { lib.albums = lib.albums.filter((x) => x.k !== k); saveLib(); }
+export function unsaveAlbum(k, alt) { lib.albums = lib.albums.filter((x) => x.k !== k && !(alt && alt.includes(x.k))); saveLib(); }
 
 // ---------- «Не нравится» ----------
 // Тоже в записи «lib» (облако, у каждого своё). Пределы: BAN_T треков (~15 КБ) и BAN_A артистов —

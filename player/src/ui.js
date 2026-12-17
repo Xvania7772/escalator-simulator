@@ -493,10 +493,10 @@ function simBox(a) {
 // «♥ В любимое» для альбома
 function albumLikeBtn(a) {
   const b = h('button', { class: 'btn' });
-  const upd = () => { const on = isSavedAlbum(a.key); b.classList.toggle('pri', !on); fill(b, on ? '♥ В любимом' : '♡ В любимое'); };
+  const upd = () => { const on = isSavedAlbum(a.key, a.alt); b.classList.toggle('pri', !on); fill(b, on ? '♥ В любимом' : '♡ В любимое'); };
   b.onclick = () => {
     haptic('light');
-    if (isSavedAlbum(a.key)) { unsaveAlbum(a.key); toast('Альбом убран из любимого'); }
+    if (isSavedAlbum(a.key, a.alt)) { unsaveAlbum(a.key, a.alt); toast('Альбом убран из любимого'); }
     else {
       if (saveAlbum(a.key) === null) { toast('Любимых альбомов уже ' + ALBUM_MAX + ' — уберите какой-нибудь'); return; }
       toast('Альбом в любимом и в «Моей волне»');
@@ -622,7 +622,7 @@ const VIEWS = {
             nGuests ? h('button', { class: 'btn wide', onclick: () => { s.guests = true; fillList(); } }, 'Ещё ' + plural(nGuests, 'артист', 'артиста', 'артистов') + (scope === 'all' ? ' с 1–2 треками и из совместных' : ' из совместных треков')) : '');
         } else {
           const byArtist = (a, b) => coll.compare(a.artist, b.artist) || (a.year || 0) - (b.year || 0);
-          items = (mineLib ? mineLib.albums.sort(byArtist) : memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g').sort(byArtist))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
+          items = (mineLib ? mineLib.albums.sort(byArtist) : memo('al' + scope, () => [...C.albums.values()].filter((a) => scope === 'all' || a.src === 'g' || a.mine).sort(byArtist))).filter((a) => !f || (a.an + ' ' + (a.tn || (a.tn = norm(a.title)))).includes(f));
           out.replaceChildren(pager(items, (a) => listRow(a.title, [a.artist, a.year].filter(Boolean).join(' · '), () => go('album', { key: a.key }), null, a)));
         }
         if (mineLib && !items.length && !f) out.replaceChildren(h('div', { class: 'sub' }, 'Здесь появится ваше: что вы лайкаете ♥, дослушиваете и добавляете в плейлисты. Весь каталог — во «Всё».'));
