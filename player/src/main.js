@@ -171,5 +171,7 @@ window.alert = (m) => log('alert: ' + m);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - lastSync > 10 * 60 * 1000) { lastSync = Date.now(); sync(); }
   });
-  for (;;) { await sleep(15 * 60 * 1000); lastSync = Date.now(); await sync(); tellFollows(); }
+  // в фоне не синхронизируем: пересборка каталога (сотни тысяч треков) там убивала WebView посреди трека —
+  // iOS закрывал плеер ровно через 15 мин игры. Вернёшься в приложение — visibilitychange выше догонит
+  for (;;) { await sleep(15 * 60 * 1000); if (document.hidden) continue; lastSync = Date.now(); await sync(); tellFollows(); }
 })();

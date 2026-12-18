@@ -396,27 +396,28 @@ export async function sync() {
     setStage(meta['g:hist'].done ? 'проверяю новое в группе…' : 'загружаю группу…');
     await syncHist('g', (src, M) => {
       setStage('группа: ' + raw.g.audio.size + ' треков (' + Math.min(99, Math.round((M.seen / Math.max(1, M.total)) * 100)) + '%)');
-      if (Date.now() - lastRebuild > 1500) rebuild(true);
+      if (!document.hidden && Date.now() - lastRebuild > 1500) rebuild(true);
     });
     log('группа проиндексирована за ' + Math.round((Date.now() - tg0) / 1000) + ' с');
     C.status.stage = '';
-    if (dirty) await rebuild();
+    // скрытый экран: пересборка — потом (rebuildLater ждёт возврата). В фоне iOS её не выдерживает и закрывает плеер
+    if (dirty) { if (document.hidden) rebuildLater(); else await rebuild(); }
     log('группа: ' + raw.g.audio.size + ' треков, ' + C.albums.size + ' альбомов');
     const t0 = Date.now();
     if (await syncChannelIndex()) C.status.c = '';
     await syncHist('c', (src, M) => {
       C.status.c = Math.min(99, Math.round((M.seen / Math.min(CHANNEL_CAP, Math.max(1, M.total))) * 100)) + '% (' + raw.c.audio.size + ' треков)';
       if (M.seen % 2000 < 100) log('канал: ' + C.status.c + ', ' + Math.round((Date.now() - t0) / 1000) + ' с');
-      if (Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
+      if (!document.hidden && Date.now() - lastRebuild > (raw.c.audio.size < 3000 ? 10000 : 30000)) rebuild(true);
     });
     C.status.c = '';
-    if (dirty) { if (hasC()) rebuildLater(); else await rebuild(); }
+    if (dirty) { if (hasC() || document.hidden) rebuildLater(); else await rebuild(); }
     log('канал: ' + raw.c.audio.size + ' треков, ' + C.albums.size + ' альбомов (' + Math.round((Date.now() - t0) / 1000) + ' с)');
     await syncNewOnly('a', 'a:');
   } catch (e) {
     C.status.stage = '';
     log('индексация прервана: ' + (e.errorMessage || e.message) + ' — продолжу при следующем запуске');
-    rebuild();
+    if (document.hidden) rebuildLater(); else rebuild();
   } finally { syncing = false; }
 }
 // Новые посты «Vinyl · архивы» телефон дочитывает сам — поверх готового каталога, только то, что новее его верха
@@ -675,7 +676,9 @@ async function rebuildOnce(background) {
         // Подходит, если артист альбома — любой из исполнителей трека: «Фиги & План Ломоносова»,
         // «Балу feat. КняZz» — тоже треки альбома «План Ломоносова» / «КняZz».
         // Подпись без «Артист - Альбом» (одни хэштеги) — артиста узнаём после: см. «loose» ниже
-        if (src !== 'g' && al.an && !/^(va|various)/.test(al.an)) {
+        // В группе тоже: после альбома в ту же тему пересылают синглы других артистов («Любимое») —
+        // без проверки они попадали в последний альбом темы (до 60 сообщений после фото)
+        if (al.an && !/^(va|various)/.test(al.an)) {
           const tas = artFolds(r.a);
           const aa = al.a1 !== undefined ? al.a1 : (al.a1 = foldArt(splitArtists(al.artist)[0].split(AMP)[0]));
           if (aa && tas.length && !tas.some((ta) => ta.includes(aa) || aa.includes(ta))) al = null;
