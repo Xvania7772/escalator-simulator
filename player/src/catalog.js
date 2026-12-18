@@ -610,12 +610,26 @@ async function rebuildOnce(background) {
   // нормализованное название -> номер трека или [номера] (массив — только при совпадении названий)
   const dupIdx = new Map();
   const dk = tnOf;
-  const same = (i, t) => { const x = tracks[i]; return x.an === t.an && Math.abs(x.d - t.d) <= 3; };
-  const findDup = (t) => {
+  // Одна запись — один трек: тот же исполнитель и название, длительность ±3 с (разные рипы одного альбома).
+  // Но перезапись песни на новом альбоме бывает на 2–3 с другой («Адель» на «Человек Загадка» 2026 — 4:26,
+  // на «Письмо из Трансильвании» — 4:29): если треки из альбомов с разными названиями, отличаются на 2 с и больше
+  // и файлы разного размера — это разные записи, каждый альбом играет свою. Сборник с той же записью (±1 с)
+  // и тот же файл в двух местах (размер совпал) — по-прежнему один трек
+  const albF = (al) => (al._f !== undefined ? al._f : (al._f = al.nt ? '' : albFold(al.title)));
+  const otherRec = (i, t, al) => {
+    const pa = alArr[i];
+    if (!al || !pa || pa === al) return false;
+    const x = tracks[i];
+    if (x.s === t.s || Math.abs(x.d - t.d) <= 1) return false;
+    const a = albF(al), b = albF(pa);
+    return !!a && !!b && a !== b;
+  };
+  const same = (i, t, al) => { const x = tracks[i]; return x.an === t.an && Math.abs(x.d - t.d) <= 3 && !otherRec(i, t, al); };
+  const findDup = (t, al) => {
     const v = dupIdx.get(dk(t));
     if (v === undefined) return -1;
-    if (!Array.isArray(v)) return same(v, t) ? v : -1;
-    for (const i of v) if (same(i, t)) return i;
+    if (!Array.isArray(v)) return same(v, t, al) ? v : -1;
+    for (const i of v) if (same(i, t, al)) return i;
     return -1;
   };
   const addDup = (t, i) => { const k = dk(t), v = dupIdx.get(k); if (v === undefined) dupIdx.set(k, i); else if (Array.isArray(v)) v.push(i); else dupIdx.set(k, [v, i]); };
@@ -663,7 +677,7 @@ async function rebuildOnce(background) {
         if (al) { if (al.max && al.taken >= al.max) al = null; else al.taken++; }
       }
       const t = makeTrack(src, r);
-      let pi = findDup(t);
+      let pi = findDup(t, al);
       if (pi < 0) {
         pi = tracks.length;
         addDup(t, pi);
