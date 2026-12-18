@@ -3,7 +3,7 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -800,6 +800,7 @@ const VIEWS = {
   album({ key }) {
     const a = C.albums.get(key);
     if (!a) return h('div', { class: 'view' }, header('Альбом не найден'));
+    try { albumReport(a); } catch (e) {}
     const desc = { type: 'album', id: key, title: a.title };
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, cover(a, 'xl'), h('h1', null, a.title),

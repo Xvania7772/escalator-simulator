@@ -866,7 +866,7 @@ async function rebuildOnce(background) {
     t.tps = tpsArr[i] || null;
   }
   // свой файл альбома: исполнители — как у основного трека, альбом и темы группы — свои
-  for (const [c, pi] of owns) { const p = tracks[pi]; c.ars = p.ars; c.arn = p.arn; c.pa = p.pa; c.al = c._al; c.tps = c._tps; }
+  for (const [c, pi] of owns) { const p = tracks[pi]; c.ars = p.ars; c.arn = p.arn; c.pa = p.pa; c.al = c._al; c.tps = c._tps; c.pk = p.key; }
   C.background = background;
   mark('артисты и альбомы');
   C.alias = alias;
@@ -1094,6 +1094,22 @@ function makeTempTrack(rec) {
   const t = makeTrack('c', rec);
   temp.set(t.key, t);
   return t;
+}
+// Состав альбома — в лог (раз за запуск на альбом): какой файл играет каждая строка, откуда обложка.
+// Нужен, чтобы видеть, а не гадать, когда «в альбоме не та запись». Только названия, длительности, номера постов
+const albSaid = new Set();
+export function albumReport(al) {
+  if (!al || albSaid.has(al.key) || albSaid.size > 30) return;
+  albSaid.add(al.key);
+  const mm = (d) => Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0');
+  const rows = al.tracks.map((t, i) => {
+    const cs = coverSource(t);
+    const p = t.pk ? C.byKey.get(t.pk) : null;
+    return (i + 1) + '. «' + t.t + '» ' + mm(t.d) + ' ' + t.key + ' ' + (t.s / 1048576).toFixed(1) + 'МБ' +
+      (p ? ' свой файл (основной ' + p.key + ' ' + mm(p.d) + (p.al ? ' «' + p.al.title + '»' : ' без альбома') + ')' : t.al && t.al !== al ? ' основной из «' + t.al.title + '»' : '') +
+      ' обл:' + (cs ? cs.kind + ' ' + cs.src + cs.id : 'нет');
+  });
+  log('альбом «' + al.title + '» ' + al.key + (al.alt ? ' (склеен с ' + al.alt.join(', ') + ')' : '') + ':\n  ' + rows.join('\n  '));
 }
 export function trackByKey(k) { return C.byKey.get(k) || temp.get(k) || null; }
 
