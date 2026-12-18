@@ -51,9 +51,15 @@ function mergeSameAlbums(albums, alArr) {
     for (const { items } of groups) {
       if (items.length < 2) continue;
       const keep = items[0];
-      const has = new Set(keep.tracks);
+      // одна песня — по номеру основного трека (у своих файлов альбома объекты разные); файл из группы важнее:
+      // его ты переслал и лайкал
+      const at = new Map(keep.ix.map((p, i) => [p, i]));
       for (const o of items.slice(1)) {
-        o.tracks.forEach((t, i) => { if (!has.has(t)) { has.add(t); keep.tracks.push(t); keep.ix.push(o.ix[i]); } });
+        o.tracks.forEach((t, i) => {
+          const p = o.ix[i], j = at.get(p);
+          if (j === undefined) { at.set(p, keep.tracks.length); keep.tracks.push(t); keep.ix.push(p); }
+          else if (t.src === 'g' && keep.tracks[j].src !== 'g') keep.tracks[j] = t;
+        });
         for (const i of o.ix) if (alArr[i] === o) alArr[i] = keep;
         for (const g of o.genres) if (!keep.genres.some((x) => x.toLowerCase() === g.toLowerCase())) keep.genres.push(g);
         if (!keep.year && o.year) keep.year = o.year;
@@ -607,6 +613,7 @@ async function rebuildOnce(background) {
   const tracks = [], byKey = new Map(), artists = new Map(), albums = new AlbumMap(), genres = new Map();
   // новые значения полей трека — по номеру трека в tracks (записываются в сами треки в конце)
   const alArr = [], tpsArr = [];
+  const owns = []; // [свой файл альбома, номер основного трека] — см. own ниже
   // нормализованное название -> номер трека или [номера] (массив — только при совпадении названий)
   const dupIdx = new Map();
   const dk = tnOf;
@@ -678,19 +685,28 @@ async function rebuildOnce(background) {
       }
       const t = makeTrack(src, r);
       let pi = findDup(t, al);
+      // own — в альбоме лежит другой файл той же песни, а основной трек из другого альбома (или без альбома):
+      // альбом играет СВОЙ файл (перезапись «Брат» на «Человек Загадка» — не запись с «Письма из Трансильвании»),
+      // а в поиске и у артиста остаётся одна строка — основной трек. Тот же файл (размер совпал) — основной
+      let own = false;
       if (pi < 0) {
         pi = tracks.length;
         addDup(t, pi);
         tracks.push(t);
         byKey.set(t.key, t);
       } else {
-        byKey.set(t.key, tracks[pi]); // ссылка на копию ведёт к основному треку
+        const x = tracks[pi], pa = alArr[pi];
+        own = !!al && pa !== al && x.s !== t.s && !(pa && albF(pa) && albF(pa) === albF(al));
+        byKey.set(t.key, own ? t : x); // ссылка на обычную копию ведёт к основному треку, на свой файл альбома — к нему
       }
       const prim = tracks[pi];
-      if (r.tp && src === 'g') (tpsArr[pi] || (tpsArr[pi] = new Set())).add(r.tp);
-      if (al) {
-        if (!alArr[pi]) alArr[pi] = al;
-        if (!al.tracks.includes(prim)) { al.tracks.push(prim); al.ix.push(pi); }
+      if (own) {
+        t._al = al; t._tps = r.tp && src === 'g' ? new Set([r.tp]) : null; // лайк из «Любимого» — на тот файл, что переслан
+        owns.push([t, pi]);
+      } else if (r.tp && src === 'g') (tpsArr[pi] || (tpsArr[pi] = new Set())).add(r.tp);
+      if (al && !al.ix.includes(pi)) {
+        if (!own && !alArr[pi]) alArr[pi] = al;
+        al.tracks.push(own ? t : prim); al.ix.push(pi);
       }
     }
   }
@@ -709,7 +725,7 @@ async function rebuildOnce(background) {
     const keep = [], ix = [];
     al.tracks.forEach((t, i) => {
       if (artFolds(t.a).some((f) => f.includes(best) || best.includes(f))) { keep.push(t); ix.push(al.ix[i]); }
-      else if (alArr[al.ix[i]] === al) alArr[al.ix[i]] = null;
+      else { if (alArr[al.ix[i]] === al) alArr[al.ix[i]] = null; if (t._al === al) t._al = null; }
     });
     al.tracks = keep; al.ix = ix;
   }
@@ -725,6 +741,9 @@ async function rebuildOnce(background) {
   }
   await pause();
   mergeSameAlbums(albums, alArr);
+  // свой файл альбома, чей альбом склеен с другим, — к оставшемуся альбому
+  for (const al of albums.values()) for (const t of al.tracks) if (t._al && t._al !== al) t._al = al;
+  for (const [c] of owns) if (c._al && albums.get(c._al.key) !== c._al) c._al = albums.get(c._al.key) || null;
   for (const al of albums.values()) {
     for (const g of al.genres) {
       const gk = g.toLowerCase();
@@ -846,12 +865,16 @@ async function rebuildOnce(background) {
     t.al = alArr[i] || null;
     t.tps = tpsArr[i] || null;
   }
+  // свой файл альбома: исполнители — как у основного трека, альбом и темы группы — свои
+  for (const [c, pi] of owns) { const p = tracks[pi]; c.ars = p.ars; c.arn = p.arn; c.pa = p.pa; c.al = c._al; c.tps = c._tps; }
   C.background = background;
   mark('артисты и альбомы');
   C.alias = alias;
   C.tracks = tracks; C.byKey = byKey; C.artists = artists; C.albums = albums; C.genres = genres;
   let nG = 0; while (nG < tracks.length && tracks[nG].src === 'g') nG++; // треки группы идут первыми; темы — только у них
-  const gTracks = tracks.slice(0, nG);
+  let gTracks = tracks.slice(0, nG);
+  const gOwn = owns.map((x) => x[0]).filter((t) => t.src === 'g' && t.tps);
+  if (gOwn.length) gTracks = gTracks.concat(gOwn).sort((a, b) => a.id - b.id);
   C.topics = topicList.map((tp) => ({ id: tp.id, title: tp.title, tracks: gTracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
     .filter((x) => x.tracks.length);
   C.favTopic = C.topics.find((x) => /любим/i.test(x.title)) || null;
