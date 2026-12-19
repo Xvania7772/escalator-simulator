@@ -68,6 +68,8 @@ export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, l
   return { recs: arr.map((r) => ({ ...r })), ids: arr.map((r) => r.id), count };
 }
 export async function download(src, id, onProgress, ctl) {
+  // тест удалённого поста: window.__mockGone = ['g12', …] — как Telegram: «сообщение не найдено»
+  if (window.__mockGone && window.__mockGone.includes(src + id)) { await sleep(50); const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; throw e; }
   const f = 't2_' + ((id % 5) + 1) + '.flac';
   const r = await fetch(f);
   const b = new Uint8Array(await r.arrayBuffer());

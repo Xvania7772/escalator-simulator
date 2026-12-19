@@ -1114,6 +1114,26 @@ export function albumReport(al) {
   });
   log('альбом «' + al.title + '» ' + al.key + (al.alt ? ' (склеен с ' + al.alt.join(', ') + ')' : '') + ':\n  ' + rows.join('\n  '));
 }
+// Пост удалён (в группе чистят дубли: первая пачка пересланных треков удалена, вторая осталась), а та же песня
+// лежит в другом посте того же источника — её и играем. Тот же исполнитель и название, ±3 с; ближе по длительности
+// и размеру. Каталог пересоберётся без удалённого (когда плеер без дела) — в альбоме будет живая копия
+export function altCopy(t) {
+  const R = t && raw[t.src];
+  if (!R) return null;
+  const tn = tnOf(t);
+  let best = null, bs = Infinity;
+  for (const r of R.audio.values()) {
+    if (r.id === t.id || Math.abs((r.d || 0) - (t.d || 0)) > 3 || isGone(t.src + r.id)) continue;
+    const x = makeTrack(t.src, r);
+    if (x.an !== t.an || tnOf(x) !== tn) continue;
+    const sc = Math.abs(x.d - t.d) * 1e10 + Math.abs((x.s || 0) - (t.s || 0));
+    if (sc < bs) { bs = sc; best = x; }
+  }
+  if (best && !best.al && t.al) best.al = t.al;
+  return best;
+}
+// плеер узнал об удалённом посте — каталог пересобрать без него (когда плеер без дела, см. rebuildLater)
+export function goneNoted() { dirty = true; rebuildLater(); }
 export function trackByKey(k) { return C.byKey.get(k) || temp.get(k) || null; }
 
 // ---------- обложки ----------

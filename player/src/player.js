@@ -1,5 +1,5 @@
-import { log, store, sleep, busy, ukey, isGone, aliveMark } from './util.js';
-import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey } from './catalog.js';
+import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './util.js';
+import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, altCopy, goneNoted } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave } from './mixes.js';
@@ -435,7 +435,10 @@ function entry(t, isCurrent, noLevel) {
     // Предзагрузка сорвалась (тоннель, трасса) — раньше её больше никто не повторял, и когда песня кончалась
     // на заблокированном экране, следующий качался при выключенном звуке: iOS усыплял плеер, музыка вставала.
     // Теперь повторяем, пока звучит текущая
-    if (!ctl.cancelled && current() !== t) { clearTimeout(pfRetryT); pfRetryT = setTimeout(prefetch, 8000); }
+    // удалённый пост повторять бессмысленно (лог: 7 минут «сообщение не найдено» каждые 4–8 с) — подменит prefetch
+    const gone = (e && e.gone) || /не найдено|MEDIA_EMPTY/i.test((e && (e.errorMessage || e.message)) || '');
+    if (gone) { markGone(t.key); goneNoted(); }
+    if (!ctl.cancelled && current() !== t) { clearTimeout(pfRetryT); pfRetryT = setTimeout(prefetch, gone ? 0 : 8000); }
   });
   cache.set(t.key, ent);
   return ent;
@@ -491,9 +494,21 @@ function prefetch() {
   for (let j = 1; j <= ahead() && prevDone; j++) {
     const x = P.queue[P.qi + j];
     if (!x) break;
+    // удалённый пост: та же песня из другого поста; нет такой — не качаем, playAt его пропустит
+    if (isGone(x.t.key) && !swapGone(x)) continue;
     const e = entry(x.t, false);
     prevDone = e.done;
   }
+}
+// удалённый пост в очереди — подменить той же песней из другого поста. true — подменили
+function swapGone(x) {
+  if (!x || !x.t || !isGone(x.t.key)) return false;
+  const alt = altCopy(x.t);
+  if (!alt) return false;
+  log('«' + x.t.t + '» удалён — играю ту же песню из другого поста');
+  x.t = alt;
+  goneNoted();
+  return true;
 }
 function onDownloaded(t) { const i = P.queue.findIndex((x, j) => j >= P.qi && x.t === t); if (i >= P.qi && i <= P.qi + ahead()) prefetch(); }
 
@@ -576,6 +591,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   P.qi = i;
   if (skipped) repickAhead();
   ensureAhead();
+  swapGone(P.queue[i]);
   const t = current();
   // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
   if (t && autoplay && isGone(t.key)) {
@@ -650,6 +666,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     const missing = /не найдено|FILE_REFERENCE|MEDIA_EMPTY/i.test(msg);
     // нет связи (тоннель, лифт) — ждём и повторяем тот же трек до ~2 минут; битый трек — пропускаем
     const delays = [2, 3, 5, 8, 12, 15, 15, 20, 20, 20];
+    // пост удалён — та же песня из другого поста, если есть (иначе пропускаем, как раньше)
+    if (missing) { if (e && e.gone) markGone(t.key); if (swapGone(P.queue[i])) { playAt(i, { seek }); return; } }
     if (!missing && fails < delays.length) {
       const d = delays[fails++];
       log('нет связи? повтор через ' + d + ' с (' + fails + '/' + delays.length + ')');
