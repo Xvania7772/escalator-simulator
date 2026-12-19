@@ -614,6 +614,7 @@ async function rebuildOnce(background) {
   const tracks = [], byKey = new Map(), artists = new Map(), albums = new AlbumMap(), genres = new Map();
   // новые значения полей трека — по номеру трека в tracks (записываются в сами треки в конце)
   const alArr = [], tpsArr = [];
+  const ghosts = []; // [альбом, место в нём, удалённый трек] — см. ниже
   const owns = []; // [свой файл альбома, номер основного трека] — см. own ниже
   // нормализованное название -> номер трека или [номера] (массив — только при совпадении названий)
   const dupIdx = new Map();
@@ -651,8 +652,7 @@ async function rebuildOnce(background) {
     // огромные файлы каналов (WAV/hi-res по 0,5–1 ГБ) iPhone не удержит в памяти — их не показываем
     const audio = [];
     for (const r of raw[src].audio.values()) {
-      if (gone.size && gone.has(r.id)) continue;
-      if (src !== 'g' && r.s > MAX_TRACK_BYTES) { nBig++; continue; }
+      if (src !== 'g' && r.s > MAX_TRACK_BYTES && !(gone.size && gone.has(r.id))) { nBig++; continue; }
       audio.push(r);
     }
     audio.sort((a, b) => a.id - b.id);
@@ -687,6 +687,12 @@ async function rebuildOnce(background) {
         if (al) { if (al.max && al.taken >= al.max) al = null; else al.taken++; }
       }
       const t = makeTrack(src, r);
+      // удалённый пост в каталог не берём, но его место в альбоме держим: та же песня из другого поста
+      // (или другого источника) встанет туда после всех источников — альбом не теряет песню
+      if (gone.size && gone.has(r.id)) {
+        if (al) { ghosts.push([al, al.tracks.length, t]); al.tracks.push(null); al.ix.push(-1); }
+        continue;
+      }
       let pi = findDup(t, al);
       // own — в альбоме лежит другой файл той же песни, а основной трек из другого альбома (или без альбома):
       // альбом играет СВОЙ файл (перезапись «Брат» на «Человек Загадка» — не запись с «Письма из Трансильвании»),
@@ -711,6 +717,20 @@ async function rebuildOnce(background) {
         if (!own && !alArr[pi]) alArr[pi] = al;
         al.tracks.push(own ? t : prim); al.ix.push(pi);
       }
+    }
+  }
+  // места удалённых постов в альбомах: живая копия той же песни (с проверкой перезаписей, как в findDup) или ничего
+  if (ghosts.length) {
+    const hit = new Set();
+    for (const [al, i, t] of ghosts) {
+      hit.add(al);
+      const pi = findDup(t, al);
+      if (pi >= 0 && !al.ix.includes(pi)) { al.tracks[i] = tracks[pi]; al.ix[i] = pi; if (!alArr[pi]) alArr[pi] = al; }
+    }
+    for (const al of hit) {
+      const k = [];
+      al.tracks.forEach((t, i) => { if (t) k.push(i); });
+      if (k.length !== al.tracks.length) { al.ix = k.map((i) => al.ix[i]); al.tracks = k.map((i) => al.tracks[i]); }
     }
   }
   mark('треки');
@@ -1115,22 +1135,24 @@ export function albumReport(al) {
   log('альбом «' + al.title + '» ' + al.key + (al.alt ? ' (склеен с ' + al.alt.join(', ') + ')' : '') + ':\n  ' + rows.join('\n  '));
 }
 // Пост удалён (в группе чистят дубли: первая пачка пересланных треков удалена, вторая осталась), а та же песня
-// лежит в другом посте того же источника — её и играем. Тот же исполнитель и название, ±3 с; ближе по длительности
-// и размеру. Каталог пересоберётся без удалённого (когда плеер без дела) — в альбоме будет живая копия
+// лежит в другом посте — её и играем: сначала ищем в том же источнике, потом в остальных (пост удалили из группы,
+// а песня есть только в канале). Тот же исполнитель и название, ±3 с; ближе по длительности и размеру.
+// Каталог пересоберётся без удалённого (когда плеер без дела) — в альбоме будет живая копия
 export function altCopy(t) {
-  const R = t && raw[t.src];
-  if (!R) return null;
+  if (!t || !raw[t.src]) return null;
   const tn = tnOf(t);
-  let best = null, bs = Infinity;
-  for (const r of R.audio.values()) {
-    if (r.id === t.id || Math.abs((r.d || 0) - (t.d || 0)) > 3 || isGone(t.src + r.id)) continue;
-    const x = makeTrack(t.src, r);
-    if (x.an !== t.an || tnOf(x) !== tn) continue;
-    const sc = Math.abs(x.d - t.d) * 1e10 + Math.abs((x.s || 0) - (t.s || 0));
-    if (sc < bs) { bs = sc; best = x; }
+  for (const src of [t.src, ...SRCS.filter((s) => s !== t.src)]) {
+    let best = null, bs = Infinity;
+    for (const r of raw[src].audio.values()) {
+      if ((src === t.src && r.id === t.id) || Math.abs((r.d || 0) - (t.d || 0)) > 3 || isGone(src + r.id)) continue;
+      const x = makeTrack(src, r);
+      if (x.an !== t.an || tnOf(x) !== tn) continue;
+      const sc = Math.abs(x.d - t.d) * 1e10 + Math.abs((x.s || 0) - (t.s || 0));
+      if (sc < bs) { bs = sc; best = x; }
+    }
+    if (best) { if (!best.al && t.al) best.al = t.al; return best; }
   }
-  if (best && !best.al && t.al) best.al = t.al;
-  return best;
+  return null;
 }
 // плеер узнал об удалённом посте — каталог пересобрать без него (когда плеер без дела, см. rebuildLater)
 export function goneNoted() { dirty = true; rebuildLater(); }

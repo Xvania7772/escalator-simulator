@@ -188,9 +188,11 @@ function ensureAhead() {
   if (!P.ctx) return;
   if (!P.shuffle) { autoContinue(); return; }
   const list = P.ctx.list;
-  while (P.queue.length - P.qi - 1 < 4 && list.length) {
+  // удалённые посты (каталог ещё не пересобран) без живой копии в очередь не ставим
+  for (let tries = 0; P.queue.length - P.qi - 1 < 4 && list.length && tries < 40; tries++) {
     const t = P.ctx.parts ? pickParts(P.ctx.parts) : pick(list);
     if (!t) break;
+    if (isGone(t.key) && !altCopy(t)) continue;
     P.queue.push({ t, manual: false });
   }
 }
@@ -505,7 +507,7 @@ function swapGone(x) {
   if (!x || !x.t || !isGone(x.t.key)) return false;
   const alt = altCopy(x.t);
   if (!alt) return false;
-  log('«' + x.t.t + '» удалён — играю ту же песню из другого поста');
+  log('«' + x.t.t + '» удалён — играю ту же песню из другого поста' + (alt.src !== x.t.src ? ' (из ' + ({ g: 'группы', c: 'канала', m: 'MusicBox', h: 'чата', a: 'архивов' }[alt.src] || alt.src) + ')' : ''));
   x.t = alt;
   goneNoted();
   return true;
@@ -593,11 +595,11 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   ensureAhead();
   swapGone(P.queue[i]);
   const t = current();
-  // пост удалён из канала (уже знаем) — пропускаем сразу, без запросов
+  // пост удалён (уже знаем) и другой копии нет — пропускаем сразу, без запросов
   if (t && autoplay && isGone(t.key)) {
     ++req;
     if (++goneSkips > 60) { goneSkips = 0; log('подряд одни удалённые треки — остановился'); endSilence(); pausedAt = Date.now(); audio.pause(); P.loading = false; emit(); return; }
-    log('«' + t.t + '» удалён из канала, пропускаю');
+    log('«' + t.t + '» удалён, другой копии нет — пропускаю');
     setTimeout(() => next(true), 0);
     return;
   }
