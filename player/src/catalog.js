@@ -63,6 +63,7 @@ function mergeSameAlbums(albums, alArr) {
         for (const i of o.ix) if (alArr[i] === o) alArr[i] = keep;
         for (const g of o.genres) if (!keep.genres.some((x) => x.toLowerCase() === g.toLowerCase())) keep.genres.push(g);
         if (!keep.year && o.year) keep.year = o.year;
+        if (!keep.rt && o.rt) keep.rt = o.rt;
         if (o.src === 'g' || o.mine) keep.mine = true;
         (keep.alt || (keep.alt = [])).push(o.key, ...(o.alt || []));
         albums.delete(o.key);
@@ -97,6 +98,7 @@ export async function loadLocal(onQuick) {
   for (const k of ['g:hist', 'c:hist', 'a:hist']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0, seen: 0 };
   topicList = (await db.get('kv', 'topics')) || [];
   cidx = (await db.get('kv', 'cidx')) || null;
+  await loadAM();
   if (cidx) {
     // сначала группа и снимок (очередь, недавнее, миксы) — чтобы было что показать и что играть,
     // пока читается и собирается каталог канала (на iPhone это 4–5 с)
@@ -110,6 +112,52 @@ export async function loadLocal(onQuick) {
   await rebuild();
   C.full = true; emit();
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ', архивы ' + raw.a.audio.size + ' треков');
+}
+
+// ---------- тип и год альбомов из MusicBrainz (файл mb в «Vinyl · каталог», его делает ПК: vinyl-player/indexer/meta.mjs) ----------
+// Хранится одной записью kv `amet` ({id, bytes}, ~0,3 МБ), в памяти — по источнику отсортированные id постов-обложек
+// (Int32Array) и коды (Uint16Array: тип << 8 | год − 1900). ~70 тыс. альбомов ≈ 0,4 МБ ОЗУ
+let AM = null, amId = 0;
+export const RT_NAME = ['', '', 'EP', 'Сингл', 'Сборник', 'Концерт', 'Саундтрек', 'Ремиксы', ''];
+function amGet(src, id) {
+  const x = AM && AM[src];
+  if (!x) return 0;
+  let lo = 0, hi = x.ids.length - 1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1, v = x.ids[mid]; if (v === id) return x.k[mid]; if (v < id) lo = mid + 1; else hi = mid - 1; }
+  return 0;
+}
+export function amParse(text) {
+  const out = {};
+  const lines = text.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const { s, d, k } = JSON.parse(lines[i]);
+    const ids = new Int32Array(d.length);
+    let v = 0;
+    for (let j = 0; j < d.length; j++) ids[j] = v += d[j];
+    out[s] = { ids, k: Uint16Array.from(k) };
+  }
+  return out;
+}
+const gunzipText = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+async function loadAM() {
+  if (typeof DecompressionStream === 'undefined') return;
+  try { const x = await db.get('kv', 'amet'); if (x && x.bytes) { AM = amParse(await gunzipText(x.bytes)); amId = x.id; } }
+  catch (e) { log('альбомы MusicBrainz: ' + e.message); }
+}
+// true — пришёл новый файл (каталог надо пересобрать)
+async function syncAM(files) {
+  const f = files.filter((x) => x.kind === 'mb' && x.v === 1).sort((a, b) => b.id - a.id)[0];
+  if (!f || f.id === amId || !B.catalogDownload) return false;
+  try {
+    const bytes = await B.catalogDownload(f.id, () => {});
+    AM = amParse(await gunzipText(bytes));
+    amId = f.id;
+    await db.put('kv', 'amet', { id: f.id, bytes });
+    dirty = true;
+    log('альбомы MusicBrainz: ' + (f.n || 0) + ' (' + Math.round(bytes.length / 1024) + ' КБ)');
+    return true;
+  } catch (e) { log('альбомы MusicBrainz: ' + (e.errorMessage || e.message)); return false; }
 }
 
 // ---------- готовый каталог всего канала (его собирает индексатор и кладёт в «Vinyl · каталог») ----------
@@ -277,7 +325,8 @@ async function syncChannelIndex() {
       fresh.push([blob, src]);
     }
   }
-  if (!fresh.length) return hasC();
+  const amNew = await syncAM(files);
+  if (!fresh.length) { if (amNew) rebuildLater(); return hasC(); }
   setStage('каталог канала: разбираю…');
   for (const [b, src] of fresh) await parseIndex(b, src);
   if (fresh.some(([, src]) => src === 'c')) {
@@ -467,6 +516,7 @@ export function indexStats() {
 export async function resetIndex() {
   await db.clear('pages');
   cidx = null; await db.del('kv', 'cidx'); for (const { name } of SLOTS) await db.del('kv', 'cidx:' + name);
+  AM = null; amId = 0; await db.del('kv', 'amet');
   for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
   for (const s of Object.keys(raw)) { raw[s].audio.clear(); raw[s].photo.clear(); }
   await rebuild();
@@ -669,7 +719,8 @@ async function rebuildOnce(background) {
         al = albums.get(key);
         if (!al) {
           const pc = p._pc2 || (p._pc2 = parseCaption(src, p.cap));
-          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0, nt: !pc.title };
+          const mc = amGet(src, p.id); // тип и год из MusicBrainz (файл mb от ПК); год из подписи важнее
+          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year || (mc & 255 ? String(1900 + (mc & 255)) : ''), rt: mc >> 8, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0, nt: !pc.title };
           albums.set(key, al);
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста.

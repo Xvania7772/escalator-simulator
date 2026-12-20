@@ -3,7 +3,7 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport } from './catalog.js';
+import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -388,13 +388,17 @@ function mixTile(m) {
   cv.appendChild(h('button', { class: 'tplay', 'aria-label': 'Играть', onclick: (e) => { e.stopPropagation(); haptic('medium'); playContext(desc); } }, icon('play', 22)));
   return h('div', { class: 'tile', onclick: () => go('mix', desc) }, cv, h('div', { class: 'tt' }, m.title), h('div', { class: 'ts' }, m.sub || ''));
 }
-// альбомы артиста: [свои, сборники]. Сборник — в подписи «VA», «Various», «Сборник»… (артистом считается по первому треку)
+// альбомы артиста по разделам, как в Spotify: [[название, альбомы]…]. Тип (EP, сингл, концерт, сборник) — из MusicBrainz
+// (al.rt, файл mb от ПК); без него альбом — в «Альбомах». Сборник VA («VA», «Various», «Сборник»… в подписи) — в «Сборниках»
 const COMP = /^(va|v a|various|various artists|сборник|разные|разные исполнители|ost|саундтрек)\b/;
+const RT_SEC = [0, 0, 1, 1, 3, 2, 4, 4, 4]; // rt → раздел
+const SEC_NAME = ['Альбомы', 'Синглы и EP', 'Концертные', 'Сборники', 'Другое'];
 function discog(a) {
-  const own = [], comp = [];
-  for (const al of a.albums) (COMP.test(norm(al.artist || '')) ? comp : own).push(al);
-  return [own, comp];
+  const sec = SEC_NAME.map(() => []);
+  for (const al of a.albums) sec[COMP.test(norm(al.artist || '')) ? 3 : RT_SEC[al.rt || 0]].push(al);
+  return sec.map((l, i) => [SEC_NAME[i], l]).filter(([, l]) => l.length);
 }
+const isComp = (al) => COMP.test(norm(al.artist || ''));
 function hscroll(items) { return h('div', { class: 'hs' }, items); }
 function card(title, sub, onclick, cls, x, glyph) {
   return h('div', { class: 'card ' + (cls || ''), onclick }, glyph ? h('div', { class: 'cov card-c glyph' }, glyph) : cover(x || null, 'card-c', title), h('div', { class: 'card-t' }, h('b', null, title), sub ? h('span', null, sub) : null));
@@ -647,7 +651,7 @@ const VIEWS = {
       bestBox(a),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
-        hscroll(discog(a).flat().slice(0, 20).map(albumTile))) : null,
+        hscroll(discog(a).flatMap(([, l]) => l).slice(0, 20).map(albumTile))) : null,
       section('Все треки', trackList(list, desc, { limit: 50 })),
       simBox(a));
   },
@@ -790,11 +794,9 @@ const VIEWS = {
   discog({ an }) {
     const a = artistByKey(an);
     if (!a) return h('div', { class: 'view' }, header('Артист не найден'));
-    const [own, comp] = discog(a);
-    const row = (al) => listRow(al.title, [al.year, plural(al.tracks.length, 'трек', 'трека', 'треков'), comp.includes(al) ? al.artist : ''].filter(Boolean).join(' · '), () => go('album', { key: al.key }), null, al);
+    const row = (al) => listRow(al.title, [al.year, RT_NAME[al.rt || 0], plural(al.tracks.length, 'трек', 'трека', 'треков'), isComp(al) ? al.artist : ''].filter(Boolean).join(' · '), () => go('album', { key: al.key }), null, al);
     return h('div', { class: 'view' }, header(a.name, 'Дискография'),
-      own.length ? section('Альбомы', pager(own, row)) : null,
-      comp.length ? section('Сборники', pager(comp, row)) : null);
+      ...discog(a).map(([name, l]) => section(name, pager(l, row))));
   },
 
   album({ key }) {
@@ -805,7 +807,7 @@ const VIEWS = {
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, cover(a, 'xl'), h('h1', null, a.title),
         artistByKey(a.ark) ? h('div', { class: 'sub link', onclick: () => go('artist', { an: a.ark }) }, a.artist) : h('div', { class: 'sub' }, a.artist),
-        h('div', { class: 'sub' }, [a.year, ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
+        h('div', { class: 'sub' }, [a.year, RT_NAME[a.rt || 0], ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
       playButtons(desc, a.tracks),
       h('div', { class: 'fbtns l' }, albumLikeBtn(a), h('button', { class: 'btn', onclick: () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')) }, '↗ Поделиться')),
       trackList(a.tracks, desc, { numbered: true }));
