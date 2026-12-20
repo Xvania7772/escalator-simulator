@@ -53,6 +53,7 @@ const I = {
   edit: 'M4 17.2V20h2.8l9.4-9.4-2.8-2.8zm15.7-9.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
   trash: 'M9 3h6l1 1.5h4v2H4v-2h4zM5.5 8h13l-1 13h-11zm4 2.5v8h1.5v-8zm3.5 0v8h1.5v-8z',
   up: 'M6.4 15.4L12 9.8l5.6 5.6L19 14l-7-7-7 7z',
+  chevron: 'M8.6 6.4L14.2 12l-5.6 5.6L10 19l7-7-7-7z',
   heartO: 'M12 20.5s-7.5-4.6-9.3-9.2C1.6 8.3 3.6 4.8 7 4.6c2-.1 3.6 1 5 2.8 1.4-1.8 3-2.9 5-2.8 3.4.2 5.4 3.7 4.3 6.7-1.8 4.6-9.3 9.2-9.3 9.2z',
   dlok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3z',
   timer: 'M9 1.5h6v2H9zM12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM11 8.5h2v5h-2z',
@@ -381,15 +382,17 @@ function trackList(tracks, desc, opts = {}) {
   if (opts.reorder) dragRows(box, opts.reorder);
   return box;
 }
+// в плитке без хвоста «[Reissue; Remastered]» — полное название на странице альбома
+const shortTitle = (s) => (s || '').replace(/\s*\[[^\]]*\]\s*$/, '') || s;
 function albumTile(a) {
   return h('div', { class: 'tile', onclick: () => go('album', { key: a.key }) }, cover(a, 'big'),
-    h('div', { class: 'tt' }, a.title), h('div', { class: 'ts' }, [a.artist, a.year].filter(Boolean).join(' · ')));
+    h('div', { class: 'tt' }, shortTitle(a.title)), h('div', { class: 'ts' }, [a.artist, a.year].filter(Boolean).join(' · ')));
 }
 // плитка ленты подписок: альбом или отдельный трек, с меткой «новое»
 function feedTile(x, list) {
   const mark = x.isNew ? h('span', { class: 'newb' }, 'новое') : null;
   if (x.al) return h('div', { class: 'tile', onclick: () => go('album', { key: x.al.key }) }, cover(x.al, 'big'),
-    h('div', { class: 'tt' }, mark, x.al.title), h('div', { class: 'ts' }, [x.al.artist, x.al.year].filter(Boolean).join(' · ')));
+    h('div', { class: 'tt' }, mark, shortTitle(x.al.title)), h('div', { class: 'ts' }, [x.al.artist, x.al.year].filter(Boolean).join(' · ')));
   return h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Подписки', list }, x.t) }, cover(x.t, 'big'),
     h('div', { class: 'tt' }, mark, x.t.t), h('div', { class: 'ts' }, artName(x.t)));
 }
@@ -496,10 +499,39 @@ function waveCard(own, arts, rec) {
   const pics = [];
   for (const a of arts) { const x = a.albums.find(hasCover) || a.tracks.find(hasCover); if (x) pics.push(x); if (pics.length >= 3) break; }
   for (const t of rec) { if (pics.length >= 3) break; if (hasCover(t) && !pics.includes(t.al || t)) pics.push(t.al && hasCover(t.al) ? t.al : t); }
-  return h('div', { class: 'wave', onclick: () => { haptic('medium'); playContext({ type: 'wave', title: 'Моя волна' }); } },
+  const idle = (own ? 'ваше и немного нового' : 'под ваш вкус') + ' · без конца';
+  // волна уже играет — карточка ставит на паузу и продолжает, а не собирает волну заново
+  const w = h('div', { class: 'wave', 'data-idle': idle, onclick: () => {
+    haptic('medium');
+    if (P.ctx && P.ctx.type === 'wave' && current()) { toggle(); return; }
+    playContext({ type: 'wave', title: 'Моя волна' });
+  } },
     h('div', { class: 'wave-l' }, h('div', { class: 'wave-p' }, icon('play', 30)),
-      h('div', null, h('b', null, 'Моя волна'), h('span', null, own ? 'ваше и немного нового' : 'под ваш вкус', ' · без конца'))),
+      h('div', { class: 'wave-tx' }, h('b', null, 'Моя волна'), h('span', { class: 'wave-s' }, idle))),
     h('div', { class: 'wave-f' }, pics.map((x, i) => cover(x, 'wf' + i))));
+  setTimeout(syncWave, 0);
+  return w;
+}
+// карточка волны следит за плеером: что играет, пауза, впереди — обложка текущего трека
+function syncWave() {
+  const w = document.querySelector('.wave');
+  if (!w) return;
+  const t = current();
+  const on = !!(t && P.ctx && P.ctx.type === 'wave');
+  const playing = on && (!audio.paused || P.loading);
+  const st = (on ? t.key : '') + '|' + playing;
+  if (w.dataset.st === st) return;
+  w.dataset.st = st;
+  w.classList.toggle('on', playing);
+  w.classList.toggle('cur', on);
+  w.querySelector('.wave-p').replaceChildren(icon(playing ? 'pause' : 'play', 30));
+  const s = w.querySelector('.wave-s');
+  s.textContent = on ? t.t + ' — ' + artName(t) : w.dataset.idle;
+  const f = w.querySelector('.wave-f'), old = f.querySelector('.wfn');
+  if (on) {
+    const x = t.al && hasCover(t.al) ? t.al : t;
+    if (!old || old.dataset.k !== t.key) { const c = cover(x, 'wf2 wfn'); c.dataset.k = t.key; if (old) old.replaceWith(c); else f.appendChild(c); }
+  } else if (old) old.remove();
 }
 // под «Моей волной»: больше знакомого / баланс / больше нового. Если волна играет — пересобирается сразу
 function waveModes() {
@@ -605,13 +637,21 @@ function onboardCard() {
     h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => go('onboard') }, 'Выбрать'),
       h('button', { class: 'btn', onclick: () => { store.set(ukey('onb'), '1'); rerender(false); } }, 'Не сейчас')));
 }
-function followsSection() {
-  const feed = followFeed(20);
-  const nNew = feed.filter((x) => x.isNew).length;
+// на главной — только новые релизы у тех, на кого подписаны (если есть); вся лента — по «Все ›»
+function followsNew() {
+  const feed = followFeed(20).filter((x) => x.isNew);
+  if (!feed.length) return null;
   const list = followTracks();
   return h('section', null,
-    h('div', { class: 'h2row', onclick: () => go('follows') }, h('h2', null, 'Подписки', nNew ? h('span', { class: 'cnt' }, String(nNew)) : null), h('span', { class: 'more-link' }, 'Все ›')),
-    feed.length ? hscroll(feed.map((x) => feedTile(x, list))) : h('div', { class: 'sub' }, 'У ваших артистов пока ничего нет в каталоге'));
+    h('div', { class: 'h2row', onclick: () => go('follows') }, h('h2', null, 'Новое у ваших артистов'), h('span', { class: 'more-link' }, 'Все ›')),
+    hscroll(feed.map((x) => feedTile(x, list))));
+}
+// цветная карточка под волной: значок, название, число треков и наклонённая обложка в углу
+function quickCard(title, sub, ic, cls, x, onclick) {
+  return h('div', { class: 'qc ' + cls, onclick, role: 'button' },
+    x ? cover(x, 'qcv') : null,
+    h('div', { class: 'qc-i' }, icon(ic, 22)),
+    h('div', { class: 'qc-t' }, h('b', null, title), h('span', null, sub)));
 }
 // Похожие артисты (общие жанры и подборки) — внизу страницы артиста; считаются после показа, чтобы не тормозить открытие
 function simBox(a) {
@@ -658,49 +698,59 @@ function bestBox(a) {
 let homeAlbums = null;
 let mixWait = 0;
 const VIEWS = {
+  // Главная — только то, чем пользуются: волна, любимое, вся музыка вперемешку и новое у подписок.
+  // Миксы, жанры, «Новое в канале» и прочее — в «Обзоре» (кнопка внизу), плейлисты и темы группы — в «Медиатеке»
   home() {
     const st = indexStats();
     const mine = C.tracks.filter((t) => t.src === 'g');
     const liked = likedTracks();
-    const moods = C.topics.filter((x) => x !== C.favTopic && x.id !== 1);
     const rec = recent(15);
     // у владельца всё строится и по его группе; у родственника — только по тому, что слушает он сам
     const own = ownerNow();
     const ready = mine.length || C.tracks.length;
-    // null — каталог ещё читается с диска: показываем заглушки того же размера, чтобы главная не прыгала
-    const mixes = ready ? homeMixes() : C.full ? [] : null;
-    // миксы ждут жанров каталога (не дольше минуты) — проверим ещё раз сами, даже если каталог молчит
-    if (!mixes && C.full) { clearTimeout(mixWait); mixWait = setTimeout(() => { if (top().v === 'home') rerender(true); }, 5000); }
-    const gmixes = ready ? genreMixes() : C.full ? [] : null;
-    const fresh = newAlbums(20);
-    const forgot = ready ? forgotten() : [];
-    const myArtists = ready ? myTopArtists(15) : [];
+    const myArtists = ready ? myTopArtists(8) : [];
     const pop = own ? [] : popularTracks();
     // похожие и хиты из Deezer — заранее, чтобы волна по нажатию уже была с ними (не чаще раза в 10 минут)
     if (ready && C.full) setTimeout(() => warmWave(refreshMix).catch(() => {}), 5000);
-    const wk = (ready && weekly(() => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); })) || [];
-    return h('div', { class: 'view' },
+    const allCard = own
+      ? quickCard('Моя музыка', plural(mine.length, 'трек', 'трека', 'треков'), 'shuffle', 'all', mine.find(hasCover), () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); })
+      : quickCard('Популярное', pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'загружается', 'shuffle', 'all', pop.find(hasCover), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); });
+    return h('div', { class: 'view home' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
       handoffCard(),
       needsOnboard() ? onboardCard() : null,
       waveCard(own, myArtists, rec),
       waveModes(),
-      h('div', { class: 'cards' },
-        own ? card('Моя музыка', plural(mine.length, 'трек', 'трека', 'треков') + ' · вперемешку', () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
-          : card('Популярное', pop.length ? plural(pop.length, 'трек', 'трека', 'треков') + ' · вперемешку' : 'каталог загружается', () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
-        card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
-      !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length || wk.length >= 10 ? section('Миксы для вас', hscroll((wk.length >= 10 ? [weeklyTile(wk)] : []).concat(mixes.map((m) => mixTile(m)))))
-        : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
-      own && moods.length ? section('Ваши подборки', h('div', { class: 'cards' }, moods.map((m) => card(m.title, plural(m.tracks.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'topic', id: m.id, title: m.title }), '', m.tracks.find(hasCover))))) : null,
-      !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
-      lib.follows.length ? followsSection() : null,
-      statsCard(),
-      fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
-      forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
-      rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t)))))) : null,
-      lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, plCover(p, 'big'), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
-      myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
+      h('div', { class: 'qk' }, quickCard('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), 'heart', 'fav', liked.find(hasCover), () => go('coll', { type: 'likes', title: 'Любимое' })), allCard),
+      lib.follows.length ? followsNew() : null,
+      h('button', { class: 'expl', onclick: () => go('explore') }, h('span', null, h('b', null, 'Обзор'), h('small', null, 'миксы, жанры, новое в канале')), icon('chevron', 22)),
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
+  },
+
+  // всё, что раньше было на главной ниже волны
+  explore() {
+    const mine = C.tracks.filter((t) => t.src === 'g');
+    const own = ownerNow();
+    const rec = recent(15);
+    const ready = mine.length || C.tracks.length;
+    // null — каталог ещё читается с диска: показываем заглушки того же размера, чтобы страница не прыгала
+    const mixes = ready ? homeMixes() : C.full ? [] : null;
+    // миксы ждут жанров каталога (не дольше минуты) — проверим ещё раз сами, даже если каталог молчит
+    if (!mixes && C.full) { clearTimeout(mixWait); mixWait = setTimeout(() => { if (top().v === 'explore') rerender(true); }, 5000); }
+    const gmixes = ready ? genreMixes() : C.full ? [] : null;
+    const fresh = newAlbums(20);
+    const forgot = ready ? forgotten() : [];
+    const myArtists = ready ? myTopArtists(15) : [];
+    const wk = (ready && weekly(() => { if (top().v === 'explore' && !fullOpen && !sheetOpen) rerender(false); })) || [];
+    return h('div', { class: 'view' }, header('Обзор'),
+      !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length || wk.length >= 10 ? section('Миксы для вас', hscroll((wk.length >= 10 ? [weeklyTile(wk)] : []).concat(mixes.map((m) => mixTile(m)))))
+        : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
+      fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
+      !gmixes ? section('По жанрам', hscroll(ghostTiles())) : gmixes.length ? section('По жанрам', hscroll(gmixes.map((m) => mixTile(m)))) : null,
+      forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
+      myArtists.length ? section(own ? 'Ваши артисты' : 'Вы слушаете', hscroll(myArtists.map(artistTile))) : null,
+      rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t)))))) : null,
+      statsCard());
   },
 
   mix(desc) {
@@ -2319,7 +2369,7 @@ export function startUI(b) {
     renderMini(); renderFull();
     const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); swipeDir = ''; }
     document.documentElement.classList.toggle('playing', !!c && !audio.paused && !P.loading);
-    syncPlayBtns();
+    syncPlayBtns(); syncWave();
   });
   wideCheck();
   window.addEventListener('resize', () => { clearTimeout(wideT); wideT = setTimeout(wideCheck, 120); });

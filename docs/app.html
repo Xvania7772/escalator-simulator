@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script data-boot2>window.APP_VER = '202612202141';
+<script data-boot2>window.APP_VER = '202612202151';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -123,7 +123,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .card.hero { grid-column: 1 / -1; min-height: 84px; background: linear-gradient(120deg, var(--acc), color-mix(in srgb, var(--acc) 40%, #000)); color: #fff; min-height: 72px; }
 .card.hero .card-c { background: rgba(0,0,0,.18); color: #fff; width: 72px; }
 .card.hero b { font-size: 18px; } .card.hero span { color: rgba(255,255,255,.85); font-size: 13px; }
-.wave { position: relative; display: flex; align-items: center; height: 128px; margin: 6px 0 8px; padding: 0 18px; border-radius: 16px; overflow: hidden; cursor: pointer; color: #fff;
+.wave { position: relative; display: flex; align-items: center; height: 148px; margin: 6px 0 10px; padding: 0 18px; border-radius: 16px; overflow: hidden; cursor: pointer; color: #fff;
   background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--acc) 85%, #fff) 0%, var(--acc) 35%, color-mix(in srgb, var(--acc) 35%, #2a0b4a) 100%); box-shadow: 0 10px 30px color-mix(in srgb, var(--acc) 30%, transparent); }
 .wave:active { transform: scale(.985); }
 .wave-l { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
@@ -131,12 +131,40 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .wave-l span { display: block; margin-top: 3px; font-size: 13px; line-height: 1.3; color: rgba(255,255,255,.85); }
 .wave-p { width: 56px; height: 56px; flex: none; border-radius: 50%; background: #fff; color: var(--acc); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(0,0,0,.25); }
 .wave-p svg { margin-left: 3px; }
-.wave-f { position: relative; z-index: 1; width: 128px; height: 100%; flex: none; }
-.wave-f .cov { position: absolute; top: 50%; width: 72px; height: 72px; border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.4); font-size: 26px; }
+.wave-f { position: relative; z-index: 1; width: 140px; height: 100%; flex: none; }
+.wave-f .cov { position: absolute; top: 50%; width: 82px; height: 82px; transition: transform .35s; border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.4); font-size: 26px; }
 .wave-f .wf0 { right: 0; transform: translateY(-50%) rotate(9deg); z-index: 1; }
 .wave-f .wf1 { right: 26px; transform: translateY(-58%) rotate(-3deg); z-index: 2; }
 .wave-f .wf2 { right: 52px; transform: translateY(-44%) rotate(-12deg); z-index: 3; }
-@media (max-width: 360px) { .wave { padding: 0 12px; } .wave-l { gap: 10px; } .wave-l b { font-size: 19px; } .wave-p { width: 46px; height: 46px; } .wave-f { width: 92px; } .wave-f .cov { width: 62px; height: 62px; } .wave-f .wf1 { right: 22px; } .wave-f .wf2 { display: none; } }
+@media (max-width: 360px) { .wave { padding: 0 12px; } .wave-l { gap: 10px; } .wave-l b { font-size: 19px; } .wave-p { width: 46px; height: 46px; } .wave-f { width: 92px; } .wave-f .cov { width: 62px; height: 62px; } .wave-f .wf1 { right: 22px; } .wave-f .wf2:not(.wfn) { display: none; } .wave-f .wfn { right: 18px; } }
+/* волна играет: медленно переливается; текущий трек — впереди веера */
+.wave::before { content: ''; position: absolute; inset: -45%; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .8s;
+  background: radial-gradient(30% 30% at 30% 35%, rgba(255,255,255,.28), transparent 70%), radial-gradient(28% 28% at 70% 65%, rgba(255,90,200,.35), transparent 70%), radial-gradient(25% 25% at 55% 20%, rgba(80,200,255,.3), transparent 70%); }
+.wave.on::before { opacity: 1; animation: wvf 10s ease-in-out infinite alternate; }
+@keyframes wvf { from { transform: rotate(0deg) scale(1); } to { transform: rotate(50deg) scale(1.12); } }
+.wave-tx { min-width: 0; }
+.wave.cur .wave-s { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.wave.on .wave-p svg { margin-left: 0; }
+.wave-f .wfn { z-index: 4; transform: translateY(-50%) rotate(-4deg); right: 30px; }
+.wave.cur .wf2:not(.wfn) { display: none; }
+@media (prefers-reduced-motion: reduce) { .wave.on::before { animation: none; } }
+/* «Любимое» и «Моя музыка» под волной */
+.qk { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 2px 0 6px; }
+.qc { position: relative; height: 96px; border-radius: 16px; overflow: hidden; cursor: pointer; color: #fff; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; transition: transform .12s; }
+.qc:active { transform: scale(.97); }
+.qc.fav { background: linear-gradient(135deg, #5b3fd0, #b45ad6); }
+.qc.all { background: linear-gradient(135deg, #0f6b62, #2aa58a); }
+.qc .qcv { position: absolute; right: -16px; bottom: -14px; width: 68px; height: 68px; border-radius: 8px; transform: rotate(16deg); box-shadow: 0 6px 16px rgba(0,0,0,.35); opacity: .95; }
+.qc-i { position: relative; z-index: 1; width: 34px; height: 34px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; }
+.qc-t { position: relative; z-index: 1; min-width: 0; padding-right: 22px; text-shadow: 0 1px 6px rgba(0,0,0,.25); }
+.qc-t b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qc-t span { display: block; font-size: 12.5px; color: rgba(255,255,255,.8); white-space: nowrap; }
+/* кнопка «Обзор» внизу главной */
+.expl { display: flex; align-items: center; gap: 12px; width: 100%; margin: 22px 0 6px; padding: 14px 14px 14px 16px; border-radius: 14px; background: var(--card); color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
+.expl > span { flex: 1; min-width: 0; } .expl b { display: block; font-size: 16px; } .expl small { display: block; margin-top: 2px; color: var(--mut); font-size: 13px; }
+.expl svg { color: var(--mut); flex: none; }
+.expl:active { opacity: .7; }
+.home section { margin-top: 18px; }
 .card.fav .card-c { background: linear-gradient(135deg, #6f4bd8, #b8a9f5); color: #fff; }
 
 .hero-a { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 2px; gap: 6px; }
@@ -348,6 +376,7 @@ html.playing .eq b { animation: eqb .9s ease-in-out infinite alternate; }
   .btn:hover { background: color-mix(in srgb, var(--fg) 16%, transparent); } .btn.pri:hover { background: var(--acc); filter: brightness(1.1); }
   .pplay:hover { transform: scale(1.05); filter: brightness(1.08); }
   .card:hover { background: color-mix(in srgb, var(--fg) 15%, transparent); }
+  .qc:hover { filter: brightness(1.08); } .expl:hover { background: color-mix(in srgb, var(--fg) 15%, transparent); } .wave:hover { filter: brightness(1.05); }
   .tile .cov { transition: transform .15s, box-shadow .15s; } .tile:hover .cov.big { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,0,0,.35); }
   .tile:active { opacity: 1; }
   .sk .sk-th { transform: scale(0); } .sk:hover .sk-tr { height: 6px; } .sk:hover .sk-th, .sk.on .sk-th { transform: scale(1.15); }
@@ -367,6 +396,10 @@ html.wide #mini { grid-column: 1 / -1; grid-row: 2; margin: 0; border-radius: 0;
 html.wide #mini.ct { background: color-mix(in srgb, var(--ct) 40%, var(--bg)); }
 html.wide .view { max-width: 1040px; padding: 8px 32px 40px; }
 html.wide .hs, html.wide .sticky, html.wide .flt-bar, html.wide .chips.wmode { margin-left: -32px; margin-right: -32px; padding-left: 32px; padding-right: 32px; }
+html.wide .wave { height: 200px; padding: 0 28px; } html.wide .wave-l { gap: 20px; } html.wide .wave-l b { font-size: 32px; } html.wide .wave-l span { font-size: 15px; margin-top: 6px; }
+html.wide .wave-p { width: 72px; height: 72px; } html.wide .wave-f { width: 240px; } html.wide .wave-f .cov { width: 132px; height: 132px; }
+html.wide .wave-f .wf1 { right: 44px; } html.wide .wave-f .wf2 { right: 88px; } html.wide .wave-f .wfn { right: 56px; }
+html.wide .qc { height: 120px; padding: 16px 18px; } html.wide .qc .qcv { width: 100px; height: 100px; } html.wide .qc-t b { font-size: 19px; } html.wide .qc-t span { font-size: 13.5px; }
 html.wide .tile { width: 168px; } html.wide .tile .cov.big { width: 168px; height: 168px; }
 html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
 .mb { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(340px, 620px) minmax(200px, 1fr); align-items: center; gap: 20px; padding: 10px 16px; height: 84px; }
@@ -443,6 +476,6 @@ html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); 
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612202141"></script>
+<script src="player.js?v=202612202151"></script>
 </body>
 </html>
