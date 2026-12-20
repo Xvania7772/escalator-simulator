@@ -16,6 +16,7 @@ import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
 import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
+import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
@@ -126,7 +127,7 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) =>
 const coverTarget = new WeakMap();
 function loadCover(el) {
   const x = coverTarget.get(el);
-  coverUrl(x).then((u) => { if (u) { el.style.backgroundImage = 'url(' + u + ')'; el.classList.add('has'); } });
+  coverUrl(x).then((u) => { if (u && !el.dataset.own) { el.style.backgroundImage = 'url(' + u + ')'; el.classList.add('has'); } }); // own — своё фото (артиста из Википедии), обложку не ставим
 }
 function cover(x, cls = '', label = '') {
   const name = label || (x && (x.artist || x.a || x.name || x.title)) || '?';
@@ -507,6 +508,37 @@ function importResult(s) {
     all.length ? trackList(all, desc, { limit: 50 }) : h('div', { class: 'empty' }, 'Ничего не нашлось. Проверьте, что в строках есть исполнитель и название через тире.'),
     miss.length ? section('Не нашлось · ' + miss.length, h('div', { class: 'sub' }, 'Этих треков нет в каталоге или они записаны слишком по-другому. Можно поискать вручную в «Поиске».'), missBox) : null);
 }
+// «О группе»: годы, страна, состав, биография и фото (artinfo.js — MusicBrainz и Википедия; только уверенное совпадение)
+function aboutBox(a, heroCov, facts) {
+  const box = h('div');
+  const draw = (v) => {
+    if (!v || v.n || !box.isConnected && !facts.isConnected) return;
+    facts.textContent = factsLine(v);
+    if (v.wiki && v.wiki.img) { heroCov.dataset.own = '1'; heroCov.style.backgroundImage = 'url("' + v.wiki.img + '")'; heroCov.classList.add('has'); }
+    const person = v.type === 'Person';
+    const chip = ([name, b, e, ended]) => {
+      const x = artistByKey(norm(name));
+      const yrs = b || e ? ' ' + (b || '?') + '–' + (ended ? e || '?' : '') : '';
+      return h('span', { class: 'chip mem' + (ended ? ' was' : '') + (x && x !== a ? ' link' : ''), onclick: x && x !== a ? () => go('artist', { an: x.an }) : null }, name, yrs ? h('small', null, yrs) : null);
+    };
+    const bio = v.wiki ? h('p', { class: 'bio', onclick: () => bio.classList.toggle('open') }, v.wiki.text) : null;
+    const wurl = v.wiki ? 'https://' + v.wiki.lang + '.wikipedia.org/wiki/' + encodeURIComponent(v.wiki.title.replace(/ /g, '_')) : '';
+    const open = (u) => { if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank'); };
+    if (!bio && !v.members.length && !v.groups.length) return;
+    fill(box, section(person ? 'Об исполнителе' : 'О группе',
+      bio,
+      v.members.length ? h('div', { class: 'mems' }, h('div', { class: 'sub' }, 'Состав'), h('div', { class: 'chips' }, v.members.map(chip))) : null,
+      v.groups.length ? h('div', { class: 'mems' }, h('div', { class: 'sub' }, 'Группы'), h('div', { class: 'chips' }, v.groups.map(chip))) : null,
+      h('div', { class: 'sub src' }, 'По данным MusicBrainz' + (v.wiki ? ' и ' : ''), v.wiki ? h('a', { href: wurl, onclick: (e) => { e.preventDefault(); open(wurl); } }, 'Википедии') : null)));
+  };
+  const now = artistInfoNow(a);
+  if (now) setTimeout(() => draw(now), 0);
+  else setTimeout(() => {
+    if (!box.isConnected || !C.full) return;
+    artistInfo(a).then(draw).catch((e) => log('об исполнителе «' + a.name + '»: ' + e.message));
+  }, 400);
+  return box;
+}
 // «Продолжить с другого устройства»: что играло на компьютере или телефоне, если там слушали позже, чем здесь
 function handoffCard() {
   const hf = getHandoff();
@@ -700,15 +732,19 @@ const VIEWS = {
     if (!a) return h('div', { class: 'view' }, header('Артист не найден'));
     const desc = { type: 'artist', id: an, title: a.name };
     const list = artistTracks(a);
+    const heroCov = cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name);
+    const facts = h('div', { class: 'sub afacts' });
     return h('div', { class: 'view' },
-      h('div', { class: 'hero-a' }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name), h('h1', null, a.name),
+      h('div', { class: 'hero-a' }, heroCov, h('h1', null, a.name),
         h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · ')),
+        facts,
          h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', 'aria-label': 'Поделиться', onclick: () => { const t = a.tracks[0]; if (t) share('a', t.key, a.name); } }, '↗'), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
       playButtons(desc, list),
       bestBox(a),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
         hscroll(discog(a).flatMap(([, l]) => l).slice(0, 20).map(albumTile))) : null,
+      aboutBox(a, heroCov, facts),
       section('Все треки', trackList(list, desc, { limit: 50 })),
       simBox(a));
   },
