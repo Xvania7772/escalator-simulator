@@ -27,6 +27,21 @@ class AlbumMap extends Map {
 // Основной — альбом канала (он и в «Новом»); если склеен с альбомом группы — отметка mine (виден в «Группе»).
 // Старые ключи — в alt (для «♥ В любимом») и albums.alias (для поиска по ключу).
 const ALB_RANK = { c: 0, m: 1, a: 2, h: 3, g: 9 };
+// Трек по ключу «c123»: по таблице на источник с числовыми ключами — на 680 тыс. треков заполняется
+// в разы быстрее, чем одна таблица со строковыми ключами. Нужны только get (и set при сборке)
+class KeyMap {
+  constructor() { this.m = Object.create(null); for (const s of SRCS) this.m[s] = new Map(); }
+  set(k, v) { this.m[k[0]].set(+k.slice(1), v); return this; }
+  setT(t, v) { this.m[t.src].set(t.id, v); }
+  get(k) {
+    if (typeof k !== 'string') return undefined;
+    const m = this.m[k[0]];
+    return m ? m.get(+k.slice(1)) : undefined;
+  }
+  has(k) { return this.get(k) !== undefined; }
+  get size() { let n = 0; for (const s of SRCS) n += this.m[s].size; return n; }
+  *[Symbol.iterator]() { for (const s of SRCS) for (const [id, v] of this.m[s]) yield [s + id, v]; }
+}
 const albFold = (s) => norm(s).replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
 function mergeSameAlbums(albums, alArr) {
   const by = new Map();
@@ -77,7 +92,7 @@ function mergeSameAlbums(albums, alArr) {
 let lastMerged = 0;
 
 export const C = {
-  tracks: [], byKey: new Map(), artists: new Map(), alias: new Map(), albums: new AlbumMap(), genres: new Map(),
+  tracks: [], byKey: new KeyMap(), artists: new Map(), alias: new Map(), albums: new AlbumMap(), genres: new Map(),
   topics: [], favTopic: null, version: 0,
   full: false, // каталог дочитан с диска целиком (до этого главная показывает заглушки, чтобы не прыгала)
   status: { g: '', c: '', stage: '' },
@@ -94,6 +109,7 @@ export async function loadLocal(onQuick) {
     log('формат индекса обновлён — индексирую заново');
   }
   const pages = await db.all('pages');
+  const pgSig = pagesSig(pages);
   for (const p of pages) for (const r of p.recs) raw[p.src][p.kind].set(r.id, r);
   for (const k of ['g:hist', 'c:hist', 'a:hist']) meta[k] = (await db.get('kv', 'meta:' + k)) || { top: 0, bottom: 0, done: false, total: 0, seen: 0 };
   topicList = (await db.get('kv', 'topics')) || [];
@@ -109,8 +125,11 @@ export async function loadLocal(onQuick) {
     await idxLoading;
     dropStubs();
   }
-  await rebuild();
+  let ready = false;
+  if (cidx) try { ready = await bcLoad(pgSig); } catch (e) { log('готовая сборка: не прочиталась (' + e.message + ')'); }
+  if (!ready) await rebuild();
   C.full = true; emit();
+  bcSaveLater();
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ', архивы ' + raw.a.audio.size + ' треков');
 }
 
@@ -517,6 +536,7 @@ export async function resetIndex() {
   await db.clear('pages');
   cidx = null; await db.del('kv', 'cidx'); for (const { name } of SLOTS) await db.del('kv', 'cidx:' + name);
   AM = null; amId = 0; await db.del('kv', 'amet');
+  bcSig = ''; await db.del('kv', 'bcache');
   for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
   for (const s of Object.keys(raw)) { raw[s].audio.clear(); raw[s].photo.clear(); }
   await rebuild();
@@ -612,6 +632,11 @@ function warmUp() {
   };
   warmT = setTimeout(step, 800);
 }
+// альбом по фото-обложке, как его видит подпись (до склейки и правок сборки)
+function albumBase(src, p, pc) {
+  const mc = amGet(src, p.id); // тип и год из MusicBrainz (файл mb от ПК); год из подписи важнее
+  return { key: src + p.id, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year || (mc & 255 ? String(1900 + (mc & 255)) : ''), rt: mc >> 8, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0, nt: !pc.title };
+}
 // Сырые записи сами становятся треками. Поля, которые зависят от сборки (al, tps, ars/arn/pa),
 // новая сборка не трогает до самого конца: собирается кусками, а экран тем временем показывает старый каталог.
 function makeTrack(src, r) {
@@ -661,7 +686,7 @@ async function rebuildOnce(background) {
   const T0 = performance.now(); let yN = 0, yMs = 0; const ph = [];
   const mark = (n) => { const w = performance.now() - T0 - yMs; ph.push(n + ' ' + ((w - (ph.w || 0)) / 1000).toFixed(1)); ph.w = w; };
   const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { const a = performance.now(); await yieldNow(); sliceT = performance.now(); yN++; yMs += sliceT - a; } };
-  const tracks = [], byKey = new Map(), artists = new Map(), albums = new AlbumMap(), genres = new Map();
+  const tracks = [], byKey = new KeyMap(), artists = new Map(), albums = new AlbumMap(), genres = new Map();
   // новые значения полей трека — по номеру трека в tracks (записываются в сами треки в конце)
   const alArr = [], tpsArr = [];
   const ghosts = []; // [альбом, место в нём, удалённый трек] — см. ниже
@@ -718,9 +743,7 @@ async function rebuildOnce(background) {
         const key = p._k || (p._k = src + p.id);
         al = albums.get(key);
         if (!al) {
-          const pc = p._pc2 || (p._pc2 = parseCaption(src, p.cap));
-          const mc = amGet(src, p.id); // тип и год из MusicBrainz (файл mb от ПК); год из подписи важнее
-          al = { key, src, pid: p.id, artist: pc.artist, title: pc.title || 'Альбом', year: pc.year || (mc & 255 ? String(1900 + (mc & 255)) : ''), rt: mc >> 8, genres: pc.genres, tracks: [], ix: [], an: norm(pc.artist), tn: norm(pc.title || 'Альбом'), max: pc.count, taken: 0, nt: !pc.title };
+          al = albumBase(src, p, p._pc2 || (p._pc2 = parseCaption(src, p.cap)));
           albums.set(key, al);
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста.
@@ -753,11 +776,11 @@ async function rebuildOnce(background) {
         pi = tracks.length;
         addDup(t, pi);
         tracks.push(t);
-        byKey.set(t.key, t);
+        byKey.setT(t, t);
       } else {
         const x = tracks[pi], pa = alArr[pi];
         own = !!al && pa !== al && x.s !== t.s && !(pa && albF(pa) && albF(pa) === albF(al));
-        byKey.set(t.key, own ? t : x); // ссылка на обычную копию ведёт к основному треку, на свой файл альбома — к нему
+        byKey.setT(t, own ? t : x); // ссылка на обычную копию ведёт к основному треку, на свой файл альбома — к нему
       }
       const prim = tracks[pi];
       if (own) {
@@ -818,12 +841,7 @@ async function rebuildOnce(background) {
   // свой файл альбома, чей альбом склеен с другим, — к оставшемуся альбому
   for (const al of albums.values()) for (const t of al.tracks) if (t._al && t._al !== al) t._al = al;
   for (const [c] of owns) if (c._al && albums.get(c._al.key) !== c._al) c._al = albums.get(c._al.key) || null;
-  for (const al of albums.values()) {
-    for (const g of al.genres) {
-      const gk = g.toLowerCase();
-      (genres.get(gk) || genres.set(gk, { name: g, albums: [] }).get(gk)).albums.push(al);
-    }
-  }
+  genresOf(albums, genres);
   // ---------- артисты ----------
   // 1) кто встречается сам по себе (без соавторов) — по ним решаем, делить ли «A & B»
   const solo = new Set();
@@ -933,27 +951,24 @@ async function rebuildOnce(background) {
     ar.main = ar.solo > 0 || ar.albums.length > 0 || ar.tracks.length >= 3;
   }
   // всё посчитано — записываем в треки разом (без пауз: экран не увидит полусобранное)
+  // AC — для готовой сборки (bcache): исполнители трека — номер общего списка, −1 «как в теге», −2 «нет артиста»
+  const AC = new Int32Array(tracks.length), combos = [], cIdx = new Map();
   for (let i = 0; i < tracks.length; i++) {
     const t = tracks[i], c = arsOf[i];
-    if (c) { t.ars = c.ks; t.arn = c.ns; t.pa = c.ks[0]; } else { t.ars = t.ai.ars; t.arn = t.ai.arn; t.pa = t.ai.ars[0]; }
+    if (c) {
+      t.ars = c.ks; t.arn = c.ns; t.pa = c.ks[0];
+      if (sameArr(c.ks, t.ai.ars) && sameArr(c.ns, t.ai.arn)) AC[i] = -1;
+      else { let k = cIdx.get(c); if (k === undefined) { k = combos.length; combos.push([c.ks, c.ns]); cIdx.set(c, k); } AC[i] = k; }
+    } else { t.ars = t.ai.ars; t.arn = t.ai.arn; t.pa = t.ai.ars[0]; AC[i] = -2; }
     t.al = alArr[i] || null;
     t.tps = tpsArr[i] || null;
   }
   // свой файл альбома: исполнители — как у основного трека, альбом и темы группы — свои
   for (const [c, pi] of owns) { const p = tracks[pi]; c.ars = p.ars; c.arn = p.arn; c.pa = p.pa; c.al = c._al; c.tps = c._tps; c.pk = p.key; }
-  C.background = background;
   mark('артисты и альбомы');
-  C.alias = alias;
-  C.tracks = tracks; C.byKey = byKey; C.artists = artists; C.albums = albums; C.genres = genres;
-  let nG = 0; while (nG < tracks.length && tracks[nG].src === 'g') nG++; // треки группы идут первыми; темы — только у них
-  let gTracks = tracks.slice(0, nG);
-  const gOwn = owns.map((x) => x[0]).filter((t) => t.src === 'g' && t.tps);
-  if (gOwn.length) gTracks = gTracks.concat(gOwn).sort((a, b) => a.id - b.id);
-  C.topics = topicList.map((tp) => ({ id: tp.id, title: tp.title, tracks: gTracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
-    .filter((x) => x.tracks.length);
-  C.favTopic = C.topics.find((x) => /любим/i.test(x.title)) || null;
-  rebuildLikes();
-  warmUp();
+  publish({ tracks, byKey, artists, albums, genres, alias, owns: owns.map((x) => x[0]), background });
+  bstash = { tracks, AC, combos, owns };
+  bcSaveLater();
   const ms = Date.now() - lastRebuild;
   mark('прочее');
   if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов' +
@@ -961,6 +976,278 @@ async function rebuildOnce(background) {
   emit();
 }
 
+const sameArr = (a, b) => { if (a === b) return true; if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+function genresOf(albums, genres) {
+  for (const al of albums.values()) {
+    for (const g of al.genres) {
+      const gk = g.toLowerCase();
+      (genres.get(gk) || genres.set(gk, { name: g, albums: [] }).get(gk)).albums.push(al);
+    }
+  }
+}
+// собранный каталог — на экран (и из сборки, и из готовой сборки с диска)
+function publish({ tracks, byKey, artists, albums, genres, alias, owns, background }) {
+  C.background = background;
+  C.alias = alias;
+  C.tracks = tracks; C.byKey = byKey; C.artists = artists; C.albums = albums; C.genres = genres;
+  let nG = 0; while (nG < tracks.length && tracks[nG].src === 'g') nG++; // треки группы идут первыми; темы — только у них
+  let gTracks = tracks.slice(0, nG);
+  const gOwn = owns.filter((t) => t.src === 'g' && t.tps);
+  if (gOwn.length) gTracks = gTracks.concat(gOwn).sort((a, b) => a.id - b.id);
+  C.topics = topicList.map((tp) => ({ id: tp.id, title: tp.title, tracks: gTracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
+    .filter((x) => x.tracks.length);
+  C.favTopic = C.topics.find((x) => /любим/i.test(x.title)) || null;
+  rebuildLikes();
+  warmUp();
+}
+// ---------- готовая сборка (bcache) ----------
+// Сборка каталога на iPhone — 3–6 с при каждом запуске, хотя данные между запусками обычно те же.
+// После сборки (когда плеер без дела) её результат пишется в IndexedDB `kv` `bcache`: номера треков, альбомов,
+// исполнителей — сжатые массивы чисел, ~3–5 МБ, одна запись. При запуске, если входные данные совпали (подпись:
+// файлы каталога, страницы группы и новых постов, удалённые, темы, файл MusicBrainz, версия плеера), каталог
+// раскладывается по готовому за доли секунды вместо полной сборки. Не совпало — обычная сборка, как раньше.
+// Новых полей у трека нет: раскладываются те же поля, что ставит сборка.
+const BC_V = 1;
+let bstash = null;     // что нужно для записи от последней сборки (живёт до записи)
+let bcSig = '';        // подпись того, что сейчас лежит на диске
+let bcT = null;
+function hash2(str) {
+  let h1 = 0x811c9dc5, h2 = 0x2545f491;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2 ^ c, 2246822519) + 1) | 0; }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+// страницы — как они лежат на диске (до того, как сборка допишет в записи свои поля)
+const pagesSig = (pages) => hash2(pages.map((pg) => pg.src + pg.kind + JSON.stringify(pg.recs)).join('\n')) + '.' + pages.length;
+async function inputSig(pgSig) {
+  if (!pgSig) pgSig = pagesSig(await db.all('pages'));
+  return hash2([window.APP_VER || '', BC_V, MAX_TRACK_BYTES, amId, JSON.stringify(topicList),
+    SLOTS.map(({ name }) => (cidx && cidx[name] && cidx[name].id) || 0).join(','),
+    SRCS.map((src) => [...goneIds(src)].sort((a, b) => a - b).join(',')).join(';')].join('|')) + '.' + pgSig;
+}
+// все сырые треки по порядку: источник, номер поста — тот же порядок у записи и у чтения
+function rawList() {
+  const RL = [];
+  for (const src of SRCS) {
+    const a = [...raw[src].audio.values()].sort((x, y) => x.id - y.id);
+    for (const r of a) RL.push(makeTrack(src, r));
+  }
+  return RL;
+}
+const delta = (a) => { for (let i = a.length - 1; i > 0; i--) a[i] -= a[i - 1]; return a; };
+const undelta = (a) => { for (let i = 1; i < a.length; i++) a[i] += a[i - 1]; return a; };
+async function gz(data) { return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); }
+async function gunzip(blob) { return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
+const ALB_F = ['artist', 'title', 'year', 'rt', 'genres', 'an', 'tn', 'max', 'taken', 'nt', 'mine', 'alt', 'loose'];
+function bcSaveLater(ms = 20000) {
+  clearTimeout(bcT);
+  if (typeof CompressionStream === 'undefined' || !bstash) return;
+  bcT = setTimeout(async () => {
+    bcT = null;
+    if (!bstash || bstash.tracks !== C.tracks) return;
+    // только полный каталог в покое: не во время чтения, сборки, загрузки трека, касаний и в фоне
+    if (!C.full || building || stubKeys.size || document.hidden || busy.loading || Date.now() - touchedAt < 10000) { bcSaveLater(15000); return; }
+    try { await bcSave(); } catch (e) { log('готовая сборка: не записалась (' + e.message + ')'); }
+  }, ms);
+}
+async function bcSave() {
+  const S = bstash;
+  if (dirty) return; // пришли новые данные — будет ещё сборка
+  const sig = await inputSig();
+  if (dirty || S !== bstash || S.tracks !== C.tracks) return;
+  if (sig === bcSig) { bstash = null; return; }
+  const t0 = performance.now();
+  let sliceT = performance.now();
+  const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await yieldNow(); sliceT = performance.now(); } };
+  const RL = rawList(), ri = new Map();
+  for (let i = 0; i < RL.length; i++) { ri.set(RL[i], i); if ((i & 16383) === 0) await pause(); }
+  const tracks = S.tracks, n = tracks.length;
+  const albList = [...C.albums.values()], aIdx = new Map(albList.map((a, i) => [a, i]));
+  const arList = [...C.artists.values()], arIdx = new Map(arList.map((a, i) => [a.an, i]));
+  const T = new Int32Array(n), AL = new Int32Array(n), ti = new Map(), tps = [];
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const t = tracks[i], r = ri.get(t);
+    if (r === undefined) { bad++; continue; }
+    T[i] = r; ti.set(t, i);
+    const a = t.al ? aIdx.get(t.al) : -1;
+    AL[i] = a === undefined ? -1 : a;
+    if (t.tps) tps.push([i, ...t.tps]);
+    if ((i & 8191) === 0) await pause();
+  }
+  const oi = new Map(), own = [];
+  for (const [c, pi] of S.owns) {
+    const r = ri.get(c), a = c.al ? aIdx.get(c.al) : -1;
+    if (r === undefined) { bad++; continue; }
+    oi.set(c, own.length);
+    own.push([r, pi, a === undefined ? -1 : a, c.tps ? [...c.tps] : 0]);
+  }
+  // альбомы: что отличается от подписи; треки — номер основного трека или −(номер своего файла + 1)
+  const rows = [], ALN = new Int32Array(albList.length), ALT = [];
+  for (let j = 0; j < albList.length; j++) {
+    const al = albList[j], p = raw[al.src].photo.get(al.pid);
+    if (!p) { bad++; continue; }
+    const base = albumBase(al.src, p, parseCaption(al.src, p.cap)), d = {};
+    let nd = 0;
+    for (const f of ALB_F) {
+      const v = al[f], b = base[f];
+      if (v === b || (v == null && b == null)) continue;
+      if (typeof v === 'object' && v && b && JSON.stringify(v) === JSON.stringify(b)) continue;
+      d[f] = v === undefined ? null : v; nd++;
+    }
+    const ark = arIdx.has(al.ark) ? arIdx.get(al.ark) : al.ark;
+    rows.push([SRCS.indexOf(al.src), al.pid, ark, nd ? d : 0]);
+    ALN[j] = al.tracks.length;
+    for (const t of al.tracks) {
+      const i = ti.get(t);
+      if (i !== undefined) ALT.push(i); else { const o = oi.get(t); if (o === undefined) bad++; else ALT.push(-(o + 1)); }
+    }
+    if ((j & 1023) === 0) await pause();
+  }
+  // имя артиста: по умолчанию — написание из первого его трека
+  const first = new Map();
+  for (let i = 0; i < n; i++) {
+    const t = tracks[i];
+    if (S.AC[i] === -2) continue;
+    t.ars.forEach((k, x) => { if (!first.has(k)) first.set(k, t.arn[x]); });
+  }
+  const names = [];
+  arList.forEach((a, i) => { if (first.get(a.an) !== a.name) names.push([i, a.name]); });
+  if (first.size !== arList.length) bad++;
+  const BK = [];
+  for (let i = 0; i < RL.length; i++) {
+    const r = RL[i], v = C.byKey.m[r.src].get(r.id);
+    if (v === r) continue;
+    const x = v === undefined ? -1 : ri.get(v);
+    BK.push(i, x === undefined ? -1 : x);
+  }
+  if (bad) { log('готовая сборка: не сходится (' + bad + ') — не записываю'); bstash = null; return; }
+  const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(Int32Array.from(ALT)), Int32Array.from(BK)];
+  const lens = parts.map((a) => a.length);
+  const bin = new Int32Array(lens.reduce((x, y) => x + y, 0));
+  let o = 0; for (const a of parts) { bin.set(a, o); o += a.length; }
+  const js = JSON.stringify({ combos: S.combos, own, tps, rows, names, alias: [...C.alias], aalias: [...C.albums.alias], nRL: RL.length });
+  if (dirty || S !== bstash) return;
+  const rec = { v: BC_V, sig, n, lens, bin: await gz(bin), js: await gz(new TextEncoder().encode(js)) };
+  await db.put('kv', 'bcache', rec);
+  bcSig = sig; bstash = null;
+  log('готовая сборка записана: ' + ((rec.bin.size + rec.js.size) / 1048576).toFixed(1) + ' МБ за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+}
+// разложить каталог по готовой сборке; false — не подошла (тогда обычная сборка)
+async function bcLoad(pgSig) {
+  if (typeof DecompressionStream === 'undefined') return false;
+  const t0 = performance.now();
+  const rec = await db.get('kv', 'bcache');
+  if (!rec || rec.v !== BC_V) return false;
+  const sig = await inputSig(pgSig);
+  if (rec.sig !== sig) { log('готовая сборка устарела — собираю'); return false; }
+  let sliceT = performance.now();
+  const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await yieldNow(); sliceT = performance.now(); } };
+  const bin = new Int32Array(await gunzip(rec.bin));
+  const J = JSON.parse(new TextDecoder().decode(await gunzip(rec.js)));
+  const P = []; let o = 0;
+  for (const l of rec.lens) { P.push(bin.subarray(o, o + l)); o += l; }
+  const [T, AL, AC, ALN, ALT, BK] = [undelta(P[0]), undelta(P[1]), undelta(P[2]), P[3], undelta(P[4]), P[5]];
+  const t1 = performance.now(), ph = []; let tw = t1;
+  const mark = (x) => { const w = performance.now(); ph.push(x + ' ' + ((w - tw) / 1000).toFixed(2)); tw = w; };
+  const RL = rawList();
+  mark('список');
+  if (RL.length !== J.nRL) return false;
+  await pause();
+  const n = rec.n, tracks = new Array(n);
+  for (let i = 0; i < n; i++) { const t = RL[T[i]]; if (!t) return false; tracks[i] = t; }
+  const byKey = new KeyMap();
+  for (let i = 0, b = 0; i < RL.length; i++) {
+    if (b < BK.length && BK[b] === i) { const x = BK[b + 1]; b += 2; if (x >= 0) byKey.setT(RL[i], RL[x]); }
+    else byKey.setT(RL[i], RL[i]);
+    if ((i & 16383) === 0) await pause();
+  }
+  mark('ключи');
+  // альбомы
+  const albums = new AlbumMap(), albList = new Array(J.rows.length);
+  const own = J.own.map(([r]) => RL[r]);
+  let k = 0;
+  for (let j = 0; j < J.rows.length; j++) {
+    const [si, pid, , d] = J.rows[j], src = SRCS[si], p = raw[src] && raw[src].photo.get(pid);
+    if (!p) return false;
+    const al = albumBase(src, p, p._pc2 || (p._pc2 = parseCaption(src, p.cap)));
+    if (d) for (const f in d) al[f] = d[f] === null ? undefined : d[f];
+    if (d && d.genres) al.genres = d.genres;
+    al.ix = null;
+    const tl = new Array(ALN[j]);
+    for (let x = 0; x < tl.length; x++) { const v = ALT[k++]; tl[x] = v >= 0 ? tracks[v] : own[-v - 1]; }
+    al.tracks = tl;
+    albums.set(al.key, al); albList[j] = al;
+    if ((j & 1023) === 0) await pause();
+  }
+  for (const [a, b] of J.aalias) albums.alias.set(a, b);
+  mark('альбомы');
+  // треки: исполнители, альбом, темы группы
+  const tpsAt = new Map(J.tps.map(([i, ...x]) => [i, new Set(x)]));
+  for (let i = 0; i < n; i++) {
+    const t = tracks[i], c = AC[i];
+    if (c >= 0) { const [ks, ns] = J.combos[c]; t.ars = ks; t.arn = ns; t.pa = ks[0]; } else { t.ars = t.ai.ars; t.arn = t.ai.arn; t.pa = t.ai.ars[0]; }
+    t.al = AL[i] >= 0 ? albList[AL[i]] : null;
+    t.tps = tpsAt.get(i) || null;
+  }
+  for (let x = 0; x < J.own.length; x++) {
+    const [, pi, a, tp] = J.own[x], c = own[x], pr = tracks[pi];
+    c.ars = pr.ars; c.arn = pr.arn; c.pa = pr.pa; c.al = c._al = a >= 0 ? albList[a] : null; c.tps = c._tps = tp ? new Set(tp) : null; c.pk = pr.key;
+  }
+  mark('треки');
+  await pause();
+  // исполнители — в том же порядке, что у сборки
+  const artists = new Map();
+  for (let i = 0; i < n; i++) {
+    if (AC[i] === -2) continue;
+    const t = tracks[i], ks = t.ars;
+    for (let x = 0; x < ks.length; x++) {
+      let ar = artists.get(ks[x]);
+      if (!ar) { ar = { an: ks[x], name: t.arn[x], tracks: [], albums: [], mine: 0, solo: 0, main: false }; artists.set(ks[x], ar); }
+      ar.tracks.push(t);
+      if (t.src === 'g') ar.mine++;
+      if (ks.length === 1) ar.solo++;
+    }
+    if ((i & 16383) === 0) await pause();
+  }
+  const arList = [...artists.values()];
+  for (const [i, name] of J.names) if (arList[i]) arList[i].name = name;
+  for (let j = 0; j < albList.length; j++) {
+    const ark = J.rows[j][2], al = albList[j];
+    const ar = typeof ark === 'number' ? arList[ark] : artists.get(ark);
+    al.ark = typeof ark === 'number' ? (ar ? ar.an : '') : ark;
+    if (ar && !ar.albums.includes(al)) ar.albums.push(al);
+  }
+  for (const ar of arList) {
+    ar.albums.sort((a, b) => (b.year || 0) - (a.year || 0));
+    ar.main = ar.solo > 0 || ar.albums.length > 0 || ar.tracks.length >= 3;
+  }
+  mark('исполнители');
+  const genres = new Map();
+  genresOf(albums, genres);
+  publish({ tracks, byKey, artists, albums, genres, alias: new Map(J.alias), owns: own, background: false });
+  bcSig = sig; bstash = null; dirty = false; lastRebuild = Date.now();
+  log('каталог из готовой сборки за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (распаковка ' + ((t1 - t0) / 1000).toFixed(1) + ' с): ' + n + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов (' + ph.join(', ') + ')');
+  emit();
+  return true;
+}
+// для проверки: весь собранный каталог одной строкой (сравнить сборку и готовую сборку)
+export function catalogDump() {
+  const L = [], K = (t) => (t ? t.key : '-');
+  for (const t of C.tracks) L.push('T' + t.key + '|' + t.ars.join(',') + '|' + t.arn.join(',') + '|' + t.pa + '|' + (t.al ? t.al.key : '') + '|' + (t.tps ? [...t.tps].join(',') : '') + '|' + (t.pk || ''));
+  for (const [k, v] of C.byKey) L.push('B' + k + '>' + K(v));
+  for (const al of C.albums.values()) L.push('A' + al.key + '|' + al.ark + '|' + al.tracks.map((t) => K(t) + (t.pk ? '*' + t.ars.join(',') + '/' + (t.al ? t.al.key : '') + '/' + (t.tps ? [...t.tps].join(',') : '') : '')).join(',') + '|' + ALB_F.map((f) => JSON.stringify(al[f])).join('|'));
+  for (const [a, b] of C.albums.alias) L.push('a' + a + '>' + b);
+  for (const ar of C.artists.values()) L.push('R' + ar.an + '|' + ar.name + '|' + ar.mine + '|' + ar.solo + '|' + ar.main + '|' + ar.tracks.map(K).join(',') + '|' + ar.albums.map((a) => a.key).join(','));
+  for (const [a, b] of C.alias) L.push('l' + a + '>' + b);
+  for (const [k, g] of C.genres) L.push('G' + k + '|' + g.name + '|' + g.albums.map((a) => a.key).join(','));
+  for (const tp of C.topics) L.push('P' + tp.id + '|' + tp.title + '|' + tp.tracks.map(K).join(','));
+  L.push('F' + (C.favTopic ? C.favTopic.id : ''));
+  return L.join('\n');
+}
+export async function bcTest() { // тест: записать готовую сборку сейчас и разложить по ней
+  bcSig = ''; await bcSave(); const a = catalogDump();
+  const ok = await bcLoad(); return { ok, same: ok && a === catalogDump(), n: a.length };
+}
 // ---------- отчёт об артистах каналов (в лог — только по кнопке в настройках) ----------
 // Данных каналов нет нигде, кроме телефона, поэтому что не так с артистами каналов, видно только отсюда.
 // Раньше писался сам почти при каждом запуске (число треков менялось) и замирал интерфейс на ~0,4 с
