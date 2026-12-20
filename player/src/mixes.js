@@ -722,6 +722,8 @@ const isNewPost = (src, id) => lib.fseen[src] != null && id > lib.fseen[src];
 // Лента подписок: альбомы и отдельные треки артистов, на которых подписаны. Сначала новое (появилось после
 // последнего просмотра ленты), потом — по году альбома, свежие сверху. {al | t, a: артист, isNew}
 let feedKey = '', feedMemo = [];
+const COMP_RE = /^(va|v a|various|various artists|сборник|разные|разные исполнители)\b/;
+const isCompAlbum = (al) => al.rt === 4 || COMP_RE.test(norm(al.artist || ''));
 export function followFeed(limit = 60) {
   const k = C.version + '|' + lib.follows.map((f) => f.an).join(',') + '|' + JSON.stringify(lib.fseen);
   if (k !== feedKey) {
@@ -733,6 +735,8 @@ export function followFeed(limit = 60) {
       for (const al of a.albums) {
         if (seen.has(al)) continue;
         seen.add(al);
+        // сборники разных исполнителей («VA-500 лучших песен…») — не новинка артиста, в ленту не берём
+        if (isCompAlbum(al)) continue;
         let top = 0;
         for (const t of al.tracks) { inAl.add(t); if (t.id > top) top = t.id; }
         out.push({ al, a, isNew: isNewPost(al.src, top), year: +al.year || 0, top });
