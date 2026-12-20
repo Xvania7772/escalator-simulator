@@ -25,6 +25,7 @@ const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующ
 // заливка упала с 8–15 до ~4 МБ/с. Замер при старте сравнивает основное и отдельные; прибавки нет — качает основное.
 // ARCH_DL_CONN=1 — как было (всё по одному соединению)
 const DL_PAR = Math.max(1, parseInt(process.env.ARCH_DL_PAR || '6', 10));
+const CHUNK_TO = Math.max(5000, parseInt(process.env.ARCH_CHUNK_TO || '60000', 10)); // таймаут одного куска (мс)
 const DL_CONN = Math.max(1, Math.min(5, parseInt(process.env.ARCH_DL_CONN || '3', 10)));
 const KEEP = parseFloat(process.env.ARCH_KEEP_GB || '0') * 1073741824; // столько места на диске не трогать
 const PAUSE_FILE = process.env.ARCH_PAUSE_FILE || ''; // появился файл — дозаливаем текущий архив и выходим
@@ -72,6 +73,26 @@ for (let k = 1; k < DL_CONN; k++) {
   catch (e) { say('доп. соединение бота не открылось (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-z_ :0-9]/g, '').slice(0, 40) + ') — качаю одним'); try { await c.disconnect(); } catch (e2) {} break; }
 }
 const dlBots = () => (botsX.length ? botsX : [bot]);
+// Доп. соединение, которое зависло (3 таймаута подряд), не переподключаем на месте: 20.12 так вышла петля —
+// gramjs сам переподключался параллельно с нами («sender already has some hanging states»), connect() не
+// завершался, а в лог сыпалось MaxListenersExceededWarning. Теперь оно выбывает из скачивания сразу (куски
+// докачивают остальные), а перед следующим архивом закрывается насовсем (destroy) и заменяется новым.
+async function healBots() {
+  if (!botsX.some((c) => c.broken)) return;
+  const keep = [];
+  let fresh = 0;
+  for (const c of botsX) {
+    if (!c.broken) { keep.push(c); continue; }
+    try { await withTO(c.destroy(), 10000, 'закрытие'); } catch (e) {}
+    const n = new TelegramClient(new StringSession(''), key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0 });
+    n.setLogLevel('none');
+    try { await withTO(n.start({ botAuthToken: process.env.ARCH_BOT }), 60000, 'вход'); keep.push(n); fresh++; }
+    catch (e) { try { await withTO(n.destroy(), 10000, 'закрытие'); } catch (e2) {} }
+  }
+  botsX = keep;
+  N.healed = (N.healed || 0) + fresh;
+  say('зависшие соединения бота заменены: новых ' + fresh + ', работает ' + botsX.length + (botsX.length ? '' : ' — качаю основным'));
+}
 
 // ---------- канал ----------
 let chan = null;
@@ -246,6 +267,7 @@ const withTO = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTime
 // своё переподключение у каждого клиента: твинк качает, бот заливает — одновременно
 const reconnecting = new Map();
 let toRow = 0;
+const toRowOf = new Map(); // таймауты подряд у каждого соединения
 async function reconnect(cl, why) {
   if (!reconnecting.has(cl)) reconnecting.set(cl, (async () => {
     N.reconn = (N.reconn || 0) + 1; say('переподключаюсь (' + why + ')');
@@ -271,16 +293,26 @@ async function download(doc, file, cl = tw) {
       for (let a = 1; ; a++) {
         try {
           if (reconnecting.has(c)) await reconnecting.get(c);
-          const r = await withTO(c.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
+          const r = await withTO(c.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), CHUNK_TO, 'кусок');
           fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
-          toRow = 0;
+          toRow = 0; toRowOf.set(c, 0);
           break;
         } catch (e) {
           const m = e.errorMessage || e.message || '';
-          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(c, 'скачивание висит'); } }
+          if (dead.has(c)) { retry.push(i); return; } // соединение уже выбыло, пока этот кусок висел
+          if (/^TIMEOUT/.test(m)) {
+            N.timeouts = (N.timeouts || 0) + 1;
+            const k = (toRowOf.get(c) || 0) + 1; toRowOf.set(c, k);
+            // одно из нескольких соединений бота зависло — выбывает сразу, без переподключения (см. healBots)
+            if (cls.length > 1 && k >= 3) {
+              if (!dead.has(c)) { dead.add(c); c.broken = true; N.connDrop = (N.connDrop || 0) + 1; say('соединение бота зависло — его куски докачают остальные'); }
+              toRowOf.set(c, 0); retry.push(i); return;
+            }
+            if (cls.length === 1 && ++toRow >= 3) { toRow = 0; await reconnect(c, 'скачивание висит'); }
+          }
           const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
           if (fw) { N.flood++; N.floodSec += +fw[1]; }
-          if (a >= 8) { lastErr = e; retry.push(i); if (cls.length > 1) { dead.add(c); N.connDrop = (N.connDrop || 0) + 1; } return; }
+          if (a >= 8) { lastErr = e; retry.push(i); if (cls.length > 1) { dead.add(c); c.broken = true; N.connDrop = (N.connDrop || 0) + 1; } return; }
           await sleep(fw ? (+fw[1] + 1) * 1000 : 1000 * a);
         }
       }
@@ -557,6 +589,7 @@ async function downloadPart(p, file) {
     try { f = await forwardForBot(p.m); }
     catch (e) { const m = e.errorMessage || e.message || ''; say('бот: ' + m.replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ' — качаю аккаунтом'); if (/FORWARDS_RESTRICTED|NOFORWARDS/i.test(m)) VIA_BOT = false; }
     if (f) {
+      await healBots();
       try { return await download(f.doc, file, dlBots()); }
       catch (e) { say('бот: скачивание не удалось — качаю аккаунтом'); }
       finally { await dropFwd(f.id); }
@@ -697,7 +730,7 @@ for (let j = 0; j < items.length; j++) {
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + (N.connDrop ? ', соединений бота выбыло ' + N.connDrop : '') + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + (N.connDrop ? ', соединений бота выбыло ' + N.connDrop + ' (заменено ' + (N.healed || 0) + ')' : '') + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();

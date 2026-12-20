@@ -208,8 +208,8 @@ export async function crawl(albums, cache, { budget = stopNow } = {}) {
       }
       if (x[0] && x[2] && x[3] === undefined && !budget()) {
         let rel = null;
-        try { rel = await mb('release/' + x[2] + '?inc=artist-credits+recordings'); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
-        if (rel) { const { tl, name } = tracklist(rel, al); x[3] = tl; x[4] = name; tls++; } else x[3] = 0;
+        try { rel = await mb('release/' + x[2] + '?inc=artist-credits+recordings+release-groups'); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
+        if (rel) { const { tl, name } = tracklist(rel, al); x[3] = tl; x[4] = name || 0; x[5] = (rel['release-group'] && rel['release-group'].id) || 0; tls++; } else x[3] = 0;
       }
       err = 0;
     } catch (e) { if (++err >= 5) { say('MusicBrainz: 5 ошибок подряд (' + e.message + '; ответы: ' + whyText() + ') — продолжу через минуту'); stopped = true; break; } }
@@ -245,6 +245,39 @@ export function encodeMeta(albums, cache) {
   return { n, no, nn: names.size, buf: zlib.gzipSync(Buffer.from([JSON.stringify({ v: 2, n, no, nn: names.size }), ...lines].join('\n')), { level: 9 }) };
 }
 
+// Замер «версий одного альбома»: альбомы каталога из одной группы релизов MusicBrainz, которые телефон сейчас
+// НЕ склеивает (он склеивает только тот же исполнитель + то же название + совместимый год, см. mergeSameAlbums
+// в player/src/catalog.js). Разный год — обычно переиздание/ремастер, разное написание — другая подпись поста.
+// Нужен, чтобы решить, стоит ли делать выбор версии в плеере: если таких мало — не стоит.
+const albF = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
+export function versions(albums, cache) {
+  const by = new Map();
+  let withRg = 0;
+  for (const al of albums) {
+    const x = cache.get(ckey(al));
+    if (!x || !x[0] || !x[5]) continue;
+    withRg++;
+    (by.get(x[5]) || by.set(x[5], []).get(x[5])).push(al);
+  }
+  let groups = 0, albs = 0, byYear = 0, byName = 0;
+  const ex = [];
+  for (const list of by.values()) {
+    if (list.length < 2) continue;
+    // как на телефоне: одинаковые «исполнитель|название» с совместимым годом — уже одна карточка
+    const cards = [];
+    for (const al of list) {
+      const k = albF(al.artist) + '|' + albF(al.title), y = String(al.year || '');
+      const c = cards.find((c) => c.k === k && (!c.y || !y || c.y === y));
+      if (c) { if (!c.y) c.y = y; } else cards.push({ k, y, al });
+    }
+    if (cards.length < 2) continue;
+    groups++; albs += cards.length;
+    if (new Set(cards.map((c) => c.k)).size === 1) byYear++; else byName++;
+    if (ex.length < 3) ex.push(cards.map((c) => c.al.artist + ' — ' + c.al.title + (c.y ? ' (' + c.y + ')' : '')).join(' / '));
+  }
+  return 'версии: в одной группе релизов, но отдельными карточками — ' + groups + ' групп (' + albs + ' карточек; разный год ' + byYear + ', разное написание ' + byName + ') из ' + withRg + ' альбомов с известной группой' + (ex.length ? '; примеры: ' + ex.join('; ') : '');
+}
+
 function stats(albums, cache) {
   const noYear = albums.filter((a) => !a.year).length;
   let found = 0, filled = 0;
@@ -255,7 +288,7 @@ function stats(albums, cache) {
     if (x && x[0]) { found++; types[x[0] >> 8]++; if (!al.year && (x[0] & 255)) filled++; if (Array.isArray(x[3])) { tl++; if (orderOf(al, x[3])) ord++; } if (x[4]) nm++; }
   }
   return 'альбомов ' + albums.length + ' (без года в подписи ' + noYear + '), найдено в MusicBrainz ' + found + ', из них год добавится ' + filled +
-    '; трек-листов ' + tl + ', порядок постов не тот у ' + ord + ', имён артистов ' + nm +
+    '; трек-листов ' + tl + ', порядок постов не тот у ' + ord + ', имён артистов ' + nm + '; ' + versions(albums, cache) +
     ' | альбомы ' + types[1] + ', EP ' + types[2] + ', синглы ' + types[3] + ', сборники ' + types[4] + ', концертные ' + types[5] + ', саундтреки ' + types[6] + ', ремиксы ' + types[7] + ', прочее ' + types[8] + ', без типа ' + types[0];
 }
 
