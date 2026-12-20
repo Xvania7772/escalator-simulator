@@ -10,6 +10,7 @@ import { StringSession } from 'telegram/sessions/index.js';
 import { CustomFile } from 'telegram/client/uploads.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { WORK as ON_WORK, workKey, workDevice, NO_CHANNEL } from './index.mjs';
 import { runBackup } from './backup.mjs';
@@ -396,6 +397,39 @@ async function send(fn, ms = 600000) {
   }
 }
 const tagify = (g) => '#' + g.replace(/[^\p{L}\p{N}]+/gu, '');
+// Заливка: gramjs шлёт по 8 кусков и ждёт, пока дойдут все, а треки шли по одному — ~2 МБ/с при канале 700 Мбит/с.
+// Теперь куски идут непрерывно (UP_INFLIGHT в полёте на файл), и сразу UP_PAR треков; публикуются по порядку
+// (альбом = обложка и треки за ней). ARCH_UP_PAR=0 — по-старому
+const UP_PAR = parseInt(process.env.ARCH_UP_PAR || '3', 10);
+const UP_INFLIGHT = parseInt(process.env.ARCH_UP_INFLIGHT || '12', 10);
+const PART = 512 * 1024;
+async function upFile(cl, file, name) {
+  const size = fs.statSync(file).size, parts = Math.max(1, Math.ceil(size / PART)), big = size > 10 * 1048576;
+  const fileId = crypto.randomBytes(8).readBigInt64LE();
+  const fd = fs.openSync(file, 'r');
+  let next = 0;
+  const w = async () => {
+    for (;;) {
+      const j = next++;
+      if (j >= parts) return;
+      const len = Math.min(PART, size - j * PART), bytes = Buffer.alloc(len);
+      fs.readSync(fd, bytes, 0, len, j * PART);
+      for (let a = 1; ; a++) {
+        try {
+          await withTO(cl.invoke(big ? new Api.upload.SaveBigFilePart({ fileId, filePart: j, fileTotalParts: parts, bytes }) : new Api.upload.SaveFilePart({ fileId, filePart: j, bytes })), 60000, 'кусок');
+          break;
+        } catch (e) {
+          const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(e.errorMessage || e.message || '') || (e.seconds ? [0, e.seconds] : null);
+          if (fw) { N.flood++; N.floodSec += +fw[1]; await sleep((+fw[1] + 1) * 1000); continue; }
+          if (a >= 5) throw e;
+          await sleep(2000 * a);
+        }
+      }
+    }
+  };
+  try { await Promise.all(Array.from({ length: Math.min(UP_INFLIGHT, parts) }, w)); } finally { fs.closeSync(fd); }
+  return big ? new Api.InputFileBig({ id: fileId, parts, name }) : new Api.InputFile({ id: fileId, parts, name, md5Checksum: '' });
+}
 async function upload(al, srcId) {
   const head = al.artist + ' - ' + al.album + (al.year ? ' (' + al.year + ')' : '');
   const genres = [...new Set(al.genres.map(tagify).filter((t) => t.length > 2))].slice(0, 6).join(' ');
@@ -404,18 +438,25 @@ async function upload(al, srcId) {
   const cap = head + (genres ? '\n' + genres : '') + '\nТреков: ' + tracks.length + '\nsrc:' + srcId;
   const t0 = Date.now();
   let bytes = 0;
+  // треки начинают заливаться сразу, ещё до обложки; файл, который не залился заранее, зальётся по-старому при отправке
+  const pre = new Map();
+  const startUp = (k) => { if (UP_PAR > 0 && k < tracks.length) pre.set(k, upFile(bot, tracks[k].file, path.basename(tracks[k].file)).catch(() => { N.upErr = (N.upErr || 0) + 1; return null; })); };
+  for (let k = 0; k < UP_PAR; k++) startUp(k);
   // обложка с подписью (без обложки — текстовый пост: индексатор узнает альбом и по нему)
   if (al.cover) await send(() => bot.sendFile(bChan, { file: al.cover.photo, caption: cap, parseMode: false, silent: true }));
   else await send(() => bot.sendMessage(bChan, { message: cap, parseMode: false, silent: true }));
-  for (const t of tracks) {
+  for (const [k, t] of tracks.entries()) {
     const size = fs.statSync(t.file).size;
     const ext = path.extname(t.file).replace('.conv', '');
     const fname = safe((t.n ? String(t.n).padStart(2, '0') + '. ' : '') + t.artist + ' - ' + t.title) + (/\.flac$/i.test(t.file) ? '.flac' : ext);
+    const h = pre.has(k) ? await pre.get(k) : null;
+    pre.delete(k);
+    startUp(k + UP_PAR); // следующий трек — в очередь заливки, пока этот публикуется
     await send(() => bot.sendFile(bChan, {
-      file: t.file, workers: 8, forceDocument: false, parseMode: false, caption: '', silent: true,
+      file: h || t.file, workers: 8, forceDocument: false, parseMode: false, caption: '', silent: true,
       thumb: al.cover && al.cover.thumb ? al.cover.thumb : undefined,
       attributes: [new Api.DocumentAttributeAudio({ duration: t.dur, title: t.title, performer: t.artist }), new Api.DocumentAttributeFilename({ fileName: fname })],
-    }), 120000 + Math.round(size / 500)); // ≥ 0,5 МБ/с, иначе считаем зависшей
+    }), h ? 180000 : 120000 + Math.round(size / 500)); // ≥ 0,5 МБ/с, иначе считаем зависшей
     bytes += size; N.tracks++;
   }
   N.upMB += bytes / 1048576; N.upSec += (Date.now() - t0) / 1000; N.albums++;
