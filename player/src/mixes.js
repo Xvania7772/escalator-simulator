@@ -58,7 +58,10 @@ function profile() {
     let tot = 0; for (const c of g.values()) tot += c;
     for (const [gn, c] of g) gw.set(gn, (gw.get(gn) || 0) + (w * c) / tot);
   }
-  prof = { aw, ag, at, gw, skipA };
+  // «эталон» для шкалы вкуса: вес почти самого любимого артиста (5-й процентиль сверху), чтобы один гигант не сжимал остальных
+  const ws = [...aw.values()].sort((a, b) => b - a);
+  const wref = ws.length ? ws[Math.min(ws.length - 1, Math.floor(ws.length * 0.05))] : 1;
+  prof = { aw, ag, at, gw, skipA, wref };
   profKey = key;
   relMemo.clear();
   return prof;
@@ -80,7 +83,9 @@ export function affinity(an) {
   const p = profile();
   const w = p.aw.get(an);
   if (w == null) return p.skipA && p.skipA.has(an) ? 0.4 : 1;
-  return Math.min(2.5, 1 + Math.sqrt(w) / 5);
+  // относительно ваших же артистов: самые любимые — 2.5, средние — ~1.6–2. Раньше было 1 + √w/5 с потолком 2.5 —
+  // у владельца группы в потолок упирались почти все (проба волны: «вкус ×2.5» у всех), и вес ничего не различал
+  return 1 + 1.5 * Math.min(1, Math.log1p(w) / Math.log1p(Math.max(p.wref, 2)));
 }
 
 // Вес артистов по прослушиваниям на ЭТОМ устройстве (без лайков и группы — они общие и так):
@@ -390,6 +395,27 @@ function hitSet(lists) {
   return out;
 }
 
+// Чистка волны (по просьбе владельца): без концертных записей, интро/скитов и треков короче минуты;
+// одна песня — в одной версии (♥ > студийная > из группы > из альбома, а не сборника), иначе «Старый крысолов»
+// звучал дважды за полчаса: студийный и Live
+const LIVE_T = /[([][^)\]]*(?<![\p{L}])(live|концерт)(?![\p{L}])/iu, LIVE_AL = /\blive\b|концерт|unplugged/i;
+const JUNK_T = /^\s*(intro|outro|interlude|skit|интро|аутро|вступление|скит)(?![\p{L}])|[([]\s*(intro|outro|skit|интро|скит)\s*[)\]]/iu;
+const ALT_T = /[([][^)\]]*(piano|acoustic|акустик|instrumental|инструментал|remix|ремикс|вариант|demo|демо|karaoke|минус|radio edit|version|версия|бонус|bonus)/i;
+export const isLiveT = (t) => LIVE_T.test(t.t) || !!(t.al && (t.al.rt === 5 || LIVE_AL.test(t.al.title || '')));
+const songKey = (t) => t.pa + '|' + norm(t.t.replace(/\s*[([][^)\]]*[)\]]/g, ''));
+function waveClean(lists) {
+  const liked = new Set(likedTracks());
+  const rank = (t) => (liked.has(t) ? 8 : 0) + (ALT_T.test(t.t) ? 0 : 4) + (t.src === 'g' ? 2 : 0) + (t.al && t.al.rt !== 4 ? 1 : 0);
+  const best = new Map();
+  for (const l of lists) for (const t of l) {
+    if ((t.d && t.d < 60) || JUNK_T.test(t.t) || isLiveT(t)) continue;
+    const k = songKey(t), c = best.get(k);
+    if (!c || rank(t) > rank(c)) best.set(k, t);
+  }
+  const keep = new Set(best.values());
+  return lists.map((l) => l.filter((t) => keep.has(t)));
+}
+
 // «Новое» в волне: незнакомые вам артисты, которых Deezer советует по вашим любимым («фанаты этого слушают и …»,
 // как «Открытия недели»), а не случайные треки ваших жанров по подписям альбомов («жанр тот, но не то»).
 // У каждого — его популярные по Deezer треки, которых вы не слышали: у 15 самых рекомендуемых до 3, у остальных до 2.
@@ -435,18 +461,14 @@ export function resolveMix(desc) {
         for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
         const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
         const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(similar(an, 4).flatMap((r) => artistPool(r, 25)))));
-        const fol = followPool();
-        const parts = modeParts([{ id: 'lib', list: library, p: 0.5, fam: 1 }, { id: 'liked', list: liked, p: 0.2, fam: 1 }, { id: 'fol', list: fol, p: 0.15, fam: 1 }, { id: 'near', list: near, p: 0.15 }, { id: 'disc', list: discovery, p: 0.15, dz: dz.n }].filter((x) => x.list.length));
-        return { list: uniq(library.concat(liked, fol, near, discovery)), parts, hits: hitSet([fol, near]) };
+        const [library2, liked2, fol, near2, discovery2] = waveClean([library, liked, followPool(), near, discovery]);
+        const parts = modeParts([{ id: 'lib', list: library2, p: 0.5, fam: 1 }, { id: 'liked', list: liked2, p: 0.2, fam: 1 }, { id: 'fol', list: fol, p: 0.15, fam: 1 }, { id: 'near', list: near2, p: 0.15 }, { id: 'disc', list: discovery2, p: 0.15, dz: dz.n }].filter((x) => x.list.length));
+        return { list: uniq(library2.concat(liked2, fol, near2, discovery2)), parts, hits: hitSet([fol, near2]) };
       }
       // родственник: своё + подписки + похожее на своё; пока ничего нет — популярные жанры канала и популярное.
+      const gs = topGenres(5).length ? topGenres(5) : popularGenres(6), dz = dzDiscovery();
       // Подписки — отдельная часть поверх прежних долей (без подписок волна та же; с ними ~26–42%): артист с 300 треками иначе утопил бы «своё»
-      const mineL = personalTracks();
-      const fol = followPool();
-      const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => similar(an, 4)).flatMap((r) => artistPool(r, 30)));
-      const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
-      const dz = dzDiscovery(), discovery = dz.ok ? dz.list : uniq(dz.list.concat(gs.flatMap((g) => genreTracks(g, 300))));
-      const family = popularTracks();
+      const [mineL, fol, near, discovery, family] = waveClean([personalTracks(), followPool(), uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => similar(an, 4)).flatMap((r) => artistPool(r, 30))), dz.ok ? dz.list : uniq(dz.list.concat(gs.flatMap((g) => genreTracks(g, 300)))), popularTracks()]);
       const parts = mineL.length >= 15
         ? [{ id: 'mine', list: mineL, p: 0.5, fam: 1 }, { id: 'fol', list: fol, p: 0.35, fam: 1 }, { id: 'near', list: near, p: 0.3 }, { id: 'disc', list: discovery, p: 0.2, dz: dz.n }]
         : [{ id: 'mine', list: mineL, p: 0.3, fam: 1 }, { id: 'fol', list: fol, p: 0.5, fam: 1 }, { id: 'near', list: near, p: 0.2 }, { id: 'disc', list: discovery, p: 0.35, dz: dz.n }, { id: 'family', list: family, p: 0.15 }];

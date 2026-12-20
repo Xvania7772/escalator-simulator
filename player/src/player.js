@@ -210,7 +210,11 @@ export function waveProbe(n = 30) {
       lines.push((i + 1) + '. ' + (PROBE_PART[pickedPart] || pickedPart || '?') + ' · ' + (t.a || t.pa) + ' — ' + t.t + (t.al && t.al.title ? ' [' + t.al.title + (t.al.year ? ', ' + t.al.year : '') + ']' : '') + ' · ' + why.join(', '));
     }
   } finally { P.queue = save.q; P.qi = save.qi; P.ctx = save.ctx; }
-  log('проба волны (' + waveModeName() + '): ' + partsInfo(r.parts) + '\n' + lines.join('\n'));
+  // проверка счётчиков: дослушанные (до конца) треки находятся в каталоге? сколько из ♥ дослушано?
+  const pk = Object.keys(plays), found = pk.filter((k) => C.byKey.get(k)).length;
+  const lk = likedTracks(), lkDone = lk.filter((t) => plays[t.key]).length;
+  const lines0 = 'дослушано до конца (за всё время на этом устройстве): ' + pk.length + ' треков, в каталоге нашлись ' + found + '; из ♥ дослушано ' + lkDone + ' из ' + lk.length + '; последних прослушиваний в истории ' + hist.length + ' (недавние волна не повторяет)';
+  log('проба волны (' + waveModeName() + '): ' + partsInfo(r.parts) + '\n' + lines0 + '\n' + lines.join('\n'));
 }
 const waveModeName = () => ({ fam: 'больше знакомого', new: 'больше нового' })[waveMode()] || 'баланс';
 // из какой части волны взят трек — чтобы потом засчитать части «дослушали / пропустили» (stats.js: wstat)
