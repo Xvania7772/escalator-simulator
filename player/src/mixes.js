@@ -333,12 +333,18 @@ export function warmWave(onDone) {
     const before = missRel().length;
     // prepare общий с «Открытиями недели»: если он был занят их запросами — повторяем для своих
     for (let i = 0; i < 2 && missRel().length; i++) await prepare(names, () => []).catch(() => false);
+    // для «нового»: похожие на ваших любимых (как у «Открытий недели») и хиты рекомендованных
+    const wkNames = wkBase().seeds.slice(0, 10).map((an) => C.artists.get(an).name);
+    const missTop = () => dzTopIds().filter((id) => !topCached(id)).length;
+    const beforeTop = missTop() + wkNames.filter((nm) => !relCached(nm)).length;
+    for (let i = 0; i < 2 && missTop() + wkNames.filter((nm) => !relCached(nm)).length; i++) await prepare(wkNames, dzTopIds).catch(() => false);
+    const dzChanged = missTop() + wkNames.filter((nm) => !relCached(nm)).length < beforeTop;
     // хиты: подписки и ваши артисты, затем похожие на первые 8
     const arts = uniq(seeds.concat(seeds.slice(0, 8).flatMap((an) => similar(an, 4)))).slice(0, 30).map((an) => C.artists.get(an)).filter(Boolean);
     const need = arts.filter((a) => topByName(a.name) === null);
     let i = 0;
     await Promise.all([0, 1, 2].map(async () => { while (i < need.length) await loadBest(need[i++]).catch(() => false); }));
-    const changed = need.length > 0 || missRel().length < before;
+    const changed = need.length > 0 || missRel().length < before || dzChanged;
     if (changed && onDone) onDone();
     return changed;
   })().finally(() => { warmJob = null; });
@@ -373,7 +379,7 @@ const PART_NAME = { lib: 'группа', liked: '♥', fol: 'подписки', 
 export function partsInfo(parts) {
   if (!parts) return '';
   const tot = parts.reduce((a, x) => a + (x.list.length ? x.p : 0), 0) || 1;
-  return parts.filter((x) => x.list.length).map((x) => { const w = wstat[x.id]; return (PART_NAME[x.id] || x.id) + ' ' + Math.round((x.p / tot) * 100) + '%' + (w ? ' (дослушано ' + Math.round(w.ok) + ' из ' + Math.round(w.ok + w.sk) + ')' : ''); }).join(' · ');
+  return parts.filter((x) => x.list.length).map((x) => { const w = wstat[x.id]; return (PART_NAME[x.id] || x.id) + (x.dz != null ? ' (' + (x.dz >= DISC_MIN ? 'Deezer: ' + x.dz + ' артистов' : 'по жанрам' + (x.dz ? ' + Deezer ' + x.dz : '')) + ')' : '') + ' ' + Math.round((x.p / tot) * 100) + '%' + (w ? ' (дослушано ' + Math.round(w.ok) + ' из ' + Math.round(w.ok + w.sk) + ')' : ''); }).join(' · ');
 }
 // хиты по Deezer у артистов этих треков — в перемешке весят больше (×2.5)
 function hitSet(lists) {
@@ -382,6 +388,32 @@ function hitSet(lists) {
   const out = new Set();
   for (const an of ans) { const a = C.artists.get(an); if (a && topByName(a.name)) for (const t of artistHits(a, 10)) out.add(t.key); }
   return out;
+}
+
+// «Новое» в волне: незнакомые вам артисты, которых Deezer советует по вашим любимым («фанаты этого слушают и …»,
+// как «Открытия недели»), а не случайные треки ваших жанров по подписям альбомов («жанр тот, но не то»).
+// У каждого — его популярные по Deezer треки, которых вы не слышали: у 15 самых рекомендуемых до 3, у остальных до 2.
+// ok — набралось ≥ 12 таких артистов; иначе (Deezer недоступен, мало ваших любимых) волна добирает по жанрам, как раньше
+const DISC_ART = 40, DISC_MIN = 12;
+function dzDiscovery() {
+  const b = wkBase();
+  const { sc, id } = dzCands(b);
+  const arts = [...sc.entries()].sort((x, y) => y[1] - x[1]).slice(0, DISC_ART).map((x) => x[0]);
+  const out = [];
+  let n = 0;
+  arts.forEach((an, i) => {
+    const a = C.artists.get(an), per = i < 15 ? 3 : 2;
+    const pool = a.tracks.filter(b.ok), list = [];
+    for (const tt of topCached(id.get(an)) || []) {
+      const t = pool.find((x) => norm(x.t) === tt && !list.includes(x));
+      if (t) list.push(t);
+      if (list.length >= per) break;
+    }
+    // хитов Deezer ещё нет в памяти (догрузит warmWave) — пока треки из альбомов артиста
+    if (!list.length) for (const t of pool) { if (t.al) list.push(t); if (list.length >= per) break; }
+    if (list.length) { out.push(...list); n++; }
+  });
+  return { list: out, n, ok: n >= DISC_MIN };
 }
 
 // ---------- пулы для плеера ----------
@@ -397,14 +429,14 @@ export function resolveMix(desc) {
         const myArtists = new Set([...p.aw.keys()].filter((a) => (C.artists.get(a) || {}).mine));
         const disc = [];
         for (const g of topGenres(5)) for (const t of genreTracks(g, 400)) if (!myArtists.has(t.pa)) disc.push(t);
-        const discovery = uniq(disc);
+        const dz = dzDiscovery(), discovery = dz.ok ? dz.list : uniq(dz.list.concat(disc));
         // похожее на то, что вы слушали в последнее время (последние 150 прослушиваний), в том числе не из группы
         const rc = new Map();
         for (const k of hist.slice(-150)) { const t = C.byKey.get(k); if (t) rc.set(t.pa, (rc.get(t.pa) || 0) + 1); }
         const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
         const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(similar(an, 4).flatMap((r) => artistPool(r, 25)))));
         const fol = followPool();
-        const parts = modeParts([{ id: 'lib', list: library, p: 0.5, fam: 1 }, { id: 'liked', list: liked, p: 0.2, fam: 1 }, { id: 'fol', list: fol, p: 0.15, fam: 1 }, { id: 'near', list: near, p: 0.15 }, { id: 'disc', list: discovery, p: 0.15 }].filter((x) => x.list.length));
+        const parts = modeParts([{ id: 'lib', list: library, p: 0.5, fam: 1 }, { id: 'liked', list: liked, p: 0.2, fam: 1 }, { id: 'fol', list: fol, p: 0.15, fam: 1 }, { id: 'near', list: near, p: 0.15 }, { id: 'disc', list: discovery, p: 0.15, dz: dz.n }].filter((x) => x.list.length));
         return { list: uniq(library.concat(liked, fol, near, discovery)), parts, hits: hitSet([fol, near]) };
       }
       // родственник: своё + подписки + похожее на своё; пока ничего нет — популярные жанры канала и популярное.
@@ -413,11 +445,11 @@ export function resolveMix(desc) {
       const fol = followPool();
       const near = uniq([...p.aw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).flatMap(([an]) => similar(an, 4)).flatMap((r) => artistPool(r, 30)));
       const gs = topGenres(5).length ? topGenres(5) : popularGenres(6);
-      const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
+      const dz = dzDiscovery(), discovery = dz.ok ? dz.list : uniq(dz.list.concat(gs.flatMap((g) => genreTracks(g, 300))));
       const family = popularTracks();
       const parts = mineL.length >= 15
-        ? [{ id: 'mine', list: mineL, p: 0.5, fam: 1 }, { id: 'fol', list: fol, p: 0.35, fam: 1 }, { id: 'near', list: near, p: 0.3 }, { id: 'disc', list: discovery, p: 0.2 }]
-        : [{ id: 'mine', list: mineL, p: 0.3, fam: 1 }, { id: 'fol', list: fol, p: 0.5, fam: 1 }, { id: 'near', list: near, p: 0.2 }, { id: 'disc', list: discovery, p: 0.35 }, { id: 'family', list: family, p: 0.15 }];
+        ? [{ id: 'mine', list: mineL, p: 0.5, fam: 1 }, { id: 'fol', list: fol, p: 0.35, fam: 1 }, { id: 'near', list: near, p: 0.3 }, { id: 'disc', list: discovery, p: 0.2, dz: dz.n }]
+        : [{ id: 'mine', list: mineL, p: 0.3, fam: 1 }, { id: 'fol', list: fol, p: 0.5, fam: 1 }, { id: 'near', list: near, p: 0.2 }, { id: 'disc', list: discovery, p: 0.35, dz: dz.n }, { id: 'family', list: family, p: 0.15 }];
       const ps = modeParts(parts.filter((x) => x.list.length));
       return { list: uniq(ps.flatMap((x) => x.list)), parts: ps, hits: hitSet([fol, near]) };
     }
