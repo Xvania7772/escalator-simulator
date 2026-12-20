@@ -453,6 +453,7 @@ async function syncHist(src, onPage) {
 
 let lastRebuild = 0;
 let dirty = true; // сырые данные менялись с последней сборки
+let staleBuild = false; // каталог разложен по готовой сборке, а данные с тех пор пополнились — дособрать, когда плеер без дела
 let syncing = false;
 export async function sync() {
   if (syncing) return;
@@ -512,7 +513,7 @@ function rebuildLater() {
   if (lateT || building) return;
   const tick = () => {
     lateT = null;
-    if (!dirty || building) return;
+    if ((!dirty && !staleBuild) || building) return;
     const now = Date.now();
     if (document.hidden || busy.loading || now - touchedAt < 30000 || now - T_START < 60000) { lateT = setTimeout(tick, 10000); return; }
     log('добавляю в каталог новые посты (плеер без дела)');
@@ -680,7 +681,7 @@ export const MAX_TRACK_BYTES = 400 * 1048576;
 let lastBig = -1;
 async function rebuildOnce(background) {
   lastRebuild = Date.now();
-  dirty = false; // данные, пришедшие во время сборки, снова поставят dirty
+  dirty = false; staleBuild = false; // данные, пришедшие во время сборки, снова поставят dirty
   let sliceT = performance.now(), nOps = 0;
   // для лога: сколько сборка считала, а сколько ждала в паузах (и по этапам)
   const T0 = performance.now(); let yN = 0, yMs = 0; const ph = [];
@@ -1024,51 +1025,51 @@ async function inputSig(pgSig) {
     SLOTS.map(({ name }) => (cidx && cidx[name] && cidx[name].id) || 0).join(','),
     SRCS.map((src) => [...goneIds(src)].sort((a, b) => a - b).join(',')).join(';')].join('|')) + '.' + pgSig;
 }
-// все сырые треки по порядку: источник, номер поста — тот же порядок у записи и у чтения
-function rawList() {
-  const RL = [];
-  for (const src of SRCS) {
-    const a = [...raw[src].audio.values()].sort((x, y) => x.id - y.id);
-    for (const r of a) RL.push(makeTrack(src, r));
-  }
-  return RL;
+// трек в записи — числом: источник << 28 | номер поста (номера постов меньше 2^28).
+// Так готовая сборка подходит и после того, как в каталог пришли новые посты: старые треки находятся по номеру
+const SI = Object.fromEntries(SRCS.map((s, i) => [s, i]));
+const codeOf = (t) => SI[t.src] * 268435456 + t.id;
+function byCode(c) {
+  const src = SRCS[Math.floor(c / 268435456)], r = src && raw[src].audio.get(c % 268435456);
+  return r ? makeTrack(src, r) : null;
 }
 const delta = (a) => { for (let i = a.length - 1; i > 0; i--) a[i] -= a[i - 1]; return a; };
 const undelta = (a) => { for (let i = 1; i < a.length; i++) a[i] += a[i - 1]; return a; };
 async function gz(data) { return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); }
 async function gunzip(blob) { return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
 const ALB_F = ['artist', 'title', 'year', 'rt', 'genres', 'an', 'tn', 'max', 'taken', 'nt', 'mine', 'alt', 'loose'];
-function bcSaveLater(ms = 20000) {
+// что обязано совпасть, иначе готовая сборка не годится (код сборки мог поменяться)
+const bcVer = () => String(window.APP_VER || '') + '|' + BC_V + '|' + MAX_TRACK_BYTES;
+function bcSaveLater(ms = 8000) {
   clearTimeout(bcT);
   if (typeof CompressionStream === 'undefined' || !bstash) return;
   bcT = setTimeout(async () => {
     bcT = null;
     if (!bstash || bstash.tracks !== C.tracks) return;
-    // только полный каталог в покое: не во время чтения, сборки, загрузки трека, касаний и в фоне
-    if (!C.full || building || stubKeys.size || document.hidden || busy.loading || Date.now() - touchedAt < 10000) { bcSaveLater(15000); return; }
+    // только полный каталог в покое: не во время сборки, касаний и в фоне
+    if (!C.full || building || stubKeys.size || document.hidden || Date.now() - touchedAt < 5000) { bcSaveLater(5000); return; }
     try { await bcSave(); } catch (e) { log('готовая сборка: не записалась (' + e.message + ')'); }
   }, ms);
 }
 async function bcSave() {
   const S = bstash;
-  if (dirty) return; // пришли новые данные — будет ещё сборка
-  const sig = await inputSig();
-  if (dirty || S !== bstash || S.tracks !== C.tracks) return;
+  // пришли данные, которых в этой сборке нет, — запись всё равно годится для быстрого старта,
+  // но с подписью «устарела»: после старта каталог дособерётся
+  const sig = dirty || staleBuild ? 'stale' : await inputSig();
+  if (S !== bstash || S.tracks !== C.tracks || building) return;
   if (sig === bcSig) { bstash = null; return; }
   const t0 = performance.now();
   let sliceT = performance.now();
   const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await yieldNow(); sliceT = performance.now(); } };
-  const RL = rawList(), ri = new Map();
-  for (let i = 0; i < RL.length; i++) { ri.set(RL[i], i); if ((i & 16383) === 0) await pause(); }
   const tracks = S.tracks, n = tracks.length;
   const albList = [...C.albums.values()], aIdx = new Map(albList.map((a, i) => [a, i]));
   const arList = [...C.artists.values()], arIdx = new Map(arList.map((a, i) => [a.an, i]));
   const T = new Int32Array(n), AL = new Int32Array(n), ti = new Map(), tps = [];
   let bad = 0;
   for (let i = 0; i < n; i++) {
-    const t = tracks[i], r = ri.get(t);
-    if (r === undefined) { bad++; continue; }
-    T[i] = r; ti.set(t, i);
+    const t = tracks[i];
+    if (!(t.id < 268435456)) bad++;
+    T[i] = codeOf(t); ti.set(t, i);
     const a = t.al ? aIdx.get(t.al) : -1;
     AL[i] = a === undefined ? -1 : a;
     if (t.tps) tps.push([i, ...t.tps]);
@@ -1076,10 +1077,9 @@ async function bcSave() {
   }
   const oi = new Map(), own = [];
   for (const [c, pi] of S.owns) {
-    const r = ri.get(c), a = c.al ? aIdx.get(c.al) : -1;
-    if (r === undefined) { bad++; continue; }
+    const a = c.al ? aIdx.get(c.al) : -1;
     oi.set(c, own.length);
-    own.push([r, pi, a === undefined ? -1 : a, c.tps ? [...c.tps] : 0]);
+    own.push([codeOf(c), pi, a === undefined ? -1 : a, c.tps ? [...c.tps] : 0]);
   }
   // альбомы: что отличается от подписи; треки — номер основного трека или −(номер своего файла + 1)
   const rows = [], ALN = new Int32Array(albList.length), ALT = [];
@@ -1095,7 +1095,7 @@ async function bcSave() {
       d[f] = v === undefined ? null : v; nd++;
     }
     const ark = arIdx.has(al.ark) ? arIdx.get(al.ark) : al.ark;
-    rows.push([SRCS.indexOf(al.src), al.pid, ark, nd ? d : 0]);
+    rows.push([SI[al.src], al.pid, ark, nd ? d : 0]);
     ALN[j] = al.tracks.length;
     for (const t of al.tracks) {
       const i = ti.get(t);
@@ -1113,65 +1113,73 @@ async function bcSave() {
   const names = [];
   arList.forEach((a, i) => { if (first.get(a.an) !== a.name) names.push([i, a.name]); });
   if (first.size !== arList.length) bad++;
-  const BK = [];
-  for (let i = 0; i < RL.length; i++) {
-    const r = RL[i], v = C.byKey.m[r.src].get(r.id);
-    if (v === r) continue;
-    const x = v === undefined ? -1 : ri.get(v);
-    BK.push(i, x === undefined ? -1 : x);
+  // все ключи каталога (по порядку) и куда ведут те, что не к самим себе
+  const K = [], OV = [];
+  for (const src of SRCS) {
+    for (const [id, v] of C.byKey.m[src]) {
+      K.push(SI[src] * 268435456 + id);
+      if (v.src !== src || v.id !== id) OV.push(K.length - 1, codeOf(v));
+    }
+    await pause();
   }
   if (bad) { log('готовая сборка: не сходится (' + bad + ') — не записываю'); bstash = null; return; }
-  const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(Int32Array.from(ALT)), Int32Array.from(BK)];
-  const lens = parts.map((a) => a.length);
+  const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(Int32Array.from(ALT)), delta(Int32Array.from(K)), Int32Array.from(OV)];
+  const lens = parts.map((x) => x.length);
   const bin = new Int32Array(lens.reduce((x, y) => x + y, 0));
-  let o = 0; for (const a of parts) { bin.set(a, o); o += a.length; }
-  const js = JSON.stringify({ combos: S.combos, own, tps, rows, names, alias: [...C.alias], aalias: [...C.albums.alias], nRL: RL.length });
-  if (dirty || S !== bstash) return;
-  const rec = { v: BC_V, sig, n, lens, bin: await gz(bin), js: await gz(new TextEncoder().encode(js)) };
+  let o = 0; for (const x of parts) { bin.set(x, o); o += x.length; }
+  const js = JSON.stringify({ combos: S.combos, own, tps, rows, names, alias: [...C.alias], aalias: [...C.albums.alias] });
+  if (S !== bstash || building) return;
+  const rec = { v: BC_V, ver: bcVer(), sig, n, lens, bin: await gz(bin), js: await gz(new TextEncoder().encode(js)) };
+  if (S !== bstash || building) return;
   await db.put('kv', 'bcache', rec);
   bcSig = sig; bstash = null;
-  log('готовая сборка записана: ' + ((rec.bin.size + rec.js.size) / 1048576).toFixed(1) + ' МБ за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+  log('готовая сборка записана' + (sig === 'stale' ? ' (новые посты — в следующей)' : '') + ': ' + ((rec.bin.size + rec.js.size) / 1048576).toFixed(1) + ' МБ за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
 }
-// разложить каталог по готовой сборке; false — не подошла (тогда обычная сборка)
+// разложить каталог по готовой сборке; false — не подошла (тогда обычная сборка).
+// Новые посты с прошлой сборки в неё не попали — их добавит фоновая сборка (rebuildLater), как и раньше
 async function bcLoad(pgSig) {
   if (typeof DecompressionStream === 'undefined') return false;
   const t0 = performance.now();
   const rec = await db.get('kv', 'bcache');
   if (!rec || rec.v !== BC_V) return false;
+  if (rec.ver !== bcVer()) { log('готовая сборка от другой версии плеера — собираю'); return false; }
   const sig = await inputSig(pgSig);
-  if (rec.sig !== sig) { log('готовая сборка устарела — собираю'); return false; }
   let sliceT = performance.now();
   const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await yieldNow(); sliceT = performance.now(); } };
   const bin = new Int32Array(await gunzip(rec.bin));
   const J = JSON.parse(new TextDecoder().decode(await gunzip(rec.js)));
   const P = []; let o = 0;
   for (const l of rec.lens) { P.push(bin.subarray(o, o + l)); o += l; }
-  const [T, AL, AC, ALN, ALT, BK] = [undelta(P[0]), undelta(P[1]), undelta(P[2]), P[3], undelta(P[4]), P[5]];
+  const [T, AL, AC, ALN, ALT, K, OV] = [undelta(P[0]), undelta(P[1]), undelta(P[2]), P[3], undelta(P[4]), undelta(P[5]), P[6]];
   const t1 = performance.now(), ph = []; let tw = t1;
   const mark = (x) => { const w = performance.now(); ph.push(x + ' ' + ((w - tw) / 1000).toFixed(2)); tw = w; };
-  const RL = rawList();
-  mark('список');
-  if (RL.length !== J.nRL) return false;
-  await pause();
+  const miss = (why) => { log('готовая сборка не подошла (' + why + ') — собираю'); return false; };
+  // удалённые посты с прошлой сборки (плеер не смог скачать) — сборка нужна целиком
+  const gone = Object.fromEntries(SRCS.map((s) => [s, goneIds(s)]));
   const n = rec.n, tracks = new Array(n);
-  for (let i = 0; i < n; i++) { const t = RL[T[i]]; if (!t) return false; tracks[i] = t; }
+  for (let i = 0; i < n; i++) { const t = byCode(T[i]); if (!t) return miss('нет трека'); tracks[i] = t; }
+  mark('треки');
   const byKey = new KeyMap();
-  for (let i = 0, b = 0; i < RL.length; i++) {
-    if (b < BK.length && BK[b] === i) { const x = BK[b + 1]; b += 2; if (x >= 0) byKey.setT(RL[i], RL[x]); }
-    else byKey.setT(RL[i], RL[i]);
+  for (let i = 0, b = 0; i < K.length; i++) {
+    const r = byCode(K[i]);
+    if (!r) return miss('нет трека');
+    if (gone[r.src].size && gone[r.src].has(r.id)) return miss('удалённый пост');
+    let v = r;
+    if (b < OV.length && OV[b] === i) { v = byCode(OV[b + 1]); b += 2; if (!v) return miss('нет трека'); }
+    byKey.setT(r, v);
     if ((i & 16383) === 0) await pause();
   }
   mark('ключи');
+  const own = [];
+  for (const [c] of J.own) { const t = byCode(c); if (!t) return miss('нет трека'); own.push(t); }
   // альбомы
   const albums = new AlbumMap(), albList = new Array(J.rows.length);
-  const own = J.own.map(([r]) => RL[r]);
   let k = 0;
   for (let j = 0; j < J.rows.length; j++) {
     const [si, pid, , d] = J.rows[j], src = SRCS[si], p = raw[src] && raw[src].photo.get(pid);
-    if (!p) return false;
+    if (!p) return miss('нет обложки');
     const al = albumBase(src, p, p._pc2 || (p._pc2 = parseCaption(src, p.cap)));
     if (d) for (const f in d) al[f] = d[f] === null ? undefined : d[f];
-    if (d && d.genres) al.genres = d.genres;
     al.ix = null;
     const tl = new Array(ALN[j]);
     for (let x = 0; x < tl.length; x++) { const v = ALT[k++]; tl[x] = v >= 0 ? tracks[v] : own[-v - 1]; }
@@ -1181,7 +1189,7 @@ async function bcLoad(pgSig) {
   }
   for (const [a, b] of J.aalias) albums.alias.set(a, b);
   mark('альбомы');
-  // треки: исполнители, альбом, темы группы
+  // всё нашлось — дальше только раскладываем (без отказов: треки уже меняются)
   const tpsAt = new Map(J.tps.map(([i, ...x]) => [i, new Set(x)]));
   for (let i = 0; i < n; i++) {
     const t = tracks[i], c = AC[i];
@@ -1193,7 +1201,6 @@ async function bcLoad(pgSig) {
     const [, pi, a, tp] = J.own[x], c = own[x], pr = tracks[pi];
     c.ars = pr.ars; c.arn = pr.arn; c.pa = pr.pa; c.al = c._al = a >= 0 ? albList[a] : null; c.tps = c._tps = tp ? new Set(tp) : null; c.pk = pr.key;
   }
-  mark('треки');
   await pause();
   // исполнители — в том же порядке, что у сборки
   const artists = new Map();
@@ -1225,9 +1232,12 @@ async function bcLoad(pgSig) {
   const genres = new Map();
   genresOf(albums, genres);
   publish({ tracks, byKey, artists, albums, genres, alias: new Map(J.alias), owns: own, background: false });
-  bcSig = sig; bstash = null; dirty = false; lastRebuild = Date.now();
-  log('каталог из готовой сборки за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (распаковка ' + ((t1 - t0) / 1000).toFixed(1) + ' с): ' + n + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов (' + ph.join(', ') + ')');
+  const fresh = rec.sig === sig;
+  bcSig = rec.sig; bstash = null; lastRebuild = Date.now();
+  dirty = false; staleBuild = !fresh;
+  log('каталог из готовой сборки за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (распаковка ' + ((t1 - t0) / 1000).toFixed(1) + ' с): ' + n + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов (' + ph.join(', ') + ')' + (fresh ? '' : '; новые посты добавлю, когда плеер будет без дела'));
   emit();
+  if (!fresh) rebuildLater();
   return true;
 }
 // для проверки: весь собранный каталог одной строкой (сравнить сборку и готовую сборку)
