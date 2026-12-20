@@ -90,11 +90,17 @@ function skipForever(id, why) {
   try { if (skip.size <= 20000) fs.appendFileSync(SKIP_FILE, id + ' ' + why + '\n'); } catch (e) {}
 }
 let posts = 0, loose = [];
+const staleFwd = [];
 const bySrc = new Map(); // src → { ok, ids }
 for await (const m of tw.iterMessages(chan, {})) { // от новых к старым
   posts++;
   const s = /(?:^|\n)src:(\d+)/.exec(m.message || '');
-  if (!s) { if (m.media && m.media.document) loose.push(m.id); continue; }
+  if (!s) {
+    const fn = m.media && m.media.document ? ((m.media.document.attributes || []).find((a) => a.className === 'DocumentAttributeFilename') || {}).fileName || '' : '';
+    if (/\.(rar|zip|7z|r\d\d|z\d\d|\d{3})$/i.test(fn)) { staleFwd.push(m.id); continue; } // архив, пересланный боту и не удалённый (запуск оборвали)
+    if (m.media && m.media.document) loose.push(m.id);
+    continue;
+  }
   const want = +((/Треков:\s*(\d+)/.exec(m.message) || [])[1] || 0);
   const e = bySrc.get(+s[1]) || { ok: true, ids: [] };
   if (want && loose.length < want) e.ok = false;
@@ -105,6 +111,7 @@ for await (const m of tw.iterMessages(chan, {})) { // от новых к ста�
 const broken = [];
 for (const [src, e] of bySrc) { if (e.ok) done.add(src); else broken.push(...e.ids); }
 for (let i = 0; i < broken.length; i += 100) await tw.deleteMessages(chan, broken.slice(i, i + 100), { revoke: true });
+if (staleFwd.length) await bot.deleteMessages(bChan, staleFwd, { revoke: true }).catch(() => {});
 say('в канале постов ' + posts + ', архивов уже залито ' + done.size + ', недолитых удалено постов ' + broken.length);
 
 // ---------- чат: свежие архивы от админов ----------
@@ -230,7 +237,7 @@ async function reconnect(cl, why) {
   })().finally(() => { reconnecting.delete(cl); }));
   return reconnecting.get(cl);
 }
-async function download(doc, file) {
+async function download(doc, file, cl = tw) {
   const size = Number(doc.size), CH = 1048576, parts = Math.ceil(size / CH);
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const fd = fs.openSync(file, 'w');
@@ -241,14 +248,14 @@ async function download(doc, file) {
       if (i >= parts) return;
       for (let a = 1; ; a++) {
         try {
-          if (reconnecting.has(tw)) await reconnecting.get(tw);
-          const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
+          if (reconnecting.has(cl)) await reconnecting.get(cl);
+          const r = await withTO(cl.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
           fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
           toRow = 0;
           break;
         } catch (e) {
           const m = e.errorMessage || e.message || '';
-          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(tw, 'скачивание висит'); } }
+          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(cl, 'скачивание висит'); } }
           const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
           if (fw) { N.flood++; N.floodSec += +fw[1]; }
           if (a >= 8) throw e;
@@ -456,7 +463,67 @@ async function isVolume(x) {
   const tail = x.ext === 'zip' && size > 22 ? await chunk(x.doc, Math.floor((size - 1) / 1048576) * 1048576, 1048576) : null;
   return volumeByHead(head, size, tail);
 }
-const partsList = (x) => (x.set ? x.set.list : [{ doc: x.doc, name: 'set.' + x.ext }]);
+const partsList = (x) => (x.set ? x.set.list : [{ m: x.m, doc: x.doc, name: 'set.' + x.ext }]);
+
+// ---------- скачивание ботом ----------
+// Telegram режет скорость аккаунтам без Premium (бывало 23 МБ/с, бывает 1,4). Бот Premium купить не может — возможно, его
+// не режут. Бот не видит чат, поэтому аккаунт пересылает архив в «Vinyl · архивы» (на сервере, мгновенно), бот качает
+// оттуда, пересланное удаляется. В начале каждого запуска — замер: аккаунт и бот по ~20 с на одном архиве; качает быстрый.
+let VIA_BOT = false;
+async function forwardForBot(m) {
+  const r = await withTO(tw.invoke(new Api.messages.ForwardMessages({ fromPeer: chat, id: [m.id], randomId: [BigInt(Math.floor(Math.random() * 2 ** 52))], toPeer: chan, silent: true, dropAuthor: true })), 60000, 'пересылка');
+  const u = (r.updates || []).find((x) => x.className === 'UpdateNewChannelMessage' && x.message && x.message.media);
+  if (!u) throw new Error('пересылка: нет сообщения');
+  const id = u.message.id;
+  const got = await withTO(bot.invoke(new Api.channels.GetMessages({ channel: new Api.InputChannel({ channelId: bChan.id, accessHash: bChan.accessHash || BigInt(0) }), id: [new Api.InputMessageID({ id })] })), 60000, 'сообщение боту');
+  const doc = got.messages && got.messages[0] && got.messages[0].media && got.messages[0].media.document;
+  if (!doc) { await dropFwd(id); throw new Error('бот не видит файл'); }
+  return { id, doc };
+}
+const dropFwd = (id) => withTO(bot.deleteMessages(bChan, [id], { revoke: true }), 60000, 'удаление').catch(() => withTO(tw.deleteMessages(chan, [id], { revoke: true }), 60000, 'удаление').catch(() => {}));
+async function downloadPart(p, file) {
+  if (VIA_BOT && p.m) {
+    let f = null;
+    try { f = await forwardForBot(p.m); }
+    catch (e) { const m = e.errorMessage || e.message || ''; say('бот: ' + m.replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ' — качаю аккаунтом'); if (/FORWARDS_RESTRICTED|NOFORWARDS/i.test(m)) VIA_BOT = false; }
+    if (f) {
+      try { return await download(f.doc, file, bot); }
+      catch (e) { say('бот: скачивание не удалось — качаю аккаунтом'); }
+      finally { await dropFwd(f.id); }
+    }
+  }
+  return download(p.doc, file, tw);
+}
+// сколько МБ/с даёт клиент на этом файле за sec секунд (6 потоков по 1 МБ, как при обычном скачивании)
+async function speedOf(cl, doc, sec) {
+  const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+  const parts = Math.floor(Number(doc.size) / 1048576), end = Date.now() + sec * 1000, t0 = Date.now();
+  let next = 0, got = 0;
+  const w = async () => {
+    while (Date.now() < end && next < parts) {
+      const i = next++;
+      try { const r = await withTO(cl.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * 1048576), limit: 1048576, precise: false, cdnSupported: false }), doc.dcId), 30000, 'замер'); got += r.bytes.length; }
+      catch (e) { const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(e.errorMessage || e.message || ''); if (fw) { N.flood++; N.floodSec += +fw[1]; } await sleep(1000); }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, w));
+  return got / 1048576 / Math.max(1, (Date.now() - t0) / 1000);
+}
+async function speedTest(x) {
+  if (process.env.ARCH_SPEEDTEST === '0' || !x || x.set || x.size < 100 * 1048576) return;
+  try {
+    await refresh(x);
+    // CDN: файлы больших публичных каналов Telegram раздаёт ещё и с CDN — отдаст ли он туда архивы чата?
+    let cdn = '?';
+    try { const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: new Api.InputDocumentFileLocation({ id: x.doc.id, accessHash: x.doc.accessHash, fileReference: x.doc.fileReference, thumbSize: '' }), offset: BigInt(0), limit: 1048576, precise: false, cdnSupported: true }), x.doc.dcId), 30000, 'cdn'); cdn = r.className === 'upload.FileCdnRedirect' ? 'да' : 'нет'; } catch (e) {}
+    const acc = await speedOf(tw, x.doc, 20);
+    let viaBot = 0, why = '';
+    try { const f = await forwardForBot(x.m); try { viaBot = await speedOf(bot, f.doc, 20); } finally { await dropFwd(f.id); } }
+    catch (e) { why = ' (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ')'; }
+    VIA_BOT = viaBot > acc * 1.3;
+    say('замер скорости: аккаунт ' + acc.toFixed(1) + ' МБ/с, бот ' + (viaBot ? viaBot.toFixed(1) + ' МБ/с' : 'не вышло' + why) + ' → качаю ' + (VIA_BOT ? 'ботом' : 'аккаунтом') + '; CDN для архивов чата: ' + cdn);
+  } catch (e) { say('замер скорости не удался — качаю аккаунтом'); }
+}
 function fetchArch(x) {
   fs.rmSync(pdir, { recursive: true, force: true });
   fs.mkdirSync(pdir, { recursive: true });
@@ -464,7 +531,7 @@ function fetchArch(x) {
   return (async () => {
     await refresh(x);
     if (!x.set && (await isVolume(x).catch(() => false))) return 'vol';
-    for (const p of partsList(x)) await download(p.doc, path.join(pdir, p.name));
+    for (const p of partsList(x)) await downloadPart(p, path.join(pdir, p.name));
     return (Date.now() - t0) / 1000;
   })().catch(() => null);
 }
@@ -486,6 +553,7 @@ async function refresh(x) {
 }
 const timeLeft = () => Date.now() - T0 < BUDGET;
 let pre = null, nPre = 0; // { j, p } — скачивание следующего, идёт во время заливки
+await speedTest(items.find((x) => !x.set && x.size >= 100 * 1048576 && x.size * 2.3 < freeB() - KEEP));
 for (let j = 0; j < items.length; j++) {
   if (!timeLeft()) { say('остановился по времени'); break; }
   if (PAUSE_FILE && fs.existsSync(PAUSE_FILE)) { say('пауза'); break; }

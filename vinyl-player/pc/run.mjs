@@ -5,7 +5,7 @@
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
 //   node run.mjs --login2 — войти во второй аккаунт (login2.cmd): архивы и каталог пойдут с него, плеер семьи — на твинке
 //   node run.mjs --service — служба (service.cmd, автозапуск): раз в 3 часа архивы, если есть, и каталог плеера; не выходит.
-//                            В остаток времени — тип и год альбомов из MusicBrainz (meta.mjs)
+//                            Фоном — тип и год альбомов из MusicBrainz (meta.mjs --crawl), в том же окне
 //   node run.mjs --autostart on|off — включить/выключить запуск службы при входе в Windows (autostart.cmd)
 // Ключи — в keys.txt рядом (TG_INDEXER=… и ARCH_BOT=…). Их никому не показывать и никуда не отправлять.
 import { spawn, execFileSync } from 'node:child_process';
@@ -47,6 +47,7 @@ if (!workOn) delete env.TG_WORK;
 if (workOn && !env.SWEEP_ANYTIME) env.SWEEP_ANYTIME = '1';
 const SERVICE = process.argv.includes('--service');
 const CYCLE_MS = 3 * 3600000;
+let crawlP = null; // фон MusicBrainz (см. crawler) — объявлен здесь: service() вызывается раньше, чем дошло бы до его функции
 
 // ---------- автозапуск (Windows): ярлык service.cmd в папке «Автозагрузка», окно свёрнуто ----------
 if (process.argv.includes('--autostart')) {
@@ -113,7 +114,7 @@ try {
   if (old && old !== process.pid && alive(old)) {
     console.log('\nУже запущено в другом окне (процесс ' + old + '). Вторую копию не запускаю.');
     console.log('Остановить ту — pause.cmd (дольёт архив и выйдет). Если окна точно нет, а это сообщение не уходит — удалите файл RUN.lock.');
-    process.exit(1);
+    process.exit(3); // 3 — service.cmd не перезапускает (это не сбой)
   }
 } catch (e) {}
 fs.writeFileSync(LOCK, String(process.pid));
@@ -139,10 +140,13 @@ const bye = (code) => { keepAwake(false); process.exit(code); };
 for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => { say('остановлено (Ctrl+C). Недолитый альбом при следующем запуске перезальётся сам.'); bye(0); });
 
 // ---------- запуск одного скрипта с выводом в окно и лог ----------
-function runScript(file, extra = {}) {
+const kids = new Set();
+process.on('exit', () => { for (const ch of kids) try { ch.kill(); } catch (e) {} });
+function runScript(file, extra = {}, args = []) {
   return new Promise((resolve) => {
     let out = '';
-    const ch = spawn(process.execPath, [file], { env: { ...env, ...extra }, cwd: DIR, stdio: ['ignore', 'pipe', 'pipe'] });
+    const ch = spawn(process.execPath, [file, ...args], { env: { ...env, ...extra }, cwd: DIR, stdio: ['ignore', 'pipe', 'pipe'] });
+    kids.add(ch); ch.on('exit', () => kids.delete(ch));
     const onData = (d) => { const s = d.toString(); out += s; if (out.length > 1e6) out = out.slice(-5e5); process.stdout.write(s); log(s.trimEnd()); };
     ch.stdout.on('data', onData); ch.stderr.on('data', onData);
     ch.on('close', (code) => resolve({ code, out }));
@@ -185,12 +189,22 @@ for (let pass = 1; ; pass++) {
 // ---------- служба: раз в 3 часа архивы (если есть новые) и каталог плеера ----------
 // После включения ПК — сразу (ночью он выключен, за ночь накопилось). Сбой — повтор через 20 мин, служба не выходит.
 // Выйти — pause.cmd (текущий архив дольётся) или закрыть окно.
+// фон: запросы в MusicBrainz (meta.mjs --crawl) всё время работы службы — без Telegram, поэтому параллельно с архивами.
+// Своего окна нет: пишет в это же окно и в лог. Служба закрылась — он выходит сам
+function crawler() {
+  if (!fs.existsSync(path.join(DIR, 'meta.mjs'))) return;
+  crawlP = runScript('meta.mjs', {}, ['--crawl']).then((r) => { crawlP = null; if (r.code !== 0) say('MusicBrainz: фон остановился (код ' + r.code + ') — перезапущу в следующий проход'); });
+}
 async function service() {
   say('Служба: каталог плеера и архивы раз в 3 часа' + (env.SWEEP_ANYTIME === '1' ? ', проверка удалённых постов — и днём (второй аккаунт)' : ''));
   const paused = () => fs.existsSync(PAUSE);
   const stop = () => { try { fs.rmSync(PAUSE, { force: true }); } catch (e) {} say('Пауза: служба остановлена. Снова — service.cmd или следующий вход в Windows.'); bye(0); };
+  // первый запуск: списка альбомов для фона ещё нет — делаем его сразу из готового каталога (пара минут), не ждём конца прохода
+  if (fs.existsSync(path.join(DIR, 'meta.mjs')) && !fs.existsSync(path.join(DIR, 'mb-albums.json.gz'))) await runScript('meta.mjs');
+  crawler();
   for (let pass = 1; ; pass++) {
     const t0 = Date.now();
+    if (!crawlP) crawler();
     keepAwake(true);
     let ok = true;
     if (freeSpace() >= 20) {
@@ -205,12 +219,10 @@ async function service() {
     if (ix.code !== 0) { ok = false; say('каталог: сбой (код ' + ix.code + ')'); }
     if (paused()) stop();
     keepAwake(false);
-    // тип и год альбомов из MusicBrainz — в оставшееся до следующего прохода время (ПК может уснуть: продолжим потом, кеш на диске)
-    const metaMin = Math.min(120, Math.floor((CYCLE_MS - (Date.now() - t0)) / 60000) - 10);
-    if (ok && metaMin >= 15 && fs.existsSync(path.join(DIR, 'meta.mjs'))) {
-      say('Альбомы: тип и год из MusicBrainz (до ' + metaMin + ' мин)');
-      const mt = await runScript('meta.mjs', { META_MINUTES: String(metaMin) });
-      if (mt.code !== 0) say('MusicBrainz: сбой (код ' + mt.code + ') — продолжу в следующий раз');
+    // тип и год альбомов: свежий список для фона и файл для плеера из накопленного (быстро, тем же аккаунтом — после каталога)
+    if (ix.code === 0 && fs.existsSync(path.join(DIR, 'meta.mjs'))) {
+      const mt = await runScript('meta.mjs');
+      if (mt.code !== 0) say('альбомы MusicBrainz: сбой (код ' + mt.code + ') — в следующий проход');
       if (paused()) stop();
     }
     const wait = ok ? Math.max(5 * 60000, CYCLE_MS - (Date.now() - t0)) : 20 * 60000;

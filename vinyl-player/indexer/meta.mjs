@@ -1,5 +1,5 @@
 // Тип и год альбомов из MusicBrainz — для дискографии в плеере (альбомы / EP и синглы / концертные / сборники, по годам).
-// Запускает служба ПК (run.mjs --service) между проходами. Работает так:
+// Запускает служба ПК (run.mjs --service): синхронизация — после каталога, запросы — фоном всё время. Работает так:
 //   1) читает готовый каталог (base + delta) из «Vinyl · каталог» и собирает альбомы так же, как телефон: фото-пост
 //      с подписью и треки после него;
 //   2) спрашивает MusicBrainz по одному запросу на альбом (не чаще раза в секунду — их правило), ответы копит
@@ -8,8 +8,9 @@
 // Альбом принимается, только если в MusicBrainz нашёлся ровно один релиз-группа с тем же артистом, тем же названием
 // и почти тем же числом треков (проверено на 93 альбомах группы: 63 найдено, ошибок не нашлось).
 // В лог — только числа. В MusicBrainz уходят только артист и название альбома, без имён и ключей.
-//   node meta.mjs              — META_MINUTES (по умолчанию 120) минут на запросы, потом выложить файл
-//   node meta.mjs --dry FILE…  — без Telegram: собрать альбомы из файлов каталога (.json.gz) и показать, что нашлось
+//   node meta.mjs              — синхронизация (служба запускает после каталога): список альбомов для фона + файл для плеера
+//   node meta.mjs --crawl      — фон (служба держит его всё время): запросы в MusicBrainz по списку, без Telegram
+//   node meta.mjs --dry FILE…  — без Telegram: собрать альбомы из файлов каталога (.json.gz) и спросить META_MINUTES минут
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import { decode } from './index.mjs';
@@ -154,7 +155,7 @@ export async function crawl(albums, cache, { budget = stopNow } = {}) {
       asked++; if (code) hit++;
       err = 0;
     } catch (e) { if (++err >= 5) { say('MusicBrainz: 5 ошибок подряд (' + e.message + ') — продолжу в следующий раз'); break; } }
-    if (asked && asked % 100 === 0) { saveCache(cache); say('спрошено ' + asked + ', найдено ' + hit + ', осталось ~' + (todo.length - asked)); }
+    if (asked && asked % 25 === 0) { saveCache(cache); say('спрошено ' + asked + ', найдено ' + hit + ', осталось ~' + (todo.length - asked)); }
   }
   return { todo: todo.length, asked, hit };
 }
@@ -189,7 +190,31 @@ function stats(albums, cache) {
     ' | альбомы ' + types[1] + ', EP ' + types[2] + ', синглы ' + types[3] + ', сборники ' + types[4] + ', концертные ' + types[5] + ', саундтреки ' + types[6] + ', ремиксы ' + types[7] + ', прочее ' + types[8] + ', без типа ' + types[0];
 }
 
+// список альбомов для фоновых запросов (его пишет синхронизация, читает --crawl)
+const LIST = process.env.META_LIST || 'mb-albums.json.gz';
+const saveList = (albums) => { fs.writeFileSync(LIST + '.tmp', zlib.gzipSync(Buffer.from(JSON.stringify(albums)))); fs.renameSync(LIST + '.tmp', LIST); };
+const loadList = () => { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(LIST)).toString('utf8')); } catch (e) { return null; } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+// Фон: запросы в MusicBrainz всё время, пока работает служба (Telegram не нужен — параллельно с архивами).
+// Список альбомов перечитывается, когда синхронизация его обновит. Служба закрылась — выходим.
+async function crawlForever() {
+  const parent = process.ppid;
+  const gone = () => !alive(parent) || (PAUSE_FILE && fs.existsSync(PAUSE_FILE));
+  let mt = 0, albums = null, idle = false;
+  const cache = loadCache();
+  while (!gone()) {
+    try { const m = fs.statSync(LIST).mtimeMs; if (m !== mt) { mt = m; albums = loadList(); idle = false; if (albums) say(stats(albums, cache)); } } catch (e) {}
+    if (!albums) { await sleep(60000); continue; }
+    const r = await crawl(albums, cache, { budget: gone });
+    if (r.asked) { saveCache(cache); say('спрошено ' + r.asked + ', найдено ' + r.hit + ', осталось ' + Math.max(0, r.todo - r.asked)); }
+    if (r.todo === 0 || r.asked === 0) { if (!idle) say('все альбомы спрошены — жду новых'); idle = true; await sleep(60000); }
+    else if (!gone()) await sleep(5 * 60000); // остановился на ошибках сети — передышка
+  }
+}
+
 async function main() {
+  if (process.argv[2] === '--crawl') return crawlForever();
   const cache = loadCache();
   if (process.argv[2] === '--dry') {
     const albums = [];
@@ -201,31 +226,28 @@ async function main() {
     say(stats(albums, cache));
     return;
   }
+  // Синхронизация (после каталога, тем же аккаунтом): свежий список альбомов для фона + файл для плеера из накопленного
   const { openCatalog } = await import('./index.mjs');
-  let cat = await openCatalog();
-  const all = await cat.listAll();
-  const albums = [];
-  for (const [src, pre] of SRC) {
-    const base = all[pre + 'base'] && all[pre + 'base'][0], delta = all[pre + 'delta'] && all[pre + 'delta'][0];
-    if (!base) continue;
-    const b = await cat.load(base), d = delta ? await cat.load(delta) : null;
-    const idx = { A: d ? b.A.concat(d.A) : b.A, P: d ? b.P.concat(d.P) : b.P };
-    albums.push(...albumsOf(src, idx, new Set(d && d.G ? d.G : [])));
-  }
-  const old = all.mb || [];
-  await cat.close(); // запросы к MusicBrainz идут часами — Telegram на это время не держим
-  say(stats(albums, cache));
-  const r = await crawl(albums, cache);
-  saveCache(cache);
-  say('спрошено ' + r.asked + ' из ' + r.todo + ', найдено ' + r.hit + (busy ? ', MusicBrainz был занят ' + busy + ' раз' : ''));
-  const { n, buf } = encodeMeta(albums, cache);
-  if (old[0] && old[0].meta.n === n && old[0].meta.bytes === buf.length) { say('файл для плеера не изменился (' + n + ' альбомов)'); return; }
-  if (!n) return;
-  cat = await openCatalog();
-  await cat.send('mb.json.gz', buf, { kind: 'mb', v: 1, n, bytes: buf.length, built: Math.floor(Date.now() / 1000) });
-  await cat.drop(old);
-  await cat.close();
-  say('выложил файл для плеера: ' + n + ' альбомов, ' + Math.round(buf.length / 1024) + ' КБ');
+  const cat = await openCatalog();
+  try {
+    const all = await cat.listAll();
+    const albums = [];
+    for (const [src, pre] of SRC) {
+      const base = all[pre + 'base'] && all[pre + 'base'][0], delta = all[pre + 'delta'] && all[pre + 'delta'][0];
+      if (!base) continue;
+      const b = await cat.load(base), d = delta ? await cat.load(delta) : null;
+      const idx = { A: d ? b.A.concat(d.A) : b.A, P: d ? b.P.concat(d.P) : b.P };
+      albums.push(...albumsOf(src, idx, new Set(d && d.G ? d.G : [])));
+    }
+    saveList(albums);
+    say(stats(albums, cache));
+    const old = all.mb || [];
+    const { n, buf } = encodeMeta(albums, cache);
+    if (!n || (old[0] && old[0].meta.n === n && old[0].meta.bytes === buf.length)) { say('файл для плеера не изменился (' + n + ' альбомов)'); return; }
+    await cat.send('mb.json.gz', buf, { kind: 'mb', v: 1, n, bytes: buf.length, built: Math.floor(Date.now() / 1000) });
+    await cat.drop(old);
+    say('выложил файл для плеера: ' + n + ' альбомов, ' + Math.round(buf.length / 1024) + ' КБ');
+  } finally { await cat.close(); }
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
