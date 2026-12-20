@@ -4,7 +4,11 @@
 //      с подписью и треки после него;
 //   2) спрашивает MusicBrainz по одному запросу на альбом (не чаще раза в секунду — их правило), ответы копит
 //      в кеше на диске (mb-cache.json.gz рядом со скриптом) — каждый альбом спрашивается один раз;
-//   3) кладёт в «Vinyl · каталог» файл вида mb: для каждого найденного альбома — ключ поста и код (тип, год).
+//   3) кладёт в «Vinyl · каталог» файл вида mb: для каждого найденного альбома — ключ поста и код (тип, год);
+//      v2: ещё порядок треков — только у альбомов, где посты выложены не в том порядке, что у релиза в MusicBrainz
+//      (все треки альбома нашлись в трек-листе по названию, каждый по одному разу), и написания имён артистов
+//      (только те, что совпадают с подписью альбома без учёта регистра и знаков).
+// На найденный альбом — ещё один запрос (трек-лист релиза), т. е. первый проход по найденным — ещё ~столько же часов.
 // Альбом принимается, только если в MusicBrainz нашёлся ровно один релиз-группа с тем же артистом, тем же названием
 // и почти тем же числом треков (проверено на 93 альбомах группы: 63 найдено, ошибок не нашлось).
 // В лог — только числа. В MusicBrainz уходят только артист и название альбома, без имён и ключей.
@@ -70,10 +74,12 @@ export function albumsOf(src, idx, gone = new Set()) {
     if (!artist || NOT_ARTIST.test(low(artist).replace(/[^\p{L}\p{N}]+/gu, ' ').trim())) continue;
     const af = fold(firstArt(artist));
     if (!af) continue;
-    let n = tr.filter((r) => { const f = fold(firstArt(r[1])); return f && (f.includes(af) || af.includes(f)); }).length;
+    const mine = tr.filter((r) => { const f = fold(firstArt(r[1])); return f && (f.includes(af) || af.includes(f)); });
+    let n = mine.length;
     if (c.count) n = c.count; // «Треков: 11» в подписи — точнее, чем то, что дошло до каталога
     if (!n) continue;
-    out.push({ src, pid: p[0], artist: firstArt(artist), title: c.title, year: c.year, n });
+    // треки альбома (как их соберёт телефон): [id − id обложки, название] — для порядка по трек-листу
+    out.push({ src, pid: p[0], artist: firstArt(artist), title: c.title, year: c.year, n, tr: mine.map((r) => [r[0] - p[0], r[2] || '']) });
   }
   return out;
 }
@@ -105,8 +111,9 @@ async function mb(path) {
   throw new Error('MusicBrainz не отвечает');
 }
 const q = (s) => '"' + s.replace(/["\\]/g, ' ').trim() + '"';
-// ровно одна релиз-группа с тем же артистом, названием и почти тем же числом треков — иначе 0 (не нашлось)
-export function pick(sr, al) {
+// ровно одна релиз-группа с тем же артистом, названием и почти тем же числом треков — иначе 0 (не нашлось).
+// full — вернуть ещё релиз (для трек-листа: с тем же числом треков, самый ранний): {code, rel}
+export function pick(sr, al, full = false) {
   const af = fold(al.artist), tf = tfold(al.title);
   const okArt = (r) => (r['artist-credit'] || []).some((c) => { const f = fold(c.name || (c.artist && c.artist.name)); return f && (f === af || f.includes(af) || af.includes(f)); });
   const tol = Math.max(2, Math.round(al.n * 0.2));
@@ -121,11 +128,39 @@ export function pick(sr, al) {
   if (rgs.size !== 1) return 0;
   const [{ g, y }] = rgs.values();
   if (al.year && y !== 9999 && y > +al.year + 1) return 0; // в MusicBrainz — позднее подписи: скорее другой релиз (перезапись)
-  return codeOf(g, y === 9999 ? 0 : y) || 0;
+  const code = codeOf(g, y === 9999 ? 0 : y) || 0;
+  if (!full || !code) return code;
+  const yr = (r) => parseInt((r.date || '').slice(0, 4), 10) || 9999;
+  const best = good.slice().sort((a, b) => Math.abs((a['track-count'] || 0) - al.n) - Math.abs((b['track-count'] || 0) - al.n) || yr(a) - yr(b))[0];
+  return { code, rel: best.id };
 }
-const ckey = (al) => fold(al.artist) + '\t' + tfold(al.title) + '\t' + al.n;
+// трек-лист релиза (названия, свёрнутые как tfold, все диски подряд) и имя артиста, если совпадает с подписью
+export function tracklist(rel, al) {
+  const tl = [];
+  for (const m of (rel.media || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0))) for (const t of m.tracks || []) tl.push(tfold(t.title || ''));
+  const af = fold(al.artist);
+  let name = '';
+  for (const c of rel['artist-credit'] || []) { const nm = c.artist && c.artist.name; if (nm && fold(nm) === af) { name = nm; break; } }
+  return { tl, name };
+}
+// порядок треков по трек-листу: [смещения постов в порядке релиза] — только если все треки нашлись по одному разу
+// и порядок отличается от порядка постов; иначе null
+const cleanT = (t) => String(t).replace(/^\s*\d{1,3}\s*[.)_:\-–—]\s*(?=\S)/, '');
+export function orderOf(al, tl) {
+  if (!al.tr || al.tr.length < 2 || !Array.isArray(tl) || !tl.length) return null;
+  const pos = new Map();
+  tl.forEach((f, i) => pos.set(f, pos.has(f) ? -1 : i)); // одинаковые названия в релизе — не угадываем
+  const got = [];
+  for (const [off, title] of al.tr) { const i = pos.get(tfold(cleanT(title))); if (i === undefined || i < 0) return null; got.push([off, i]); }
+  if (new Set(got.map((g) => g[1])).size !== got.length) return null;
+  const sorted = got.slice().sort((a, b) => a[1] - b[1]);
+  return sorted.some((g, j) => g[0] !== got[j][0]) ? sorted.map((g) => g[0]) : null;
+}
+export const ckey = (al) => fold(al.artist) + '\t' + tfold(al.title) + '\t' + al.n;
 
-// ---------- кеш на диске: ключ → [код, день запроса] ----------
+// ---------- кеш на диске: ключ → [код, день запроса, релиз, трек-лист, имя артиста] ----------
+// релиз: id или 0 (не выбрался); трек-лист: массив или 0 (не получили). Старые записи — [код, день]: найденные
+// спрашиваются ещё раз (за релизом), потом трек-лист
 function loadCache() {
   try { return new Map(Object.entries(JSON.parse(zlib.gunzipSync(fs.readFileSync(CACHE)).toString('utf8')))); }
   catch (e) { return new Map(); }
@@ -138,38 +173,52 @@ function saveCache(c) {
 const today = () => Math.floor(Date.now() / 86400000);
 
 // запросы в MusicBrainz, пока есть время. Сначала свежие альбомы (их чаще слушают), потом старые
+const needs = (x) => !x || (x[0] === 0 && today() - x[1] > RETRY_MISS_DAYS) || (x[0] && x[2] === undefined) || (x[0] && x[2] && x[3] === undefined);
 export async function crawl(albums, cache, { budget = stopNow } = {}) {
-  const todo = albums.filter((al) => { const x = cache.get(ckey(al)); return !x || (x[0] === 0 && today() - x[1] > RETRY_MISS_DAYS); });
+  const todo = albums.filter((al) => needs(cache.get(ckey(al))));
   todo.sort((a, b) => b.pid - a.pid);
   const seen = new Set();
-  let asked = 0, hit = 0, err = 0;
+  let asked = 0, hit = 0, err = 0, tls = 0;
   for (const al of todo) {
     if (budget()) break;
     const k = ckey(al);
     if (seen.has(k)) continue;
     seen.add(k);
     try {
-      const sr = await mb('release/?limit=15&query=' + encodeURIComponent('release:' + q(al.title) + ' AND artist:' + q(al.artist)));
-      const code = pick(sr, al);
-      cache.set(k, [code, today()]);
-      asked++; if (code) hit++;
+      let x = cache.get(k);
+      if (!x || x[2] === undefined || (x[0] === 0 && today() - x[1] > RETRY_MISS_DAYS)) {
+        const sr = await mb('release/?limit=15&query=' + encodeURIComponent('release:' + q(al.title) + ' AND artist:' + q(al.artist)));
+        const r = pick(sr, al, true);
+        x = r ? [r.code, today(), r.rel] : [0, today()];
+        cache.set(k, x);
+        asked++; if (r) hit++;
+      }
+      if (x[0] && x[2] && x[3] === undefined && !budget()) {
+        let rel = null;
+        try { rel = await mb('release/' + x[2] + '?inc=artist-credits+recordings'); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
+        if (rel) { const { tl, name } = tracklist(rel, al); x[3] = tl; x[4] = name; tls++; } else x[3] = 0;
+      }
       err = 0;
     } catch (e) { if (++err >= 5) { say('MusicBrainz: 5 ошибок подряд (' + e.message + ') — продолжу в следующий раз'); break; } }
-    if (asked && asked % 25 === 0) { saveCache(cache); say('спрошено ' + asked + ', найдено ' + hit + ', осталось ~' + (todo.length - asked)); }
+    if ((asked + tls) && (asked + tls) % 25 === 0) { saveCache(cache); say('спрошено ' + asked + ', найдено ' + hit + ', трек-листов ' + tls + ', осталось ~' + (todo.length - seen.size)); }
   }
-  return { todo: todo.length, asked, hit };
+  return { todo: todo.length, asked: asked + tls, hit, tls };
 }
 
-// файл для телефона: заголовок, потом по строке на источник — {s, d: id постов разностями, k: коды}
+// файл для телефона: заголовок, потом по строке на источник — {s, d: id постов разностями, k: коды};
+// v2: строки порядка {s, o: [[id обложки, [смещения треков в порядке релиза]]]} и {names: [написания артистов]}
 export function encodeMeta(albums, cache) {
-  const per = new Map();
+  const per = new Map(), ord = new Map(), names = new Set();
   for (const al of albums) {
     const x = cache.get(ckey(al));
     if (!x || !x[0]) continue;
     if (!per.has(al.src)) per.set(al.src, []);
     per.get(al.src).push([al.pid, x[0]]);
+    const o = orderOf(al, x[3]);
+    if (o) { if (!ord.has(al.src)) ord.set(al.src, []); ord.get(al.src).push([al.pid, o]); }
+    if (x[4]) names.add(x[4]);
   }
-  let n = 0;
+  let n = 0, no = 0;
   const lines = [];
   for (const [s, list] of per) {
     list.sort((a, b) => a[0] - b[0]);
@@ -178,15 +227,22 @@ export function encodeMeta(albums, cache) {
     for (const [id, c] of list) { if (id === prev) continue; d.push(id - prev); k.push(c); prev = id; n++; }
     lines.push(JSON.stringify({ s, d, k }));
   }
-  return { n, buf: zlib.gzipSync(Buffer.from([JSON.stringify({ v: 1, n }), ...lines].join('\n')), { level: 9 }) };
+  for (const [s, o] of ord) { lines.push(JSON.stringify({ s, o })); no += o.length; }
+  if (names.size) lines.push(JSON.stringify({ names: [...names].sort() }));
+  return { n, no, nn: names.size, buf: zlib.gzipSync(Buffer.from([JSON.stringify({ v: 2, n, no, nn: names.size }), ...lines].join('\n')), { level: 9 }) };
 }
 
 function stats(albums, cache) {
   const noYear = albums.filter((a) => !a.year).length;
   let found = 0, filled = 0;
   const types = new Array(9).fill(0);
-  for (const al of albums) { const x = cache.get(ckey(al)); if (x && x[0]) { found++; types[x[0] >> 8]++; if (!al.year && (x[0] & 255)) filled++; } }
+  let tl = 0, ord = 0, nm = 0;
+  for (const al of albums) {
+    const x = cache.get(ckey(al));
+    if (x && x[0]) { found++; types[x[0] >> 8]++; if (!al.year && (x[0] & 255)) filled++; if (Array.isArray(x[3])) { tl++; if (orderOf(al, x[3])) ord++; } if (x[4]) nm++; }
+  }
   return 'альбомов ' + albums.length + ' (без года в подписи ' + noYear + '), найдено в MusicBrainz ' + found + ', из них год добавится ' + filled +
+    '; трек-листов ' + tl + ', порядок постов не тот у ' + ord + ', имён артистов ' + nm +
     ' | альбомы ' + types[1] + ', EP ' + types[2] + ', синглы ' + types[3] + ', сборники ' + types[4] + ', концертные ' + types[5] + ', саундтреки ' + types[6] + ', ремиксы ' + types[7] + ', прочее ' + types[8] + ', без типа ' + types[0];
 }
 
@@ -207,7 +263,7 @@ async function crawlForever() {
     try { const m = fs.statSync(LIST).mtimeMs; if (m !== mt) { mt = m; albums = loadList(); idle = false; if (albums) say(stats(albums, cache)); } } catch (e) {}
     if (!albums) { await sleep(60000); continue; }
     const r = await crawl(albums, cache, { budget: gone });
-    if (r.asked) { saveCache(cache); say('спрошено ' + r.asked + ', найдено ' + r.hit + ', осталось ' + Math.max(0, r.todo - r.asked)); }
+    if (r.asked) { saveCache(cache); say('запросов ' + r.asked + ', найдено ' + r.hit + ', трек-листов ' + r.tls + ', осталось ~' + Math.max(0, r.todo - r.asked)); }
     if (r.todo === 0 || r.asked === 0) { if (!idle) say('все альбомы спрошены — жду новых'); idle = true; await sleep(60000); }
     else if (!gone()) await sleep(5 * 60000); // остановился на ошибках сети — передышка
   }
@@ -242,11 +298,11 @@ async function main() {
     saveList(albums);
     say(stats(albums, cache));
     const old = all.mb || [];
-    const { n, buf } = encodeMeta(albums, cache);
-    if (!n || (old[0] && old[0].meta.n === n && old[0].meta.bytes === buf.length)) { say('файл для плеера не изменился (' + n + ' альбомов)'); return; }
-    await cat.send('mb.json.gz', buf, { kind: 'mb', v: 1, n, bytes: buf.length, built: Math.floor(Date.now() / 1000) });
+    const { n, no, nn, buf } = encodeMeta(albums, cache);
+    if (!n || (old[0] && old[0].meta.v === 2 && old[0].meta.n === n && old[0].meta.bytes === buf.length)) { say('файл для плеера не изменился (' + n + ' альбомов)'); return; }
+    await cat.send('mb.json.gz', buf, { kind: 'mb', v: 2, n, no, nn, bytes: buf.length, built: Math.floor(Date.now() / 1000) });
     await cat.drop(old);
-    say('выложил файл для плеера: ' + n + ' альбомов, ' + Math.round(buf.length / 1024) + ' КБ');
+    say('выложил файл для плеера: ' + n + ' альбомов (порядок треков у ' + no + ', имён артистов ' + nn + '), ' + Math.round(buf.length / 1024) + ' КБ');
   } finally { await cat.close(); }
 }
 
