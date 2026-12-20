@@ -262,8 +262,10 @@ function colsAdd(c, r, isHead) {
 function fastLater(ms = 10000) {
   clearTimeout(fastT);
   if (typeof CompressionStream === 'undefined' || !fastQ.length) return;
+  const due = Date.now() + ms;
   fastT = setTimeout(async () => {
     fastT = null;
+    lateWake(due);
     if (!C.full || building || document.hidden || Date.now() - touchedAt < 5000) { fastLater(5000); return; }
     const x = fastQ.shift();
     try { await fastSave(x); } catch (e) { log('быстрый формат каталога: не записался (' + e.message + ')'); }
@@ -602,13 +604,18 @@ const T_START = Date.now();
 // возврат в приложение — тоже «трогают»: сразу после него идут переподключение и ▶, пересборка им мешала
 // (лог: пересборка началась через 0.1 с после возврата и шла 7 с вместо 3)
 if (typeof document !== 'undefined') for (const ev of ['pointerdown', 'touchstart', 'scroll', 'keydown', 'visibilitychange']) document.addEventListener(ev, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
+const lateWake = (due) => { if (Date.now() - due > 5000) touchedAt = Date.now(); };
 function rebuildLater() {
   if (lateT || building) return;
+  let due = Date.now() + 10000;
   const tick = () => {
     lateT = null;
     if ((!dirty && !staleBuild) || building) return;
     const now = Date.now();
-    if (document.hidden || busy.loading || now - touchedAt < 30000 || now - T_START < 60000) { lateT = setTimeout(tick, 10000); return; }
+    // iOS замораживает таймеры в фоне: при возврате таймер срабатывает раньше visibilitychange
+    // (лог: дособорка за 0.4 с до «развернули»). Сработал сильно позже срока — значит, только что развернули
+    lateWake(due);
+    if (document.hidden || busy.loading || now - touchedAt < 30000 || now - T_START < 60000) { due = now + 10000; lateT = setTimeout(tick, 10000); return; }
     log('добавляю в каталог новые посты (плеер без дела)');
     rebuild(true);
   };
@@ -1136,8 +1143,10 @@ const bcVer = () => String(window.APP_VER || '') + '|' + BC_V + '|' + MAX_TRACK_
 function bcSaveLater(ms = 8000) {
   clearTimeout(bcT);
   if (typeof CompressionStream === 'undefined' || !bstash) return;
+  const due = Date.now() + ms;
   bcT = setTimeout(async () => {
     bcT = null;
+    lateWake(due);
     if (!bstash || bstash.tracks !== C.tracks) return;
     // только полный каталог в покое: не во время сборки, касаний и в фоне
     if (!C.full || building || stubKeys.size || document.hidden || Date.now() - touchedAt < 5000) { bcSaveLater(5000); return; }
