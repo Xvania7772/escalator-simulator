@@ -19,9 +19,11 @@ const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архив�
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
 const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
 const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК выключено: меньше места)
-// кусков по 1 МБ в полёте при скачивании: было 6 → ~4 МБ/с ботом при канале ПК 700 Мбит/с (узкое место после
-// ускорения заливки). ARCH_DL_PAR=6 — как было
-const DL_PAR = Math.max(1, parseInt(process.env.ARCH_DL_PAR || '12', 10));
+// кусков по 1 МБ в полёте при скачивании — на одно соединение. 12 вместо 6 не дало ничего (20.12: ~4,7 МБ/с и так и так) —
+// упор не в число кусков. Проверяем, не в одно ли соединение: ARCH_DL_CONN соединений того же бота качают один файл
+// вместе (общая очередь кусков). Замер при старте сравнивает 1 и все; прибавки нет — качаем одним. ARCH_DL_CONN=1 — как было
+const DL_PAR = Math.max(1, parseInt(process.env.ARCH_DL_PAR || '6', 10));
+const DL_CONN = Math.max(1, Math.min(4, parseInt(process.env.ARCH_DL_CONN || '2', 10)));
 const KEEP = parseFloat(process.env.ARCH_KEEP_GB || '0') * 1073741824; // столько места на диске не трогать
 const PAUSE_FILE = process.env.ARCH_PAUSE_FILE || ''; // появился файл — дозаливаем текущий архив и выходим
 const TITLE = 'Vinyl · архивы';
@@ -59,6 +61,15 @@ bot.setLogLevel('none');
 await bot.start({ botAuthToken: process.env.ARCH_BOT });
 const botMe = await bot.getMe();
 say('бот вошёл');
+// доп. соединения того же бота (свои сессии; ключ тот же) — только для скачивания
+let botsX = [];
+for (let k = 1; k < DL_CONN; k++) {
+  const c = new TelegramClient(new StringSession(''), key.apiId, key.apiHash, { connectionRetries: 5, floodSleepThreshold: 0 });
+  c.setLogLevel('none');
+  try { await Promise.race([c.start({ botAuthToken: process.env.ARCH_BOT }), sleep(60000).then(() => { throw new Error('TIMEOUT'); })]); botsX.push(c); }
+  catch (e) { say('доп. соединение бота не открылось (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-z_ :0-9]/g, '').slice(0, 40) + ') — качаю одним'); try { await c.disconnect(); } catch (e2) {} break; }
+}
+const dlBots = () => [bot, ...botsX];
 
 // ---------- канал ----------
 let chan = null;
@@ -241,34 +252,47 @@ async function reconnect(cl, why) {
   })().finally(() => { reconnecting.delete(cl); }));
   return reconnecting.get(cl);
 }
+// cl — клиент или несколько (соединения бота): все берут куски из одной очереди. Клиент, у которого кусок не вышел
+// 8 раз подряд, выбывает, его кусок докачивают остальные; выбыли все — ошибка (дальше качает аккаунт)
 async function download(doc, file, cl = tw) {
+  const cls = Array.isArray(cl) ? cl : [cl];
   const size = Number(doc.size), CH = 1048576, parts = Math.ceil(size / CH);
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const fd = fs.openSync(file, 'w');
-  let next = 0;
-  const worker = async () => {
+  let next = 0, lastErr = null;
+  const retry = [], dead = new Set();
+  const worker = async (c) => {
     for (;;) {
-      const i = next++;
-      if (i >= parts) return;
+      if (dead.has(c)) return;
+      const i = retry.length ? retry.pop() : next < parts ? next++ : -1;
+      if (i < 0) return;
       for (let a = 1; ; a++) {
         try {
-          if (reconnecting.has(cl)) await reconnecting.get(cl);
-          const r = await withTO(cl.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
+          if (reconnecting.has(c)) await reconnecting.get(c);
+          const r = await withTO(c.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * CH), limit: CH, precise: false, cdnSupported: false }), doc.dcId), 60000, 'кусок');
           fs.writeSync(fd, r.bytes, 0, r.bytes.length, i * CH);
           toRow = 0;
           break;
         } catch (e) {
           const m = e.errorMessage || e.message || '';
-          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(cl, 'скачивание висит'); } }
+          if (/^TIMEOUT/.test(m)) { N.timeouts = (N.timeouts || 0) + 1; if (++toRow >= 3) { toRow = 0; await reconnect(c, 'скачивание висит'); } }
           const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(m) || (e.seconds ? [0, e.seconds] : null);
           if (fw) { N.flood++; N.floodSec += +fw[1]; }
-          if (a >= 8) throw e;
+          if (a >= 8) { lastErr = e; retry.push(i); if (cls.length > 1) { dead.add(c); N.connDrop = (N.connDrop || 0) + 1; } return; }
           await sleep(fw ? (+fw[1] + 1) * 1000 : 1000 * a);
         }
       }
     }
   };
-  try { await Promise.all(Array.from({ length: Math.min(DL_PAR, parts) }, worker)); } finally { fs.closeSync(fd); }
+  try {
+    for (;;) {
+      const live = cls.filter((c) => !dead.has(c));
+      if (!live.length) throw lastErr || new Error('скачивание не удалось');
+      await Promise.all(live.flatMap((c) => Array.from({ length: Math.min(DL_PAR, parts) }, () => worker(c))));
+      if (!retry.length && next >= parts) return;
+      if (cls.length === 1) throw lastErr || new Error('скачивание не удалось');
+    }
+  } finally { fs.closeSync(fd); }
 }
 
 // ---------- разбор распакованного ----------
@@ -531,7 +555,7 @@ async function downloadPart(p, file) {
     try { f = await forwardForBot(p.m); }
     catch (e) { const m = e.errorMessage || e.message || ''; say('бот: ' + m.replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ' — качаю аккаунтом'); if (/FORWARDS_RESTRICTED|NOFORWARDS/i.test(m)) VIA_BOT = false; }
     if (f) {
-      try { return await download(f.doc, file, bot); }
+      try { return await download(f.doc, file, dlBots()); }
       catch (e) { say('бот: скачивание не удалось — качаю аккаунтом'); }
       finally { await dropFwd(f.id); }
     }
@@ -540,17 +564,18 @@ async function downloadPart(p, file) {
 }
 // сколько МБ/с даёт клиент на этом файле за sec секунд (DL_PAR потоков по 1 МБ, как при обычном скачивании)
 async function speedOf(cl, doc, sec) {
+  const cls = Array.isArray(cl) ? cl : [cl];
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const parts = Math.floor(Number(doc.size) / 1048576), end = Date.now() + sec * 1000, t0 = Date.now();
   let next = 0, got = 0;
-  const w = async () => {
+  const w = async (c) => {
     while (Date.now() < end && next < parts) {
       const i = next++;
-      try { const r = await withTO(cl.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * 1048576), limit: 1048576, precise: false, cdnSupported: false }), doc.dcId), 30000, 'замер'); got += r.bytes.length; }
+      try { const r = await withTO(c.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(i * 1048576), limit: 1048576, precise: false, cdnSupported: false }), doc.dcId), 30000, 'замер'); got += r.bytes.length; }
       catch (e) { const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(e.errorMessage || e.message || ''); if (fw) { N.flood++; N.floodSec += +fw[1]; } await sleep(1000); }
     }
   };
-  await Promise.all(Array.from({ length: DL_PAR }, w));
+  await Promise.all(cls.flatMap((c) => Array.from({ length: DL_PAR }, () => w(c))));
   return got / 1048576 / Math.max(1, (Date.now() - t0) / 1000);
 }
 async function speedTest(x) {
@@ -561,11 +586,20 @@ async function speedTest(x) {
     let cdn = '?';
     try { const r = await withTO(tw.invoke(new Api.upload.GetFile({ location: new Api.InputDocumentFileLocation({ id: x.doc.id, accessHash: x.doc.accessHash, fileReference: x.doc.fileReference, thumbSize: '' }), offset: BigInt(0), limit: 1048576, precise: false, cdnSupported: true }), x.doc.dcId), 30000, 'cdn'); cdn = r.className === 'upload.FileCdnRedirect' ? 'да' : 'нет'; } catch (e) {}
     const acc = await speedOf(tw, x.doc, 20);
-    let viaBot = 0, why = '';
-    try { const f = await forwardForBot(x.m); try { viaBot = await speedOf(bot, f.doc, 20); } finally { await dropFwd(f.id); } }
+    let viaBot = 0, multi = 0, why = '';
+    try {
+      const f = await forwardForBot(x.m);
+      try {
+        viaBot = await speedOf(bot, f.doc, 20);
+        // все соединения бота вместе: прибавки меньше 25% — лишние закрываем (упор не в соединение, а в бота)
+        if (botsX.length && viaBot) { multi = await speedOf(dlBots(), f.doc, 20); if (multi < viaBot * 1.25) { const x2 = botsX; botsX = []; for (const c of x2) c.disconnect().catch(() => {}); } }
+      } finally { await dropFwd(f.id); }
+    }
     catch (e) { why = ' (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ')'; }
-    VIA_BOT = viaBot > acc * 1.3;
-    say('замер скорости: аккаунт ' + acc.toFixed(1) + ' МБ/с, бот ' + (viaBot ? viaBot.toFixed(1) + ' МБ/с' : 'не вышло' + why) + ' → качаю ' + (VIA_BOT ? 'ботом' : 'аккаунтом') + '; CDN для архивов чата: ' + cdn);
+    VIA_BOT = Math.max(viaBot, multi) > acc * 1.3;
+    say('замер скорости: аккаунт ' + acc.toFixed(1) + ' МБ/с, бот ' + (viaBot ? viaBot.toFixed(1) + ' МБ/с' : 'не вышло' + why) +
+      (multi ? ', бот в ' + DL_CONN + ' соединения ' + multi.toFixed(1) + ' МБ/с (' + (botsX.length ? 'качаю так' : 'прибавки нет — качаю одним') + ')' : '') +
+      ' → качаю ' + (VIA_BOT ? 'ботом' : 'аккаунтом') + '; CDN для архивов чата: ' + cdn);
   } catch (e) { say('замер скорости не удался — качаю аккаунтом'); }
 }
 function fetchArch(x) {
@@ -661,7 +695,7 @@ for (let j = 0; j < items.length; j++) {
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + (N.connDrop ? ', соединений бота выбыло ' + N.connDrop : '') + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();
