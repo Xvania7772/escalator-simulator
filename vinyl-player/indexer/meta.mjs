@@ -95,17 +95,30 @@ export function codeOf(g, year) {
   const y = year >= 1901 && year <= 2155 ? year - 1900 : 0;
   return (t << 8) | y;
 }
+// MusicBrainz под нагрузкой отвечает 503 «сервер занят» (x-ratelimit-zone: global — общий лимит на всех, не наш бан)
+// с Retry-After: 1. Замер 20.12: при запросе раз в 1,1 с проходит ~57%, после 503 следующий чаще проходит. Раньше
+// после 503 ждали всё дольше (2, 4, 6… с), 8 раз — и «не отвечает»; на ПК за дни нашлось 51 альбом из ~63 тыс.
+// Теперь — как просит сервер (не реже раза в 1,1 с), до 30 попыток. Причины неудач копятся для лога (только коды)
 let lastCall = 0, busy = 0;
+const why = new Map();
+const note = (k) => why.set(k, (why.get(k) || 0) + 1);
+export const whyText = () => { const t = [...why].map(([k, n]) => k + ' ×' + n).join(', '); why.clear(); return t; };
 async function mb(path) {
-  for (let k = 0; k < 8; k++) {
+  for (let k = 0; k < 30; k++) {
     const wait = lastCall + 1100 - Date.now();
     if (wait > 0) await sleep(wait);
     lastCall = Date.now();
     let r;
     try { r = await fetch('https://musicbrainz.org/ws/2/' + path + '&fmt=json', { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(30000) }); }
-    catch (e) { await sleep(5000 * (k + 1)); continue; }
-    if (r.status === 503 || r.status === 429) { busy++; await sleep(2000 * (k + 1)); continue; }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    catch (e) { note('сеть ' + String((e.cause && e.cause.code) || e.name || 'ошибка').replace(/[^A-Za-z_0-9]/g, '').slice(0, 30)); await sleep(3000 * Math.min(k + 1, 5)); continue; }
+    if (r.status === 503 || r.status === 429) {
+      busy++; note(String(r.status));
+      try { await r.arrayBuffer(); } catch (e) {}
+      const ra = parseFloat(r.headers.get('retry-after') || '');
+      await sleep(Math.min(60, isFinite(ra) && ra > 0 ? ra : 1) * 1000 + Math.random() * 500);
+      continue;
+    }
+    if (!r.ok) { note('HTTP ' + r.status); throw new Error('HTTP ' + r.status); }
     return r.json();
   }
   throw new Error('MusicBrainz не отвечает');
@@ -178,7 +191,7 @@ export async function crawl(albums, cache, { budget = stopNow } = {}) {
   const todo = albums.filter((al) => needs(cache.get(ckey(al))));
   todo.sort((a, b) => b.pid - a.pid);
   const seen = new Set();
-  let asked = 0, hit = 0, err = 0, tls = 0;
+  let asked = 0, hit = 0, err = 0, tls = 0, stopped = false;
   for (const al of todo) {
     if (budget()) break;
     const k = ckey(al);
@@ -199,10 +212,10 @@ export async function crawl(albums, cache, { budget = stopNow } = {}) {
         if (rel) { const { tl, name } = tracklist(rel, al); x[3] = tl; x[4] = name; tls++; } else x[3] = 0;
       }
       err = 0;
-    } catch (e) { if (++err >= 5) { say('MusicBrainz: 5 ошибок подряд (' + e.message + ') — продолжу в следующий раз'); break; } }
-    if ((asked + tls) && (asked + tls) % 25 === 0) { saveCache(cache); say('спрошено ' + asked + ', найдено ' + hit + ', трек-листов ' + tls + ', осталось ~' + (todo.length - seen.size)); }
+    } catch (e) { if (++err >= 5) { say('MusicBrainz: 5 ошибок подряд (' + e.message + '; ответы: ' + whyText() + ') — продолжу через минуту'); stopped = true; break; } }
+    if ((asked + tls) && (asked + tls) % 25 === 0) { saveCache(cache); const w = whyText(); say('спрошено ' + asked + ', найдено ' + hit + ', трек-листов ' + tls + ', осталось ~' + (todo.length - seen.size) + (w ? ' (повторы: ' + w + ')' : '')); }
   }
-  return { todo: todo.length, asked: asked + tls, hit, tls };
+  return { todo: todo.length, asked: asked + tls, hit, tls, stopped };
 }
 
 // файл для телефона: заголовок, потом по строке на источник — {s, d: id постов разностями, k: коды};
@@ -263,9 +276,9 @@ async function crawlForever() {
     try { const m = fs.statSync(LIST).mtimeMs; if (m !== mt) { mt = m; albums = loadList(); idle = false; if (albums) say(stats(albums, cache)); } } catch (e) {}
     if (!albums) { await sleep(60000); continue; }
     const r = await crawl(albums, cache, { budget: gone });
-    if (r.asked) { saveCache(cache); say('запросов ' + r.asked + ', найдено ' + r.hit + ', трек-листов ' + r.tls + ', осталось ~' + Math.max(0, r.todo - r.asked)); }
-    if (r.todo === 0 || r.asked === 0) { if (!idle) say('все альбомы спрошены — жду новых'); idle = true; await sleep(60000); }
-    else if (!gone()) await sleep(5 * 60000); // остановился на ошибках сети — передышка
+    if (r.asked) { saveCache(cache); const w = whyText(); say((w ? 'повторы MusicBrainz: ' + w + '; ' : '') + 'запросов ' + r.asked + ', найдено ' + r.hit + ', трек-листов ' + r.tls + ', осталось ~' + Math.max(0, r.todo - r.asked)); }
+    if (r.todo === 0 || (r.asked === 0 && !r.stopped)) { if (!idle) say('все альбомы спрошены — жду новых'); idle = true; await sleep(60000); }
+    else if (!gone()) await sleep(60000); // остановился на ошибках — передышка
   }
 }
 
