@@ -3,7 +3,7 @@ import { C, likedTracks, artistByKey, ownerNow, fold } from './catalog.js';
 import { lib, remoteTaste, loadTaste, saveTaste, isBannedArtist, isBanned } from './cloud.js';
 import { hash, store, log, norm, ukey } from './util.js';
 import { relCached, topCached, prepare, topByName, fetchTopByName } from './deezer.js';
-import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey } from './stats.js';
+import { plays, lastPlayed, hist, skips, statsVer, mon, monthKey, wstat } from './stats.js';
 
 // ---------- профиль вкуса ----------
 let profKey = '', prof = null;
@@ -351,9 +351,29 @@ export const waveMode = () => store.get(ukey('wmode')) || 'bal';
 export function setWaveMode(m) { store.set(ukey('wmode'), m); }
 function modeParts(parts) {
   const m = waveMode();
-  if (m === 'bal') return parts;
-  const k = m === 'fam' ? 2 : 0.5;
-  return parts.map((x) => ({ ...x, p: x.p * (x.fam ? k : 1 / k) }));
+  const k = m === 'fam' ? 2 : m === 'new' ? 0.5 : 1;
+  const L = partLearn(parts);
+  return parts.map((x) => ({ ...x, p0: x.p, p: x.p * (x.fam ? k : 1 / k) * (L.get(x.id) || 1) }));
+}
+// Волна учится по частям: часть, которую вы дослушиваете чаще остальных, получает долю больше (до ×2),
+// которую пропускаете — меньше (до ×0.5, совсем не пропадает: иначе нечем узнать, что вкус поменялся).
+// Считается только часть, по которой набралось ≥ 8 треков (stats.js: wstat)
+const PART_MIN = 8;
+function partLearn(parts) {
+  const rate = new Map();
+  for (const x of parts) { const w = x.id && wstat[x.id]; if (w && w.ok + w.sk >= PART_MIN) rate.set(x.id, (w.ok + 1) / (w.ok + w.sk + 2)); }
+  const out = new Map();
+  if (rate.size < 2) return out;
+  const avg = [...rate.values()].reduce((a, b) => a + b, 0) / rate.size;
+  for (const [id, r] of rate) out.set(id, Math.max(0.5, Math.min(2, r / avg)));
+  return out;
+}
+// для лога: «группа 38% (дослушано 12 из 14) · новое 9% (3 из 11)…»
+const PART_NAME = { lib: 'группа', liked: '♥', fol: 'подписки', near: 'похожее', disc: 'новое', mine: 'своё', family: 'популярное в семье' };
+export function partsInfo(parts) {
+  if (!parts) return '';
+  const tot = parts.reduce((a, x) => a + (x.list.length ? x.p : 0), 0) || 1;
+  return parts.filter((x) => x.list.length).map((x) => { const w = wstat[x.id]; return (PART_NAME[x.id] || x.id) + ' ' + Math.round((x.p / tot) * 100) + '%' + (w ? ' (дослушано ' + Math.round(w.ok) + ' из ' + Math.round(w.ok + w.sk) + ')' : ''); }).join(' · ');
 }
 // хиты по Deezer у артистов этих треков — в перемешке весят больше (×2.5)
 function hitSet(lists) {
@@ -384,7 +404,7 @@ export function resolveMix(desc) {
         const recentA = [...rc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
         const near = uniq(recentA.flatMap((an) => artistPool(an, 30).concat(similar(an, 4).flatMap((r) => artistPool(r, 25)))));
         const fol = followPool();
-        const parts = modeParts([{ list: library, p: 0.5, fam: 1 }, { list: liked, p: 0.2, fam: 1 }, { list: fol, p: 0.15, fam: 1 }, { list: near, p: 0.15 }, { list: discovery, p: 0.15 }].filter((x) => x.list.length));
+        const parts = modeParts([{ id: 'lib', list: library, p: 0.5, fam: 1 }, { id: 'liked', list: liked, p: 0.2, fam: 1 }, { id: 'fol', list: fol, p: 0.15, fam: 1 }, { id: 'near', list: near, p: 0.15 }, { id: 'disc', list: discovery, p: 0.15 }].filter((x) => x.list.length));
         return { list: uniq(library.concat(liked, fol, near, discovery)), parts, hits: hitSet([fol, near]) };
       }
       // родственник: своё + подписки + похожее на своё; пока ничего нет — популярные жанры канала и популярное.
@@ -396,8 +416,8 @@ export function resolveMix(desc) {
       const discovery = uniq(gs.flatMap((g) => genreTracks(g, 300)));
       const family = popularTracks();
       const parts = mineL.length >= 15
-        ? [{ list: mineL, p: 0.5, fam: 1 }, { list: fol, p: 0.35, fam: 1 }, { list: near, p: 0.3 }, { list: discovery, p: 0.2 }]
-        : [{ list: mineL, p: 0.3, fam: 1 }, { list: fol, p: 0.5, fam: 1 }, { list: near, p: 0.2 }, { list: discovery, p: 0.35 }, { list: family, p: 0.15 }];
+        ? [{ id: 'mine', list: mineL, p: 0.5, fam: 1 }, { id: 'fol', list: fol, p: 0.35, fam: 1 }, { id: 'near', list: near, p: 0.3 }, { id: 'disc', list: discovery, p: 0.2 }]
+        : [{ id: 'mine', list: mineL, p: 0.3, fam: 1 }, { id: 'fol', list: fol, p: 0.5, fam: 1 }, { id: 'near', list: near, p: 0.2 }, { id: 'disc', list: discovery, p: 0.35 }, { id: 'family', list: family, p: 0.15 }];
       const ps = modeParts(parts.filter((x) => x.list.length));
       return { list: uniq(ps.flatMap((x) => x.list)), parts: ps, hits: hitSet([fol, near]) };
     }

@@ -1,8 +1,8 @@
 import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, altCopy, goneNoted } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
-import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave } from './mixes.js';
+import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
+import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
@@ -180,20 +180,24 @@ function pickParts(parts) {
   for (const x of live) { sum += x.p / tot; if (r <= sum) { first = x; break; } }
   const order = [first, ...live.filter((x) => x !== first)];
   const K = mixK();
-  for (const x of order) { const t = pick(x.list, { strict: true, K }); if (t) return t; }
-  for (const x of order) { const t = pick(x.list, { K }); if (t) return t; }
+  for (const x of order) { const t = pick(x.list, { strict: true, K }); if (t) { pickedPart = x.id; return t; } }
+  for (const x of order) { const t = pick(x.list, { K }); if (t) { pickedPart = x.id; return t; } }
   return null;
 }
+// из какой части волны взят трек — чтобы потом засчитать части «дослушали / пропустили» (stats.js: wstat)
+let pickedPart;
+const partOf = () => (P.ctx && P.ctx.type === 'wave' ? pickedPart : undefined);
 function ensureAhead() {
   if (!P.ctx) return;
   if (!P.shuffle) { autoContinue(); return; }
   const list = P.ctx.list;
   // удалённые посты (каталог ещё не пересобран) без живой копии в очередь не ставим
   for (let tries = 0; P.queue.length - P.qi - 1 < 4 && list.length && tries < 40; tries++) {
+    pickedPart = undefined;
     const t = P.ctx.parts ? pickParts(P.ctx.parts) : pick(list);
     if (!t) break;
     if (isGone(t.key) && !altCopy(t)) continue;
-    P.queue.push({ t, manual: false });
+    P.queue.push({ t, manual: false, part: partOf() });
   }
 }
 
@@ -225,8 +229,10 @@ export function playContext(desc, start, opts = {}) {
   if (P.shuffle) {
     P.queue = P.queue.slice(Math.max(0, P.qi - 30), P.qi + 1); // хвост истории для «назад»
     P.qi = P.queue.length - 1;
+    pickedPart = undefined;
     const first = start || r.first || (r.parts ? pickParts(r.parts) : pick(list));
-    P.queue.push({ t: first, manual: false });
+    P.queue.push({ t: first, manual: false, part: start ? undefined : partOf() });
+    if (desc.type === 'wave' && r.parts) log('волна: ' + partsInfo(r.parts));
     P.qi = P.queue.length - 1;
     ensureAhead();
   } else {
@@ -588,6 +594,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   let skipped = false;
   if (prev && i !== P.qi && audio.currentTime < 30 && audio.currentTime > 0 && !curCountedPlay && P.qi >= 0) {
     markSkipped(prev.key);
+    if (P.queue[P.qi] && P.queue[P.qi].t === prev) markPart(P.queue[P.qi].part, false);
     nudge(prev, -2); skipped = i > P.qi;
   }
   P.qi = i;
@@ -1104,18 +1111,24 @@ export const posNow = () => (audio.readyState >= 1 ? audio.currentTime : pending
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
-  if (t) { if (!curCountedPlay) markListened(t.key, t.ars || [t.pa]); markFinished(t.key); curCountedPlay = true; nudge(t, 1); }
+  if (t) { if (!curCountedPlay) countPlay(t); markFinished(t.key); nudge(t, 1); }
   if (sleepTrack) { sleepTrack = false; log('таймер сна: трек закончился — пауза'); dropPend(); setPlaying(false); sleepEmit(); emit(); return; }
   log('трек закончился → следующий');
   next(true);
 });
+// трек засчитан как прослушанный (≥30 с или доиграл) — и части волны, из которой он взят
+function countPlay(t) {
+  curCountedPlay = true; markListened(t.key, t.ars || [t.pa]);
+  const x = P.queue[P.qi];
+  if (x && x.t === t) markPart(x.part, true);
+}
 let lastCT = 0;
 audio.addEventListener('seeking', () => { lastCT = audio.currentTime; });
 audio.addEventListener('loadstart', () => { lastCT = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSec(); });
 audio.addEventListener('timeupdate', () => {
   const t = current();
-  if (t && !curCountedPlay && !audio.paused && audio.currentTime > 30) { curCountedPlay = true; markListened(t.key, t.ars || [t.pa]); }
+  if (t && !curCountedPlay && !audio.paused && audio.currentTime > 30) countPlay(t);
   // минуты для «Итогов»: только то, что реально звучало (перемотка вперёд не считается — шаг больше 5 с)
   const ct = audio.currentTime;
   if (!audio.paused && !silent && ct > lastCT) addListenSec(ct - lastCT);

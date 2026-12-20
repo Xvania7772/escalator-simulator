@@ -68,3 +68,15 @@ export function markListened(key, artists) {
 }
 export function markFinished(key) { plays[key] = (plays[key] || 0) + 1; lastPlayed[key] = Math.floor(Date.now() / 1000); saveStats(); }
 export function markSkipped(key) { skips[key] = (skips[key] || 0) + 1; saveStats(); }
+
+// «Моя волна» по частям («группа», «♥», «подписки», «похожее», «новое»…): сколько треков части дослушали (≥30 с)
+// и сколько пропустили в первые 30 с. Старое плавно забывается (×0.97 на каждый трек части — весят ~последние 30–60),
+// чтобы доли волны подстраивались под то, что человек слушает сейчас. ~10 частей по два числа (~200 байт)
+export const wstat = store.json(ukey('wstat'), {});
+export function markPart(part, ok) {
+  if (!part) return;
+  const x = wstat[part] || (wstat[part] = { ok: 0, sk: 0 });
+  x.ok = Math.round(x.ok * 97) / 100; x.sk = Math.round(x.sk * 97) / 100;
+  if (ok) x.ok++; else x.sk++;
+  store.setJson(ukey('wstat'), wstat);
+}
