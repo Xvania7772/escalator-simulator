@@ -19,6 +19,9 @@ const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архив�
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
 const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
 const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК выключено: меньше места)
+// кусков по 1 МБ в полёте при скачивании: было 6 → ~4 МБ/с ботом при канале ПК 700 Мбит/с (узкое место после
+// ускорения заливки). ARCH_DL_PAR=6 — как было
+const DL_PAR = Math.max(1, parseInt(process.env.ARCH_DL_PAR || '12', 10));
 const KEEP = parseFloat(process.env.ARCH_KEEP_GB || '0') * 1073741824; // столько места на диске не трогать
 const PAUSE_FILE = process.env.ARCH_PAUSE_FILE || ''; // появился файл — дозаливаем текущий архив и выходим
 const TITLE = 'Vinyl · архивы';
@@ -265,7 +268,7 @@ async function download(doc, file, cl = tw) {
       }
     }
   };
-  try { await Promise.all(Array.from({ length: 6 }, worker)); } finally { fs.closeSync(fd); }
+  try { await Promise.all(Array.from({ length: Math.min(DL_PAR, parts) }, worker)); } finally { fs.closeSync(fd); }
 }
 
 // ---------- разбор распакованного ----------
@@ -535,7 +538,7 @@ async function downloadPart(p, file) {
   }
   return download(p.doc, file, tw);
 }
-// сколько МБ/с даёт клиент на этом файле за sec секунд (6 потоков по 1 МБ, как при обычном скачивании)
+// сколько МБ/с даёт клиент на этом файле за sec секунд (DL_PAR потоков по 1 МБ, как при обычном скачивании)
 async function speedOf(cl, doc, sec) {
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const parts = Math.floor(Number(doc.size) / 1048576), end = Date.now() + sec * 1000, t0 = Date.now();
@@ -547,7 +550,7 @@ async function speedOf(cl, doc, sec) {
       catch (e) { const fw = /FLOOD(?:_PREMIUM)?_WAIT_(\d+)/.exec(e.errorMessage || e.message || ''); if (fw) { N.flood++; N.floodSec += +fw[1]; } await sleep(1000); }
     }
   };
-  await Promise.all(Array.from({ length: 6 }, w));
+  await Promise.all(Array.from({ length: DL_PAR }, w));
   return got / 1048576 / Math.max(1, (Date.now() - t0) / 1000);
 }
 async function speedTest(x) {
