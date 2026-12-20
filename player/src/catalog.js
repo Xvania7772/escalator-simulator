@@ -191,13 +191,15 @@ const hasC = () => !!(cidx && (cidx.base || cidx.delta)); // есть катал
 // верх готового каталога источника (pre: '' — clubfanlossless, 'a:' — архивы…)
 const srcTop = (pre) => Math.max((cidx && cidx[pre + 'base'] && cidx[pre + 'base'].top) || 0, (cidx && cidx[pre + 'delta'] && cidx[pre + 'delta'].top) || 0);
 const idxTop = () => Math.max((cidx && cidx.base && cidx.base.top) || 0, (cidx && cidx.delta && cidx.delta.top) || 0);
-async function parseIndex(blob, src) {
+async function parseIndex(blob, src, name) {
   const t0 = performance.now();
+  const cols = name ? colsNew() : null; // заодно собираем файл в быстрый формат (fmt 3) — запишется, когда плеер без дела
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
   const A = raw[src].audio, P = raw[src].photo;
   const row = (line) => { if (line) rec(JSON.parse(line)); };
   const rec = (r) => {
+    if (cols) colsAdd(cols, r, !head);
     if (!head) {
       head = r;
       // посты, удалённые из канала (индексатор их проверяет) — выкидываем из уже прочитанного
@@ -209,8 +211,9 @@ async function parseIndex(blob, src) {
     if (A.has(r[0])) { if (stubKeys.size && stubKeys.delete(src + r[0])) fillStub(A.get(r[0]), r); return; }
     // сразу со всеми полями трека: объект не перестраивается при сборке (быстрее и меньше памяти)
     const ai = artInfo(r[1]);
+    // tn: 0 — «как в нижнем регистре»: считается лениво (tnOf), при запуске не нужно
     A.set(r[0], { id: r[0], a: ai.a, t: r[2], d: r[3], s: r[4], tp: 0, th: !!r[5], dt: r[6],
-      key: src + r[0], src, tn: r[7] === 0 ? r[2].toLowerCase() : r[7], _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
+      key: src + r[0], src, tn: r[7] === 0 ? undefined : r[7], _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
     nA++; dirty = true;
   };
   for (;;) {
@@ -233,6 +236,90 @@ async function parseIndex(blob, src) {
   }
   row(rest);
   log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+  if (cols && head && cidx && cidx[name]) { fastQ.push({ name, id: cidx[name].id, cols, head }); fastLater(); }
+  return head;
+}
+// ---------- быстрый формат файла каталога (fmt 3) ----------
+// Файл от индексатора — gzip со строками JSON: на iPhone ~2 с на 680 тыс. треков (распаковка, текст, JSON, объекты).
+// Телефон один раз (когда без дела) перекладывает его в столбцы: числа — типизированные массивы, строки — одна
+// строка через \0, исполнитель — номер в списке (их в ~10–35 раз меньше, чем треков). Сжато — ~8 МБ вместо ~14.
+// Хранится в той же записи kv `cidx:<имя>`: {fmt: 3, head, lens, nA, nP, blob}. Читается в ~2,4 раза быстрее.
+const FAST_V = 3;
+const fastQ = [];
+let fastT = null;
+function colsNew() { return { ids: [], ai: [], arts: [], aix: new Map(), titles: [], d: [], s: [], th: [], dt: [], tnI: [], tnS: [], pIds: [], pCaps: [], ok: true }; }
+function colsAdd(c, r, isHead) {
+  if (isHead || !c.ok) return;
+  if (r.length === 2) { c.pIds.push(r[0]); c.pCaps.push(r[1]); return; }
+  const i = c.ids.length;
+  let k = c.aix.get(r[1]);
+  if (k === undefined) { k = c.arts.length; c.arts.push(r[1]); c.aix.set(r[1], k); }
+  c.ids.push(r[0]); c.ai.push(k); c.titles.push(r[2]); c.d.push(r[3]); c.s.push(r[4]); c.th.push(r[5] ? 1 : 0); c.dt.push(r[6]);
+  if (r[7] !== 0 && r[7] !== undefined) { c.tnI.push(i); c.tnS.push(r[7]); }
+  // что не ляжет в столбцы без потерь — файл остаётся как есть
+  if ((r[0] | 0) !== r[0] || (r[3] | 0) !== r[3] || (r[6] | 0) !== r[6] || typeof r[4] !== 'number' || typeof r[1] !== 'string' || typeof r[2] !== 'string' || (r[7] !== 0 && r[7] !== undefined && typeof r[7] !== 'string') || (r[5] !== 0 && r[5] !== 1)) c.ok = false;
+}
+function fastLater(ms = 10000) {
+  clearTimeout(fastT);
+  if (typeof CompressionStream === 'undefined' || !fastQ.length) return;
+  fastT = setTimeout(async () => {
+    fastT = null;
+    if (!C.full || building || document.hidden || Date.now() - touchedAt < 5000) { fastLater(5000); return; }
+    const x = fastQ.shift();
+    try { await fastSave(x); } catch (e) { log('быстрый формат каталога: не записался (' + e.message + ')'); }
+    fastLater(3000);
+  }, ms);
+}
+async function fastSave({ name, id, cols: c, head }) {
+  if (!c.ok || !cidx || !cidx[name] || cidx[name].id !== id) return;
+  const n = c.ids.length, SEP = '\u0001';
+  const parts = [c.arts.join('\0'), c.titles.join('\0'), c.tnS.join('\0'), c.pCaps.join('\0')];
+  // разделители внутри строк сломали бы разбор — проверяем числом кусков
+  const want = [c.arts.length, n, c.tnS.length, c.pCaps.length];
+  if (parts.some((p, i) => p.includes(SEP) || (want[i] ? p.split('\0').length !== want[i] : p !== ''))) { log('быстрый формат каталога: ' + name + ' — оставляю как есть'); return; }
+  await yieldNow();
+  const arrs = [Float64Array.from(c.s), Int32Array.from(c.ids), Int32Array.from(c.ai), Int32Array.from(c.d), Int32Array.from(c.dt), Int32Array.from(c.tnI), Int32Array.from(c.pIds), Uint8Array.from(c.th)];
+  const str = new TextEncoder().encode(parts.join(SEP));
+  const lens = arrs.map((a) => a.byteLength);
+  const blob = await new Response(new Blob([...arrs, str]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  if (!cidx || !cidx[name] || cidx[name].id !== id) return; // пока писали, пришёл новый файл
+  await db.put('kv', 'cidx:' + name, { fmt: FAST_V, head: JSON.stringify(head), lens, nA: n, nP: c.pIds.length, blob });
+  log('каталог: ' + name + ' переложен в быстрый формат (' + (blob.size / 1048576).toFixed(1) + ' МБ)');
+}
+async function parseFast(x, src) {
+  const t0 = performance.now();
+  const buf = await new Response(x.blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const L = x.lens; let o = 0;
+  const take = (Cl, i) => { const a = new Cl(buf, o, L[i] / Cl.BYTES_PER_ELEMENT); o += L[i]; return a; };
+  const S = take(Float64Array, 0), I = take(Int32Array, 1), AI2 = take(Int32Array, 2), D = take(Int32Array, 3), DT = take(Int32Array, 4), TI = take(Int32Array, 5), PI = take(Int32Array, 6), TH = take(Uint8Array, 7);
+  const [sa, stt, stn, sp] = new TextDecoder().decode(new Uint8Array(buf, o)).split('\u0001');
+  const ARTS = x.nA ? sa.split('\0') : [], TT = x.nA ? stt.split('\0') : [], TN = TI.length ? stn.split('\0') : [], PC = x.nP ? sp.split('\0') : [];
+  const head = JSON.parse(x.head);
+  const A = raw[src].audio, P = raw[src].photo;
+  let nA = 0, nP = 0, nG = 0;
+  if (Array.isArray(head.G)) for (const id of head.G) { if (A.delete(id)) nG++; if (P.delete(id)) nG++; }
+  if (nG) dirty = true;
+  for (let j = 0; j < PI.length; j++) {
+    const id = PI[j];
+    if (!P.has(id) || (stubKeys.size && stubKeys.delete('p' + src + id))) { P.set(id, { id, cap: PC[j], tp: 0 }); nP++; }
+  }
+  const AIs = new Array(ARTS.length);
+  for (let i = 0, k = 0; i < I.length; i++) {
+    const id = I[i];
+    let tn;
+    if (k < TI.length && TI[k] === i) tn = TN[k++];
+    if (A.has(id)) {
+      if (stubKeys.size && stubKeys.delete(src + id)) fillStub(A.get(id), [id, ARTS[AI2[i]], TT[i], D[i], S[i], TH[i], DT[i], tn === undefined ? 0 : tn]);
+      continue;
+    }
+    const ai = AIs[AI2[i]] || (AIs[AI2[i]] = artInfo(ARTS[AI2[i]]));
+    A.set(id, { id, a: ai.a, t: TT[i], d: D[i], s: S[i], tp: 0, th: !!TH[i], dt: DT[i],
+      key: src + id, src, tn, _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
+    nA++;
+    if ((i & 32767) === 32767) await yieldNow();
+  }
+  if (nA) dirty = true;
+  log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (быстрый формат)');
   return head;
 }
 // ---------- снимок для быстрого старта ----------
@@ -262,7 +349,7 @@ async function injectSnap() {
 }
 function fillStub(o, r) {
   const ai = artInfo(r[1]);
-  o.a = ai.a; o.t = r[2]; o.d = r[3]; o.s = r[4]; o.th = !!r[5]; o.dt = r[6]; o.tn = r[7] === 0 ? r[2].toLowerCase() : r[7]; o._ft = undefined;
+  o.a = ai.a; o.t = r[2]; o.d = r[3]; o.s = r[4]; o.th = !!r[5]; o.dt = r[6]; o.tn = r[7] === 0 ? undefined : r[7]; o._ft = undefined;
   o.ai = ai; o.an = ai.an; o.arn = ai.arn; o.ars = ai.ars; o.pa = ai.ars[0];
   dirty = true;
 }
@@ -285,7 +372,7 @@ export async function saveSnap() {
     const t = C.byKey.get(k);
     if (!t || t.src === 'g' || seen.has(t)) continue; // группа читается с диска сразу и так
     seen.add(t);
-    T.push([t.src, t.id, t.a, t.t, t.d, t.s, t.th ? 1 : 0, t.dt, t.tn]);
+    T.push([t.src, t.id, t.a, t.t, t.d, t.s, t.th ? 1 : 0, t.dt, tnOf(t)]);
     const al = t.al;
     if (al && al.src === t.src && al.pid && !seenP.has(al.key)) {
       const p = raw[al.src].photo.get(al.pid);
@@ -302,7 +389,8 @@ async function loadIndexFromDisk() {
     for (const { src, name } of SLOTS) {
       if (!cidx[name]) continue;
       const blob = await db.get('kv', 'cidx:' + name);
-      if (blob) await parseIndex(blob, src); else { delete cidx[name]; }
+      if (blob && blob.fmt === FAST_V) await parseFast(blob, src);
+      else if (blob) await parseIndex(blob, src, name); else { delete cidx[name]; }
     }
     applyIndexMeta();
   } catch (e) { log('каталог канала: не прочитался (' + e.message + ')'); }
@@ -341,13 +429,13 @@ async function syncChannelIndex() {
       cidx = { ...(cidx || {}), [name]: { id: f.id, top: f.top, built: f.built, nA: f.nA, bytes: bytes.length } };
       await db.put('kv', 'cidx', cidx);
       log('каталог канала: ' + name + ' ' + mb + ' МБ за ' + Math.round((Date.now() - t0) / 1000) + ' с');
-      fresh.push([blob, src]);
+      fresh.push([blob, src, name]);
     }
   }
   const amNew = await syncAM(files);
   if (!fresh.length) { if (amNew) rebuildLater(); return hasC(); }
   setStage('каталог канала: разбираю…');
-  for (const [b, src] of fresh) await parseIndex(b, src);
+  for (const [b, src, name] of fresh) await parseIndex(b, src, name);
   if (fresh.some(([, src]) => src === 'c')) {
     applyIndexMeta();
     await db.put('kv', 'meta:c:hist', meta['c:hist']);
@@ -1252,6 +1340,14 @@ export function catalogDump() {
   for (const [k, g] of C.genres) L.push('G' + k + '|' + g.name + '|' + g.albums.map((a) => a.key).join(','));
   for (const tp of C.topics) L.push('P' + tp.id + '|' + tp.title + '|' + tp.tracks.map(K).join(','));
   L.push('F' + (C.favTopic ? C.favTopic.id : ''));
+  return L.join('\n');
+}
+export function rawDump() { // для проверки: сырые записи всех источников
+  const L = [];
+  for (const src of SRCS) {
+    for (const r of [...raw[src].audio.values()].sort((a, b) => a.id - b.id)) L.push(src + JSON.stringify([r.id, r.a, r.t, r.d, r.s, r.th, r.dt, tnOf(r), r.tp, r.key, r.an, r.ars, r.arn]));
+    for (const p of [...raw[src].photo.values()].sort((a, b) => a.id - b.id)) L.push(src + 'p' + JSON.stringify([p.id, p.cap, p.tp]));
+  }
   return L.join('\n');
 }
 export async function bcTest() { // тест: записать готовую сборку сейчас и разложить по ней
