@@ -4,6 +4,8 @@
 //   node run.mjs --check  — только проверить программы, ключи и место
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
 //   node run.mjs --login2 — войти во второй аккаунт (login2.cmd): архивы и каталог пойдут с него, плеер семьи — на твинке
+//   node run.mjs --service — служба (service.cmd, автозапуск): раз в 3 часа архивы, если есть, и каталог плеера; не выходит
+//   node run.mjs --autostart on|off — включить/выключить запуск службы при входе в Windows (autostart.cmd)
 // Ключи — в keys.txt рядом (TG_INDEXER=… и ARCH_BOT=…). Их никому не показывать и никуда не отправлять.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -39,6 +41,27 @@ if (fs.existsSync(keysPath)) {
 const keysOk = /\S{100,}/.test(env.TG_INDEXER || '') && /^\d+:[\w-]{30,}$/.test(env.ARCH_BOT || '');
 const workOn = /\S{100,}/.test(env.TG_WORK || '');
 if (!workOn) delete env.TG_WORK;
+// Проверка удалённых постов канала шла только ночью: она с того же аккаунта, что слушает семья. Со вторым аккаунтом
+// она лимит семьи не трогает — можно днём (ночью ПК выключен, иначе она не запускалась бы никогда)
+if (workOn && !env.SWEEP_ANYTIME) env.SWEEP_ANYTIME = '1';
+const SERVICE = process.argv.includes('--service');
+const CYCLE_MS = 3 * 3600000;
+
+// ---------- автозапуск (Windows): ярлык service.cmd в папке «Автозагрузка», окно свёрнуто ----------
+if (process.argv.includes('--autostart')) {
+  const off = process.argv.includes('off');
+  if (process.platform !== 'win32') { console.log('Автозапуск настраивается только на Windows. На macOS/Linux — добавьте «node run.mjs --service» в автозагрузку системы.'); process.exit(1); }
+  const q = (x) => "'" + x.replace(/'/g, "''") + "'";
+  const lnk = "[Environment]::GetFolderPath('Startup') + '\\Vinyl.lnk'";
+  const ps = off
+    ? '$p=' + lnk + '; if (Test-Path $p) { Remove-Item $p; \'removed\' } else { \'none\' }'
+    : '$s=(New-Object -ComObject WScript.Shell).CreateShortcut(' + lnk + '); $s.TargetPath=' + q(path.join(DIR, 'service.cmd')) + '; $s.WorkingDirectory=' + q(DIR) + '; $s.WindowStyle=7; $s.Description=\'Vinyl: каталог и архивы\'; $s.Save(); \'ok\'';
+  let out = '';
+  try { out = execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' }).trim(); } catch (e) { out = 'error: ' + e.message; }
+  if (off) console.log(out === 'removed' ? 'Автозапуск выключен.' : out === 'none' ? 'Автозапуск и так был выключен.' : 'Не вышло: ' + out);
+  else console.log(out === 'ok' ? 'Автозапуск включён: после входа в Windows служба запустится сама (окно свёрнуто).\nЗапустить прямо сейчас — service.cmd. Выключить — autostart.cmd off.' : 'Не вышло: ' + out);
+  process.exit(out === 'ok' || out === 'removed' || out === 'none' ? 0 : 1);
+}
 
 // ---------- вход во второй аккаунт ----------
 if (process.argv.includes('--login2')) {
@@ -53,9 +76,10 @@ if (process.argv.includes('--login2')) {
 // ---------- проверка ----------
 const has = (cmd) => { try { execFileSync(cmd, [], { stdio: 'ignore', timeout: 15000 }); return true; } catch (e) { return e.code !== 'ENOENT'; } };
 const seven = env.ARCH_7Z || ['7z', '7zz', 'C:\\Program Files\\7-Zip\\7z.exe', 'C:\\Program Files (x86)\\7-Zip\\7z.exe'].find((c) => (c.includes('\\') ? fs.existsSync(c) : has(c)));
+let freeGb = 0;
+const freeSpace = () => { try { const st = fs.statfsSync(DIR); return (freeGb = Math.round((st.bavail * st.bsize) / 1073741824)); } catch (e) { return freeGb; } };
 function check() {
-  const st = fs.statfsSync(DIR);
-  const free = Math.round((st.bavail * st.bsize) / 1073741824);
+  const free = freeSpace();
   const rows = [
     ['Node.js 20+', +process.versions.node.split('.')[0] >= 20],
     ['7-Zip', !!seven],
@@ -72,7 +96,10 @@ function check() {
   return rows.every((r) => r[1]);
 }
 if (process.argv.includes('--check')) process.exit(check() ? 0 : 1);
-if (!check()) { console.log('\nНе всё готово — см. строки «НЕТ» выше (и README.md).'); process.exit(1); }
+if (!check()) {
+  // служба: мало места — архивы пропускаем, а каталог обновляем (ему место не нужно)
+  if (!(SERVICE && keysOk && freeGb < 20 && fs.existsSync(path.join(DIR, 'node_modules', 'telegram')))) { console.log('\nНе всё готово — см. строки «НЕТ» выше (и README.md).'); process.exit(1); }
+}
 if (seven) env.ARCH_7Z = seven;
 
 // ---------- только одна копия ----------
@@ -93,15 +120,21 @@ process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(pr
 try { fs.rmSync(PAUSE, { force: true }); } catch (e) {}
 
 // ---------- не давать компьютеру уснуть, пока работаем ----------
+// Служба держит ПК бодрым только на время прохода: между проходами он засыпает как обычно
 let awake = null;
-try {
-  if (process.platform === 'win32') {
-    const ps = "$t=Add-Type -PassThru -Name P -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); while($true){Start-Sleep 30}";
-    awake = spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true });
-  } else if (process.platform === 'darwin') awake = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
-  if (awake) awake.on('error', () => {});
-} catch (e) {}
-const bye = (code) => { try { awake && awake.kill(); } catch (e) {} process.exit(code); };
+function keepAwake(on) {
+  if (!on) { try { awake && awake.kill(); } catch (e) {} awake = null; return; }
+  if (awake) return;
+  try {
+    if (process.platform === 'win32') {
+      const ps = "$t=Add-Type -PassThru -Name P -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); while($true){Start-Sleep 30}";
+      awake = spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true });
+    } else if (process.platform === 'darwin') awake = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+    if (awake) awake.on('error', () => {});
+  } catch (e) {}
+}
+keepAwake(true);
+const bye = (code) => { keepAwake(false); process.exit(code); };
 for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => { say('остановлено (Ctrl+C). Недолитый альбом при следующем запуске перезальётся сам.'); bye(0); });
 
 // ---------- запуск одного скрипта с выводом в окно и лог ----------
@@ -125,6 +158,7 @@ if (workOn) {
   const w = await runScript('work.mjs');
   if (w.code !== 0) { say('Второй аккаунт не привязан (см. выше). Исправьте или уберите строку TG_WORK из keys.txt — тогда всё пойдёт с твинка.'); bye(1); }
 } else say('Второго аккаунта нет — качаю с твинка (тот же лимит Telegram, что у плеера семьи). Подключить — login2.cmd');
+if (SERVICE) await service();
 let fails = 0;
 for (let pass = 1; ; pass++) {
   say('Проход ' + pass + ': архивы');
@@ -144,5 +178,36 @@ for (let pass = 1; ; pass++) {
     const wait = Math.min(15, 2 * fails);
     say('сбой (код ' + r.code + '), повтор через ' + wait + ' мин');
     await new Promise((res) => setTimeout(res, wait * 60000));
+  }
+}
+
+// ---------- служба: раз в 3 часа архивы (если есть новые) и каталог плеера ----------
+// После включения ПК — сразу (ночью он выключен, за ночь накопилось). Сбой — повтор через 20 мин, служба не выходит.
+// Выйти — pause.cmd (текущий архив дольётся) или закрыть окно.
+async function service() {
+  say('Служба: каталог плеера и архивы раз в 3 часа' + (env.SWEEP_ANYTIME === '1' ? ', проверка удалённых постов — и днём (второй аккаунт)' : ''));
+  const paused = () => fs.existsSync(PAUSE);
+  const stop = () => { try { fs.rmSync(PAUSE, { force: true }); } catch (e) {} say('Пауза: служба остановлена. Снова — service.cmd или следующий вход в Windows.'); bye(0); };
+  for (let pass = 1; ; pass++) {
+    const t0 = Date.now();
+    keepAwake(true);
+    let ok = true;
+    if (freeSpace() >= 20) {
+      say('Проход ' + pass + ': архивы');
+      const r = await runScript('archives.mjs');
+      if (r.code !== 0) { ok = false; say('архивы: сбой (код ' + r.code + ')'); }
+      else { const left = /к заливке (\d+) архивов/.exec(r.out); if (left && left[1] === '0') say('архивов к заливке нет'); }
+    } else say('Проход ' + pass + ': на диске ' + freeGb + ' ГБ (нужно от 20) — архивы пропускаю, обновляю только каталог');
+    if (paused()) stop();
+    say('Обновляю каталог плеера');
+    const ix = await runScript('index.mjs');
+    if (ix.code !== 0) { ok = false; say('каталог: сбой (код ' + ix.code + ')'); }
+    if (paused()) stop();
+    keepAwake(false);
+    const wait = ok ? Math.max(5 * 60000, CYCLE_MS - (Date.now() - t0)) : 20 * 60000;
+    say((ok ? 'Готово. ' : '') + 'Следующий проход через ' + Math.round(wait / 60000) + ' мин');
+    // ждём кусками по минуте: pause.cmd срабатывает сразу, а после сна ПК не ждём лишнего
+    const until = Date.now() + wait;
+    while (Date.now() < until) { if (paused()) stop(); await new Promise((res) => setTimeout(res, 60000)); }
   }
 }
