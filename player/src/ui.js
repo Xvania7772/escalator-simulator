@@ -15,6 +15,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
+import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
@@ -470,6 +471,42 @@ function waveModes() {
   return box;
 }
 // новичку: выбрать любимых артистов — с них начнётся волна
+// результат переноса: найденное (можно сразу слушать и сохранить) и ненайденное (строками)
+function importResult(s) {
+  const res = s.res;
+  const groups = new Map(); // плейлист в CSV (колонка «Playlist») → найденные треки
+  for (const x of res) {
+    const g = x.it.list || s.name || 'Перенесённый плейлист';
+    if (!groups.has(g)) groups.set(g, []);
+    if (x.t && !groups.get(g).includes(x.t)) groups.get(g).push(x.t);
+  }
+  const all = [...new Set(res.filter((x) => x.t).map((x) => x.t))];
+  const miss = res.filter((x) => !x.t);
+  const named = [...groups].filter(([, l]) => l.length);
+  const save = () => {
+    if (s.saved) return;
+    const add = named.reduce((n, [, l]) => n + l.length, 0);
+    if (JSON.stringify(lib).length + add * 14 > 3e6) { toast('Слишком много треков для облака Telegram — разбейте список на части'); return; }
+    let last = null;
+    for (const [nm, l] of named) { last = newPlaylist(nm.slice(0, 80)); last.tracks = l.map((t) => t.key); }
+    saveLib(); haptic('medium'); s.saved = true;
+    toast(named.length > 1 ? 'Сохранено плейлистов: ' + named.length : 'Плейлист «' + last.name + '» сохранён');
+    if (named.length === 1) go('coll', { type: 'playlist', id: last.id, title: last.name }); else render();
+  };
+  const desc = { type: 'list', title: named.length === 1 ? named[0][0] : 'Перенесённое', list: all };
+  const missBox = h('div', { class: 'list' });
+  const showMiss = (n) => missBox.replaceChildren(...miss.slice(0, n).map((x) => h('div', { class: 'row miss' }, h('div', { class: 'mid' },
+    h('div', { class: 'tt' }, x.it.title), h('div', { class: 'ts' }, (x.it.artist || 'исполнитель не указан') + (x.it.album ? ' · ' + x.it.album : ''))))),
+    miss.length > n ? h('button', { class: 'btn wide', onclick: () => showMiss(n + 200) }, 'Показать ещё') : '');
+  showMiss(50);
+  return h('div', { class: 'view' }, header('Перенести плейлист', 'найдено ' + all.length + ' из ' + res.length + (s.cut ? ' · ещё ' + s.cut + ' строк не вошло (за раз — до ' + IMPORT_MAX + ')' : '')),
+    h('div', { class: 'pbtns' },
+      all.length ? h('button', { class: 'btn pri', onclick: () => { haptic('medium'); playContext(desc, all[0]); } }, icon('play', 20), 'Слушать') : null,
+      all.length && !s.saved ? h('button', { class: 'btn', onclick: save }, icon('plus', 18), named.length > 1 ? 'Сохранить ' + named.length + ' плейлиста' : 'Сохранить плейлист') : null,
+      h('button', { class: 'btn', onclick: () => { s.res = null; s.saved = false; render(); } }, 'Другой список')),
+    all.length ? trackList(all, desc, { limit: 50 }) : h('div', { class: 'empty' }, 'Ничего не нашлось. Проверьте, что в строках есть исполнитель и название через тире.'),
+    miss.length ? section('Не нашлось · ' + miss.length, h('div', { class: 'sub' }, 'Этих треков нет в каталоге или они записаны слишком по-другому. Можно поискать вручную в «Поиске».'), missBox) : null);
+}
 // «Продолжить с другого устройства»: что играло на компьютере или телефоне, если там слушали позже, чем здесь
 function handoffCard() {
   const hf = getHandoff();
@@ -615,6 +652,7 @@ const VIEWS = {
     if (seg === 'pl') {
       add(body,
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
+        h('div', { class: 'row', onclick: () => go('plimport') }, h('div', { class: 'cov sm add' }, icon('dl', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Перенести плейлист'), h('div', { class: 'ts' }, 'из Яндекс Музыки, Spotify и других — списком или файлом'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         lib.albums.length ? listRow('Любимые альбомы', plural(savedAlbums().length, 'альбом', 'альбома', 'альбомов'), () => go('salbums'), icon('heart', 22)) : null,
         offStats().n ? listRow('Скачанное', plural(offStats().n, 'трек', 'трека', 'треков') + ' · ' + fmtMB(offStats().size) + ' · играет без интернета', () => go('coll', { type: 'offline', title: 'Скачанное' }), icon('dl', 22)) : null,
@@ -720,6 +758,44 @@ const VIEWS = {
   },
 
   // Любимые альбомы: последние добавленные сверху
+  // Перенос плейлистов из других сервисов (plimport.js): вставить список или открыть файл → найти в каталоге → сохранить
+  plimport(args, s) {
+    if (s.res) return importResult(s);
+    const ta = h('textarea', { class: 'inp imp', rows: '9', placeholder: 'Кино — Группа крови\nСплин — Выхода нет\nRadiohead - Creep\n…', value: s.text || '' });
+    const name = h('input', { class: 'inp', type: 'text', placeholder: 'Название плейлиста', value: s.name || '' });
+    const prog = h('div', { class: 'sub' });
+    const file = h('input', { type: 'file', accept: '.txt,.csv,.tsv,.m3u,.m3u8,text/plain,text/csv', style: 'display:none' });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 5e6) { toast('Файл больше 5 МБ — это не похоже на плейлист'); return; }
+      ta.value = await f.text();
+      if (!name.value) name.value = f.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_]+/g, ' ').slice(0, 60);
+      toast('Файл «' + f.name + '» загружен');
+    });
+    const run = async (btn) => {
+      s.text = ta.value; s.name = name.value.trim();
+      const pl = parseList(ta.value);
+      if (!pl.items.length) { toast('Не нашёл ни одной строки с треком'); return; }
+      if (!C.full) { toast('Каталог ещё загружается — попробуйте через минуту'); return; }
+      btn.disabled = true;
+      const t0 = performance.now();
+      const own = ownerNow();
+      const res = await matchAll(pl.items, C.artists.values(), { search: (q) => searchLocal(q).tracks, pref: own ? (t) => t.src === 'g' : null },
+        (i, n) => { prog.textContent = 'Ищу в каталоге: ' + i + ' из ' + n; });
+      const found = res.filter((x) => x.t).length;
+      log('перенос плейлиста: строк ' + pl.items.length + (pl.csv ? ' (CSV)' : '') + ', найдено ' + found + ', не нашлось ' + (res.length - found) + (pl.cut ? ', отброшено сверх ' + IMPORT_MAX + ': ' + pl.cut : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+      s.res = res; s.cut = pl.cut;
+      render();
+    };
+    const btn = h('button', { class: 'btn pri', onclick: () => run(btn) }, 'Найти в каталоге');
+    return h('div', { class: 'view' }, header('Перенести плейлист', 'из другого сервиса'),
+      h('div', { class: 'sub imp-hint' }, 'Вставьте список — по строке на трек: «Исполнитель — Название». Подойдёт и файл: CSV от сервисов переноса (TuneMyMusic, Soundiiz — умеют выгружать плейлисты Яндекс Музыки; Exportify — Spotify), M3U или текстовый.'),
+      ta, name,
+      h('div', { class: 'pbtns' }, btn, h('button', { class: 'btn', onclick: () => file.click() }, 'Открыть файл'), file),
+      prog);
+  },
+
   salbums() {
     const als = savedAlbums();
     if (!als.length) return h('div', { class: 'view' }, header('Любимые альбомы'), h('div', { class: 'empty' }, 'Здесь пусто. Откройте альбом и нажмите «♥ В любимое» — он появится здесь и попадёт в «Мою волну».'));
