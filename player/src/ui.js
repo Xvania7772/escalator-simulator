@@ -3,7 +3,7 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
+import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -305,7 +305,7 @@ function playButtons(desc, list) {
 }
 
 function trackRow(t, desc, { num, onMore, grip } = {}) {
-  const sub = [t.a];
+  const sub = [artName(t)];
   if (t.al && desc.type !== 'album') sub.push(t.al.title);
   return h('div', { class: isGone(t.key) ? 'row gone' : 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
@@ -345,7 +345,7 @@ function feedTile(x, list) {
   if (x.al) return h('div', { class: 'tile', onclick: () => go('album', { key: x.al.key }) }, cover(x.al, 'big'),
     h('div', { class: 'tt' }, mark, x.al.title), h('div', { class: 'ts' }, [x.al.artist, x.al.year].filter(Boolean).join(' · ')));
   return h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Подписки', list }, x.t) }, cover(x.t, 'big'),
-    h('div', { class: 'tt' }, mark, x.t.t), h('div', { class: 'ts' }, x.t.a));
+    h('div', { class: 'tt' }, mark, x.t.t), h('div', { class: 'ts' }, artName(x.t)));
 }
 function followBtn(a) {
   const b = h('button', { class: 'btn' });
@@ -565,7 +565,7 @@ const VIEWS = {
       statsCard(),
       fresh.length ? section('Новое в канале', hscroll(fresh.map(albumTile))) : null,
       forgot.length >= 10 ? section('Давно не слушали', hscroll([mixTile({ desc: { type: 'forgot', title: 'Давно не слушали' }, title: 'Давно не слушали', sub: plural(forgot.length, 'трек', 'трека', 'треков'), coverOf: forgot[0] })])) : null,
-      rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a))))) : null,
+      rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t)))))) : null,
       lib.playlists.length ? section('Мои плейлисты', hscroll(lib.playlists.map((p) => h('div', { class: 'tile', onclick: () => go('coll', { type: 'playlist', id: p.id, title: p.name }) }, plCover(p, 'big'), h('div', { class: 'tt' }, p.name), h('div', { class: 'ts' }, plural(p.tracks.length, 'трек', 'трека', 'треков')))))) : null,
       myArtists.length ? section('Ваши артисты', hscroll(myArtists.map(artistTile))) : null,
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
@@ -783,7 +783,7 @@ const VIEWS = {
       h('div', { class: 'mid', onclick: () => a && go('artist', { an: x.an }) }, h('div', { class: 'tt' }, x.name), h('div', { class: 'ts' }, 'артист')),
       h('button', { class: 'btn', onclick: back(() => unbanArtist(x.an), x.name + ' — снова в миксах') }, 'Вернуть')); };
     const trow = (k) => { const t = trackByKey(k); return h('div', { class: 'row' }, cover(t, 'sm'),
-      h('div', { class: 'mid' }, h('div', { class: 'tt' }, t ? t.t : 'нет в каталоге'), h('div', { class: 'ts' }, t ? t.a : '')),
+      h('div', { class: 'mid' }, h('div', { class: 'tt' }, t ? t.t : 'нет в каталоге'), h('div', { class: 'ts' }, t ? artName(t) : '')),
       h('button', { class: 'btn', onclick: back(() => unbanTrack(k), 'Трек вернулся в миксы') }, 'Вернуть')); };
     return h('div', { class: 'view' }, header('Не нравится', 'не попадает в «Мою волну», миксы и радио'),
       arts.length ? section('Артисты', h('div', { class: 'list' }, arts.map(arow))) : null,
@@ -1286,7 +1286,7 @@ function recentSearches() {
     const del = ibtn('x', (e) => { e.stopPropagation(); haptic('light'); x(); }, 'more', 20, 'Убрать');
     if (k === 'a') { const a = artistByKey(id); if (a) items.push(h('div', { class: 'row', onclick: () => { rsAdd(k, id); go('artist', { an: id }); } }, cover(a.albums[0] || a.tracks.find(hasCover) || null, 'sm round', a.name), h('div', { class: 'mid' }, h('div', { class: 'tt' }, a.name), h('div', { class: 'ts' }, 'Артист')), del)); }
     else if (k === 'al') { const a = C.albums.get(id); if (a) items.push(h('div', { class: 'row', onclick: () => { rsAdd(k, id); go('album', { key: id }); } }, cover(a, 'sm'), h('div', { class: 'mid' }, h('div', { class: 'tt' }, a.title), h('div', { class: 'ts' }, ['Альбом', a.artist].filter(Boolean).join(' · '))), del)); }
-    else if (k === 't') { const t = trackByKey(id); if (t) items.push(h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); rsAdd(k, id); playContext({ type: 'list', title: t.t, list: [t] }, t); } }, cover(t, 'sm'), h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, 'Трек · ' + t.a)), del)); }
+    else if (k === 't') { const t = trackByKey(id); if (t) items.push(h('div', { class: 'row', 'data-k': t.key, onclick: () => { haptic('light'); rsAdd(k, id); playContext({ type: 'list', title: t.t, list: [t] }, t); } }, cover(t, 'sm'), h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, 'Трек · ' + artName(t))), del)); }
   }
   if (!items.length) return null;
   const head = h('div', { class: 'h2row' }, h('h2', null, 'Недавние поиски'), h('span', { class: 'more-link', onclick: () => { store.setJson(ukey('rsearch'), []); rsAll = false; runSearch(); } }, 'Очистить'));
@@ -1403,7 +1403,7 @@ function trackMenu(t, desc, playlist) {
     [isLiked(t) ? 'Убрать из любимого' : '♥ В любимое', () => toggleLike(t)],
     ['В плейлист…', () => choosePlaylist(t)],
     ['⬇️ Скачать файлом', () => sendFile(t)],
-    ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + t.a)],
+    ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + artName(t))],
     ...banItems(t),
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
     ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
@@ -1686,7 +1686,7 @@ function renderMini() {
     applyTint(t);
     fill(el,
       h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
-        h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
+        h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t))),
         h('button', { class: 'ib', id: 'miniPlay', onclick: (e) => { e.stopPropagation(); toggle(); } }),
         ibtn('next', (e) => { e.stopPropagation(); next(); }, '', 26, 'Следующий'),
         canVolume() ? volBox('mini-vol') : null),
@@ -1776,9 +1776,9 @@ function renderFull(force) {
         ibtn('list', () => { pane = pane === 'q' ? '' : 'q'; renderFull(true); }, pane === 'q' ? 'acc' : '', 26, 'Очередь')),
       pane === 'q' ? queueView() : pane === 'ly' ? lyricsView(t) : cover(t, 'fp-cov'),
       h('div', { class: 'fp-meta' },
-        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, t.a + (t.al ? ' · ' + t.al.title : ''))),
+        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, artName(t) + (t.al ? ' · ' + t.al.title : ''))),
         ibtn('ban', () => { if (isBannedTrack(t.key)) { unbanTrack(t.key); toast('Трек вернулся в миксы'); renderFull(true); } else sheet(t, banItems(t)); }, 'fp-sh' + (isBanned(t) ? ' acc' : ''), 24, 'Не нравится'),
-        ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + t.a), 'fp-sh', 24, 'Поделиться'),
+        ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + artName(t)), 'fp-sh', 24, 'Поделиться'),
         h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
       h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
         h('div', { class: 'fp-times' }, h('span', { id: 'tCur' }, '0:00'), h('span', { id: 'tDur' }, fmtDur(t.d)))),
@@ -1876,7 +1876,7 @@ function lyrTick(force) {
 }
 function trackRowQ(t, i, isNow) {
   return h('div', { class: 'row' + (isNow ? ' on' : ''), onclick: () => { if (!isNow) playAt(i); } }, cover(t, 'sm'),
-    h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, t.a)),
+    h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t))),
     isNow ? null : ibtn('x', (e) => { e.stopPropagation(); removeFromQueue(i); renderFull(true); }, 'more', 20, 'Убрать'),
     isNow ? null : gripEl());
 }

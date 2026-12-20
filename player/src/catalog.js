@@ -145,12 +145,17 @@ function amGet(src, id) {
   while (lo <= hi) { const mid = (lo + hi) >> 1, v = x.ids[mid]; if (v === id) return x.k[mid]; if (v < id) lo = mid + 1; else hi = mid - 1; }
   return 0;
 }
+// Версия 2 добавляет: порядок треков (альбомы, где он по MusicBrainz не такой, как посты: {s, o: [[id обложки, [id трека − id обложки…]]]})
+// и написания имён артистов ({names: […]}) — применяются, только если имя совпадает с артистом каталога без учёта регистра/знаков
 export function amParse(text) {
   const out = {};
   const lines = text.split('\n');
   for (let i = 1; i < lines.length; i++) {
     if (!lines[i]) continue;
-    const { s, d, k } = JSON.parse(lines[i]);
+    const L = JSON.parse(lines[i]);
+    if (L.names) { out.names = L.names; continue; }
+    if (L.o) { const m = new Map(); for (const [pid, offs] of L.o) m.set(pid, offs); (out.ord || (out.ord = {}))[L.s] = m; continue; }
+    const { s, d, k } = L;
     const ids = new Int32Array(d.length);
     let v = 0;
     for (let j = 0; j < d.length; j++) ids[j] = v += d[j];
@@ -165,8 +170,13 @@ async function loadAM() {
   catch (e) { log('альбомы MusicBrainz: ' + e.message); }
 }
 // true — пришёл новый файл (каталог надо пересобрать)
+// порядок треков альбома по MusicBrainz: id поста трека → место (или null)
+function amOrd(src, pid) {
+  const o = AM && AM.ord && AM.ord[src] && AM.ord[src].get(pid);
+  return o ? new Map(o.map((off, i) => [pid + off, i])) : null;
+}
 async function syncAM(files) {
-  const f = files.filter((x) => x.kind === 'mb' && x.v === 1).sort((a, b) => b.id - a.id)[0];
+  const f = files.filter((x) => x.kind === 'mb' && (x.v === 1 || x.v === 2)).sort((a, b) => b.id - a.id)[0];
   if (!f || f.id === amId || !B.catalogDownload) return false;
   try {
     const bytes = await B.catalogDownload(f.id, () => {});
@@ -658,6 +668,13 @@ const FEAT_T = /[([]\s*(?:feat\.?|ft\.?|featuring|при уч\.|при учас�
 const NOT_ARTIST = /^(va|v a|various|various artists|сборник|разные|разные исполнители|unknown|unknown artist|неизвестен|неизвестный исполнитель|артист|исполнитель)$/;
 const cleanName = (n) => n.trim().replace(/[\s.,;:]+$/, '').replace(/^[\s.,;:]+/, '');
 export const artistByKey = (k) => C.artists.get(k) || C.artists.get(C.alias.get(k)) || null;
+// Исполнитель трека для показа: одно написание на весь каталог («Король И Шут» в посте → «Король и Шут», как у артиста).
+// Только если отличается регистром/знаками; «A feat. B» и псевдонимы — как в посте
+export function artName(t) {
+  if (!t || !t.ars || t.ars.length !== 1) return t ? t.a : '';
+  const ar = artistByKey(t.pa);
+  return ar && ar.name !== t.a && foldArt(ar.name) === foldArt(t.a) ? ar.name : t.a;
+}
 function parseCaption(src, cap) {
   const lines = cap.split('\n').map((s) => s.trim()).filter(Boolean);
   const genres = [...cap.matchAll(/#([\p{L}\p{N}_]+)/gu)].map((m) => m[1].replace(/_/g, ' '));
@@ -778,7 +795,7 @@ if (mch) mch.port1.onmessage = () => { const f = yWait.shift(); if (f) f(); };
 const yieldNow = () => new Promise((r) => { if (mch) { yWait.push(r); mch.port2.postMessage(0); } else setTimeout(r, 0); });
 // трек целиком скачивается в память (и ещё раз копируется в Blob): больше этого iPhone выгружает плеер
 export const MAX_TRACK_BYTES = 400 * 1048576;
-let lastBig = -1;
+let lastBig = -1, lastOrd = -1;
 async function rebuildOnce(background) {
   lastRebuild = Date.now();
   dirty = false; staleBuild = false; // данные, пришедшие во время сборки, снова поставят dirty
@@ -845,6 +862,7 @@ async function rebuildOnce(background) {
         al = albums.get(key);
         if (!al) {
           al = albumBase(src, p, p._pc2 || (p._pc2 = parseCaption(src, p.cap)));
+          al.om = amOrd(src, p.id); al.po = al.om ? [] : null; // порядок по MusicBrainz — см. ниже
           albums.set(key, al);
         }
         // в канале после обложки могут идти чужие треки: оставляем в альбоме только треки его артиста.
@@ -865,7 +883,7 @@ async function rebuildOnce(background) {
       // удалённый пост в каталог не берём, но его место в альбоме держим: та же песня из другого поста
       // (или другого источника) встанет туда после всех источников — альбом не теряет песню
       if (gone.size && gone.has(r.id)) {
-        if (al) { ghosts.push([al, al.tracks.length, t]); al.tracks.push(null); al.ix.push(-1); }
+        if (al) { ghosts.push([al, al.tracks.length, t]); al.tracks.push(null); al.ix.push(-1); if (al.om) al.po.push(al.om.has(r.id) ? al.om.get(r.id) : -1); }
         continue;
       }
       let pi = findDup(t, al);
@@ -891,6 +909,7 @@ async function rebuildOnce(background) {
       if (al && !al.ix.includes(pi)) {
         if (!own && !alArr[pi]) alArr[pi] = al;
         al.tracks.push(own ? t : prim); al.ix.push(pi);
+        if (al.om) al.po.push(al.om.has(r.id) ? al.om.get(r.id) : -1);
       }
     }
   }
@@ -905,9 +924,25 @@ async function rebuildOnce(background) {
     for (const al of hit) {
       const k = [];
       al.tracks.forEach((t, i) => { if (t) k.push(i); });
-      if (k.length !== al.tracks.length) { al.ix = k.map((i) => al.ix[i]); al.tracks = k.map((i) => al.tracks[i]); }
+      if (k.length !== al.tracks.length) { al.ix = k.map((i) => al.ix[i]); al.tracks = k.map((i) => al.tracks[i]); if (al.po) al.po = k.map((i) => al.po[i]); }
     }
   }
+  // Порядок треков по MusicBrainz (файл mb от ПК): посты альбома выложены не по порядку — треки, у которых место
+  // известно, переставляются между собой на своих же местах; остальные остаются где были
+  let nOrd = 0;
+  for (const al of albums.values()) {
+    if (!al.om) continue;
+    const slots = [];
+    al.po.forEach((v, i) => { if (v >= 0) slots.push(i); });
+    const want = slots.slice().sort((a, b) => al.po[a] - al.po[b]);
+    if (want.some((v, j) => v !== slots[j])) {
+      const tr = want.map((i) => al.tracks[i]), ix = want.map((i) => al.ix[i]);
+      slots.forEach((i, j) => { al.tracks[i] = tr[j]; al.ix[i] = ix[j]; });
+      nOrd++;
+    }
+    al.om = null; al.po = null;
+  }
+  if (nOrd !== lastOrd) { lastOrd = nOrd; if (nOrd) log('порядок треков по MusicBrainz: исправлен в ' + nOrd + ' альбомах'); }
   mark('треки');
   if (nBig !== lastBig) { lastBig = nBig; if (nBig) log('скрыто огромных файлов (больше ' + (MAX_TRACK_BYTES / 1048576) + ' МБ): ' + nBig); }
   // Альбом канала без артиста в подписи забирал всё подряд до следующей обложки (Noisia в «#TrashMetal»):
@@ -1031,6 +1066,14 @@ async function rebuildOnce(background) {
     const best = [...f.entries()].sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1])[0];
     if (best) artists.get(k).name = best[0];
   }
+  // написание из MusicBrainz важнее — если это тот же артист (тот же ключ)
+  if (AM && AM.names) {
+    for (const nm of AM.names) {
+      if ((++nOps & 255) === 0) await pause();
+      const k = canon(norm(nm)), ar = artists.get(k);
+      if (ar && foldArt(ar.name) === foldArt(nm)) ar.name = nm;
+    }
+  }
   // альбом → артист: по подписи альбома, если такого нет — по первому треку
   const keyOfName = (name) => { const n = partsOf(splitArtists(name)[0])[0] || ''; return canon(norm(n)); };
   // первый исполнитель трека в этой сборке (на сами треки ещё не записан)
@@ -1044,6 +1087,8 @@ async function rebuildOnce(background) {
     al.ark = k;
     const ar = artists.get(k);
     if (ar && !ar.albums.includes(al)) ar.albums.push(al);
+    // подпись «Король И Шут» → как у артиста («Король и Шут»), если отличается только регистром/знаками
+    if (ar && al.artist && ar.name !== al.artist && foldArt(ar.name) === foldArt(al.artist)) al.artist = ar.name;
   }
   // «основные» артисты — есть сольные треки, альбом или хотя бы 3 трека; остальные — гости фитов
   for (const ar of artists.values()) {

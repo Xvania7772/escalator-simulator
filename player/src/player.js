@@ -1,5 +1,5 @@
 import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './util.js';
-import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, altCopy, goneNoted } from './catalog.js';
+import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, artName, altCopy, goneNoted } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo, waveMode } from './mixes.js';
@@ -1242,7 +1242,7 @@ function pushMeta() {
 }
 function setMeta(t, note) {
   if (!('mediaSession' in navigator) || !t) return;
-  const md = { title: t.t, artist: note ? note + ' ' + (t.a || '') : t.a, album: t.al ? t.al.title : '' };
+  const md = { title: t.t, artist: note ? note + ' ' + (artName(t) || '') : artName(t), album: t.al ? t.al.title : '' };
   const keep = meta && meta.t === t && meta.art;
   meta = { t, md, art: keep ? meta.art : null, line: '', lines: meta && meta.t === t ? meta.lines : null };
   pushMeta();
