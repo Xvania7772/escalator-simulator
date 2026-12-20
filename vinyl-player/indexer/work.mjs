@@ -88,7 +88,8 @@ async function join(tw, wk, ch, t, me, chans) {
   for (let a = 1; a <= 2; a++) {
     let link = null;
     try {
-      const inv = await tw.invoke(new Api.messages.ExportChatInvite({ peer: ch, usageLimit: 1, title: WORK_DEVICE }));
+      // вторая попытка — ссылка без ограничения числа вступлений (одноразовая бывает «истёкшей» сразу); отзывается ниже
+      const inv = await tw.invoke(new Api.messages.ExportChatInvite(a === 1 ? { peer: ch, usageLimit: 1, title: WORK_DEVICE } : { peer: ch, title: WORK_DEVICE }));
       link = inv.link;
       await wk.invoke(new Api.messages.ImportChatInvite({ hash: link.split('/').pop().replace(/^\+/, '') }));
       say(t + ': второй аккаунт вступил');
@@ -126,7 +127,12 @@ export async function link() {
     const chans = {};
     for await (const d of tw.iterDialogs({})) if (d.isChannel && CHANNELS.includes(d.title) && !chans[d.title]) chans[d.title] = d.entity;
     let bad = 0;
-    for (const t of CHANNELS) {
+    // Не вышло по ссылке — твинк добавляет второй аккаунт сам, найдя его в другом своём канале. Поэтому неудачные
+    // каналы — ещё раз в конце: к тому времени второй аккаунт уже в остальных («Vinyl · архивы» шёл первым, и найти
+    // его было ещё негде — INVITE_HASH_EXPIRED и стоп, хотя каталог и копия потом привязались)
+    const order = [...CHANNELS], tried = new Set();
+    for (let k = 0; k < order.length; k++) {
+      const t = order[k];
       const ch = chans[t];
       if (!ch) { say(t + ': у твинка такого канала нет — пропускаю'); continue; }
       try {
@@ -139,7 +145,10 @@ export async function link() {
             adminRights: new Api.ChatAdminRights({ postMessages: true, editMessages: true, deleteMessages: true, inviteUsers: true }) }));
           say(t + ': второй аккаунт — админ');
         } catch (e) { if (!/NOT_MODIFIED/.test(errOf(e))) throw e; say(t + ': уже админ'); }
-      } catch (e) { bad++; say(t + ': НЕ ВЫШЛО — ' + errOf(e)); }
+      } catch (e) {
+        if (!tried.has(t)) { tried.add(t); order.push(t); say(t + ': пока не вышло (' + errOf(e) + ') — попробую ещё раз после остальных'); }
+        else { bad++; say(t + ': НЕ ВЫШЛО — ' + errOf(e)); }
+      }
     }
     // каналы-источники (открытые) и чат обсуждений clubfanlossless
     for (const name of [...new Set(SOURCES.filter((s) => s.channel).map((s) => s.channel))]) {
