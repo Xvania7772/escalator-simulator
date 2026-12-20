@@ -19,11 +19,13 @@ const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архив�
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
 const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
 const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК выключено: меньше места)
-// кусков по 1 МБ в полёте при скачивании — на одно соединение. 12 вместо 6 не дало ничего (20.12: ~4,7 МБ/с и так и так) —
-// упор не в число кусков. Проверяем, не в одно ли соединение: ARCH_DL_CONN соединений того же бота качают один файл
-// вместе (общая очередь кусков). Замер при старте сравнивает 1 и все; прибавки нет — качаем одним. ARCH_DL_CONN=1 — как было
+// кусков по 1 МБ в полёте при скачивании — на одно соединение. 12 вместо 6 не дало ничего (20.12: ~4,7 МБ/с и так и так):
+// Telegram ограничивает соединение (замер 20.12: одно 5,7 МБ/с, два 11,4). Поэтому качают ARCH_DL_CONN−1 отдельных
+// соединений того же бота (общая очередь кусков), а основное — только заливка: когда скачивание шло и по нему,
+// заливка упала с 8–15 до ~4 МБ/с. Замер при старте сравнивает основное и отдельные; прибавки нет — качает основное.
+// ARCH_DL_CONN=1 — как было (всё по одному соединению)
 const DL_PAR = Math.max(1, parseInt(process.env.ARCH_DL_PAR || '6', 10));
-const DL_CONN = Math.max(1, Math.min(4, parseInt(process.env.ARCH_DL_CONN || '2', 10)));
+const DL_CONN = Math.max(1, Math.min(5, parseInt(process.env.ARCH_DL_CONN || '3', 10)));
 const KEEP = parseFloat(process.env.ARCH_KEEP_GB || '0') * 1073741824; // столько места на диске не трогать
 const PAUSE_FILE = process.env.ARCH_PAUSE_FILE || ''; // появился файл — дозаливаем текущий архив и выходим
 const TITLE = 'Vinyl · архивы';
@@ -69,7 +71,7 @@ for (let k = 1; k < DL_CONN; k++) {
   try { await Promise.race([c.start({ botAuthToken: process.env.ARCH_BOT }), sleep(60000).then(() => { throw new Error('TIMEOUT'); })]); botsX.push(c); }
   catch (e) { say('доп. соединение бота не открылось (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-z_ :0-9]/g, '').slice(0, 40) + ') — качаю одним'); try { await c.disconnect(); } catch (e2) {} break; }
 }
-const dlBots = () => [bot, ...botsX];
+const dlBots = () => (botsX.length ? botsX : [bot]);
 
 // ---------- канал ----------
 let chan = null;
@@ -591,14 +593,14 @@ async function speedTest(x) {
       const f = await forwardForBot(x.m);
       try {
         viaBot = await speedOf(bot, f.doc, 20);
-        // все соединения бота вместе: прибавки меньше 25% — лишние закрываем (упор не в соединение, а в бота)
+        // отдельные соединения для скачивания: прибавки меньше 25% к основному — закрываем (упор не в соединение, а в бота)
         if (botsX.length && viaBot) { multi = await speedOf(dlBots(), f.doc, 20); if (multi < viaBot * 1.25) { const x2 = botsX; botsX = []; for (const c of x2) c.disconnect().catch(() => {}); } }
       } finally { await dropFwd(f.id); }
     }
     catch (e) { why = ' (' + String(e.errorMessage || e.message || '').replace(/[^A-Za-zА-Яа-яё_ :0-9]/g, '').slice(0, 60) + ')'; }
     VIA_BOT = Math.max(viaBot, multi) > acc * 1.3;
     say('замер скорости: аккаунт ' + acc.toFixed(1) + ' МБ/с, бот ' + (viaBot ? viaBot.toFixed(1) + ' МБ/с' : 'не вышло' + why) +
-      (multi ? ', бот в ' + DL_CONN + ' соединения ' + multi.toFixed(1) + ' МБ/с (' + (botsX.length ? 'качаю так' : 'прибавки нет — качаю одним') + ')' : '') +
+      (multi ? ', бот в ' + (DL_CONN - 1) + ' отдельных соединениях ' + multi.toFixed(1) + ' МБ/с (' + (botsX.length ? 'качаю ими, основное — заливке' : 'прибавки нет — качаю основным') + ')' : '') +
       ' → качаю ' + (VIA_BOT ? 'ботом' : 'аккаунтом') + '; CDN для архивов чата: ' + cdn);
   } catch (e) { say('замер скорости не удался — качаю аккаунтом'); }
 }
