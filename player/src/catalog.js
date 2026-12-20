@@ -242,8 +242,8 @@ async function parseIndex(blob, src, name) {
 // ---------- быстрый формат файла каталога (fmt 3) ----------
 // Файл от индексатора — gzip со строками JSON: на iPhone ~2 с на 680 тыс. треков (распаковка, текст, JSON, объекты).
 // Телефон один раз (когда без дела) перекладывает его в столбцы: числа — типизированные массивы, строки — одна
-// строка через \0, исполнитель — номер в списке (их в ~10–35 раз меньше, чем треков). Сжато — ~8 МБ вместо ~14.
-// Хранится в той же записи kv `cidx:<имя>`: {fmt: 3, head, lens, nA, nP, blob}. Читается в ~2,4 раза быстрее.
+// строка через \0, исполнитель — номер в списке (их в ~10–35 раз меньше, чем треков). Сжато на тестовом каталоге ~8 МБ вместо ~14 (на настоящем вышло 15,5 МБ — смотрим, из чего).
+// Хранится в той же записи kv `cidx:<имя>`: {fmt: 3, head, lens, nA, nP, blob}. На компьютере читается в ~2 раза быстрее, на iPhone 1,9–2,3 → 1,7 с.
 const FAST_V = 3;
 const fastQ = [];
 let fastT = null;
@@ -283,18 +283,22 @@ async function fastSave({ name, id, cols: c, head }) {
   const lens = arrs.map((a) => a.byteLength);
   const blob = await new Response(new Blob([...arrs, str]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
   if (!cidx || !cidx[name] || cidx[name].id !== id) return; // пока писали, пришёл новый файл
+  let was = 0; try { const o = await db.get('kv', 'cidx:' + name); was = (o && o.blob && o.blob.size) || 0; } catch (e) {}
   await db.put('kv', 'cidx:' + name, { fmt: FAST_V, head: JSON.stringify(head), lens, nA: n, nP: c.pIds.length, blob });
-  log('каталог: ' + name + ' переложен в быстрый формат (' + (blob.size / 1048576).toFixed(1) + ' МБ)');
+  const mb = (v) => (v / 1048576).toFixed(1);
+  log('каталог: ' + name + ' переложен в быстрый формат (' + mb(blob.size) + ' МБ' + (was ? ', было ' + mb(was) : '') + ')');
 }
 async function parseFast(x, src) {
   const t0 = performance.now();
   const buf = await new Response(x.blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const t1 = performance.now();
   const L = x.lens; let o = 0;
   const take = (Cl, i) => { const a = new Cl(buf, o, L[i] / Cl.BYTES_PER_ELEMENT); o += L[i]; return a; };
   const S = take(Float64Array, 0), I = take(Int32Array, 1), AI2 = take(Int32Array, 2), D = take(Int32Array, 3), DT = take(Int32Array, 4), TI = take(Int32Array, 5), PI = take(Int32Array, 6), TH = take(Uint8Array, 7);
   const [sa, stt, stn, sp] = new TextDecoder().decode(new Uint8Array(buf, o)).split('\u0001');
   const ARTS = x.nA ? sa.split('\0') : [], TT = x.nA ? stt.split('\0') : [], TN = TI.length ? stn.split('\0') : [], PC = x.nP ? sp.split('\0') : [];
   const head = JSON.parse(x.head);
+  const t2 = performance.now(); let tw = 0;
   const A = raw[src].audio, P = raw[src].photo;
   let nA = 0, nP = 0, nG = 0;
   if (Array.isArray(head.G)) for (const id of head.G) { if (A.delete(id)) nG++; if (P.delete(id)) nG++; }
@@ -316,10 +320,11 @@ async function parseFast(x, src) {
     A.set(id, { id, a: ai.a, t: TT[i], d: D[i], s: S[i], tp: 0, th: !!TH[i], dt: DT[i],
       key: src + id, src, tn, _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
     nA++;
-    if ((i & 32767) === 32767) await yieldNow();
+    if ((i & 32767) === 32767) { const w = performance.now(); await yieldNow(); tw += performance.now() - w; }
   }
   if (nA) dirty = true;
-  log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (быстрый формат)');
+  const t3 = performance.now(), sec = (v) => (v / 1000).toFixed(2), mb = (v) => (v / 1048576).toFixed(1);
+  log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((t3 - t0) / 1000).toFixed(1) + ' с (быстрый формат' + (nA > 50000 ? ': распаковка ' + sec(t1 - t0) + ', текст ' + sec(t2 - t1) + ', треки ' + sec(t3 - t2 - tw) + ', паузы ' + sec(tw) + ' с; файл ' + mb(x.blob.size) + ' МБ, без сжатия ' + mb(buf.byteLength) + ': числа ' + mb(o) + ', исполнители ' + mb(sa.length) + ', названия ' + mb(stt.length) + ', tn ' + mb(stn.length) + ', подписи ' + mb(sp.length) + ' М символов' : '') + ')');
   return head;
 }
 // ---------- снимок для быстрого старта ----------
