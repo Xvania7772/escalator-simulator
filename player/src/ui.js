@@ -15,7 +15,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
-import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet } from './player.js';
+import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -978,6 +978,7 @@ const VIEWS = {
       h('div', { class: 'pbtns' },
         own ? h('button', { class: 'btn pri', onclick: () => familyLogs() }, 'Логи семьи') : null,
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(logText()); toast('Лог скопирован'); } catch (e) { toast('Не удалось скопировать'); } } }, 'Копировать лог'),
+        h('button', { class: 'btn', onclick: () => { try { waveProbe(); toast('Проба волны — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Проба волны'),
         h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget, false) }, 'Проверить скорость'),
         h('button', { class: 'btn', onclick: (e) => speedCheck(e.currentTarget, true) }, 'Проверить экономный режим'),
         own ? h('button', { class: 'btn', onclick: () => { try { artistReport(); toast('Отчёт об артистах — в логе'); } catch (e) { toast('Ошибка: ' + e.message); } } }, 'Отчёт об артистах') : null,

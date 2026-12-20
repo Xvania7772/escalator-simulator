@@ -2,7 +2,7 @@ import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './ut
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, altCopy, goneNoted } from './catalog.js';
 import { lib, isBanned } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
-import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo } from './mixes.js';
+import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo, waveMode } from './mixes.js';
 import * as off from './offline.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
@@ -184,6 +184,35 @@ function pickParts(parts) {
   for (const x of order) { const t = pick(x.list, { K }); if (t) { pickedPart = x.id; return t; } }
   return null;
 }
+// «Проба волны» (Настройки → Лог): какие 30 треков волна поставила бы сейчас, из какой части и почему.
+// Ничего не играет и очередь не трогает: выбор идёт на копии очереди, потом всё возвращается как было
+const PROBE_PART = { lib: 'группа', liked: '♥', fol: 'подписки', near: 'похожее', disc: 'новое', mine: 'своё', family: 'семья' };
+export function waveProbe(n = 30) {
+  const r = resolveMix({ type: 'wave' });
+  if (!r || !r.list.length) { log('проба волны: волна пустая (каталог ещё не готов?)'); return; }
+  const save = { q: P.queue, qi: P.qi, ctx: P.ctx };
+  const lines = [];
+  try {
+    P.queue = P.queue.slice(0, P.qi + 1); P.qi = P.queue.length - 1;
+    P.ctx = { type: 'wave', list: r.list, parts: r.parts, hits: r.hits };
+    for (let i = 0; i < n; i++) {
+      pickedPart = undefined;
+      const t = pickParts(r.parts);
+      if (!t) break;
+      P.queue.push({ t, manual: false });
+      const why = [];
+      if (r.hits && r.hits.has(t.key)) why.push('хит по Deezer');
+      if (isLiked(t)) why.push('♥');
+      const af = affinity(t.pa); if (af !== 1) why.push('вкус ×' + af.toFixed(1));
+      const sw = sessW(t.pa); if (sw !== 1) why.push('сейчас ×' + sw.toFixed(1));
+      if (plays[t.key]) why.push('дослушан ' + plays[t.key]); else why.push('ещё не дослушивали');
+      if (skips[t.key]) why.push('пропущен ' + skips[t.key]);
+      lines.push((i + 1) + '. ' + (PROBE_PART[pickedPart] || pickedPart || '?') + ' · ' + (t.a || t.pa) + ' — ' + t.t + (t.al && t.al.title ? ' [' + t.al.title + (t.al.year ? ', ' + t.al.year : '') + ']' : '') + ' · ' + why.join(', '));
+    }
+  } finally { P.queue = save.q; P.qi = save.qi; P.ctx = save.ctx; }
+  log('проба волны (' + waveModeName() + '): ' + partsInfo(r.parts) + '\n' + lines.join('\n'));
+}
+const waveModeName = () => ({ fam: 'больше знакомого', new: 'больше нового' })[waveMode()] || 'баланс';
 // из какой части волны взят трек — чтобы потом засчитать части «дослушали / пропустили» (stats.js: wstat)
 let pickedPart;
 const partOf = () => (P.ctx && P.ctx.type === 'wave' ? pickedPart : undefined);
@@ -1384,4 +1413,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, P, playContext, playAt, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, waveProbe, P, playContext, playAt, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });
