@@ -373,6 +373,10 @@ function entry(t, isCurrent, noLevel) {
   const levelling = levelOn() && !noLevel;
   if (isCurrent && store.get('quick') !== '0' && !canStream() && !levelling) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false, last: null, sink: null };
+  // эту песню ждут прямо сейчас: текущая — или та, на которую переключили с экрана блокировки и ждём (pend, см. go).
+  // Раньше ждущая pend считалась запасом: качалась «экономно» (~384 КБ/с), а если текущая ещё докачивалась
+  // (играла потоком), вставала в очередь за ней — а та на паузе: переключение не происходило до конца песни (20.12)
+  const wanted = () => (pend ? pend.t === t : current() === t && !ent.patient);
   // скачанное подряд начало — для потокового воспроизведения (и тем, кто подключится позже).
   // С выравниванием громкости поток получает уже исправленные байты из фонового потока.
   const toSink = (b, end, fin) => { ent.last = [b, end, fin]; if (ent.sink) ent.sink(b, end, fin); };
@@ -418,9 +422,10 @@ function entry(t, isCurrent, noLevel) {
       const TICK = {};
       let all = 0, mine = 0, out = TICK;
       // экран заблокирован: без звука iOS усыпляет плеер — ждём не больше секунды
-      while (out === TICK && all < 60 && mine < (document.hidden ? 1 : LEVEL_WAIT)) {
+      // ждут переключения с экрана блокировки (pend) — текущая песня звучит, тишины нет: можно подождать как на виду
+      while (out === TICK && all < 60 && mine < (document.hidden && !(pend && pend.t === t) ? 1 : LEVEL_WAIT)) {
         out = await Promise.race([lv.done, sleep(1000).then(() => TICK)]);
-        all++; if (current() === t && !ent.patient) { mine++; if (lv.hurry) lv.hurry(); } // patient — трек готовят заранее, его ещё никто не ждёт
+        all++; if (wanted()) { mine++; if (lv.hurry) lv.hurry(); } // patient — трек готовят заранее, его ещё никто не ждёт
       }
       // на диск вместо исходного — только точно выровненный (по началу — следующий раз выровняется заново)
       if (out && out !== TICK) return diskUrl(t, out, lv.exact ? saved : null);
@@ -438,21 +443,21 @@ function entry(t, isCurrent, noLevel) {
     const t0 = performance.now();
     // текущий трек — во много потоков, предзагрузка — скромнее, чтобы не мешать
     const threads = isCurrent ? parseInt(store.get('threads') || '12', 10) : 6;
-    ctl.isNow = () => current() === t && !ent.patient && !ent.done; // эту песню ждут — у неё приоритет в загрузках
+    ctl.isNow = () => wanted() && !ent.done; // эту песню ждут — у неё приоритет в загрузках
     // экономная загрузка (dlsched.js): ровным темпом качается всё, что не ждут прямо сейчас, — запас следующих,
     // трек с прошлого раза и конец текущего, когда скачано больше чем на PACE_AHEAD с вперёд от того, что звучит.
     // Перемотали дальше скачанного, переключили на этот трек — снова на полной скорости
     ctl.dur = t.d || 0;
     ctl.pace = (have, size) => {
       if (store.get('pace') === '0') return false;
-      if (current() !== t || ent.patient) return true;
+      if (!wanted()) return true;
       // текущий — только если он уже играет потоком: без потока плеер ждёт весь файл, и его надо качать быстро
       if (!curStream || curStream.ent !== ent) return false;
       const d = t.d || audio.duration;
       if (!d || !size || !isFinite(d)) return false;
       return (have / size) * d - posNow() > PACE_AHEAD;
     };
-    ctl.paceLog = (kbs, mb) => log('«' + t.t + '»: дальше качаю экономно, ~' + kbs + ' КБ/с (скачано ' + mb + ' МБ' + (current() === t && !ent.patient ? ', запас больше ' + PACE_AHEAD + ' с' : ', его ещё не ждут') + ')');
+    ctl.paceLog = (kbs, mb) => log('«' + t.t + '»: дальше качаю экономно, ~' + kbs + ' КБ/с (скачано ' + mb + ' МБ' + (wanted() ? ', запас больше ' + PACE_AHEAD + ' с' : ', его ещё не ждут') + ')');
     ent.dl = true; // пока качается — полоса показывает загрузку, потом — выравнивание громкости
     const r = await B.download(t.src, t.id, (done, total) => {
       if (current() === t) { P.progress = done / total; emitProgress(); }
@@ -1417,4 +1422,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, waveProbe, P, playContext, playAt, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, waveProbe, P, playContext, playAt, next, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });

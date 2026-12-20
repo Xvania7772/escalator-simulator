@@ -1,5 +1,6 @@
 // Фейковый бэкенд для проверки интерфейса без Telegram (?mock=1)
 import { sleep, hash } from './util.js';
+import { track, waitTurn } from './dlsched.js';
 
 const ART = ['Король и Шут', 'Спектакль Джо', 'Кино', 'Сплин', 'Ария', 'Пикник', 'Агата Кристи', 'Nirvana', 'Metallica', 'Radiohead', 'Muse', 'Linkin Park', 'Земфира', 'Би-2', 'Ленинград', 'Наутилус Помпилиус'];
 const WORDS = ['Лесник', 'Ночь', 'Дорога', 'Ветер', 'Звезда', 'Город', 'Пламя', 'Тень', 'Море', 'Сон', 'Камень', 'Рыцарь', 'Друид', 'Цирк', 'Песня', 'Зима', 'Свет', 'Время', 'Дом', 'Небо'];
@@ -68,6 +69,11 @@ export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, l
   return { recs: arr.map((r) => ({ ...r })), ids: arr.map((r) => r.id), count };
 }
 export async function download(src, id, onProgress, ctl) {
+  // как tg.js: песню, которую ждут прямо сейчас, качают одну — остальные стоят (dlsched.js)
+  const untrack = track(ctl);
+  try { await waitTurn(ctl); return await download0(src, id, onProgress, ctl); } finally { untrack(); }
+}
+async function download0(src, id, onProgress, ctl) {
   // тест удалённого поста: window.__mockGone = ['g12', …] — как Telegram: «сообщение не найдено»
   if (window.__mockGone && window.__mockGone.includes(src + id)) { await sleep(50); const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; throw e; }
   const f = 't2_' + ((id % 5) + 1) + '.flac';
@@ -77,6 +83,7 @@ export async function download(src, id, onProgress, ctl) {
     if (ctl.cancelled) throw new Error('отменено');
     await sleep(window.__mockSlow || 150);
     while (ctl.paused && !ctl.cancelled) await sleep(100);
+    await waitTurn(ctl);
     // тест обрыва связи посреди песни: window.__mockBreak = сколько раз оборвать на 3/4 файла
     // тест «звук встал в фоне»: window.__mockHang = на сколько мс зависнуть на середине файла
     if (i === 3 && window.__mockHang > 0) { const h = window.__mockHang; window.__mockHang = 0; await sleep(h); }
