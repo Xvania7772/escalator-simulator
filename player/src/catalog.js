@@ -1235,7 +1235,11 @@ async function bcLoad(pgSig) {
   const t0 = performance.now();
   const rec = await db.get('kv', 'bcache');
   if (!rec || rec.v !== BC_V) return false;
-  if (rec.ver !== bcVer()) { log('готовая сборка от другой версии плеера — собираю'); return false; }
+  // другая версия плеера — сборка всё равно годится для старта (формат тот же: BC_V), а свежая соберётся,
+  // когда плеер будет без дела: подпись с версией не совпадёт. Если сборка начнёт ставить новые поля — поднять BC_V
+  const [recApp, , recMax] = String(rec.ver).split('|');
+  if (recMax !== String(MAX_TRACK_BYTES)) { log('готовая сборка с другими настройками — собираю'); return false; }
+  const oldApp = recApp !== String(window.APP_VER || '');
   const sig = await inputSig(pgSig);
   let sliceT = performance.now();
   const pause = async () => { if (performance.now() - sliceT > SLICE_MS) { await yieldNow(); sliceT = performance.now(); } };
@@ -1328,7 +1332,7 @@ async function bcLoad(pgSig) {
   const fresh = rec.sig === sig;
   bcSig = rec.sig; bstash = null; lastRebuild = Date.now();
   dirty = false; staleBuild = !fresh;
-  log('каталог из готовой сборки за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (распаковка ' + ((t1 - t0) / 1000).toFixed(1) + ' с): ' + n + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов (' + ph.join(', ') + ')' + (fresh ? '' : '; новые посты добавлю, когда плеер будет без дела'));
+  log('каталог из готовой сборки за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с (распаковка ' + ((t1 - t0) / 1000).toFixed(1) + ' с): ' + n + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов (' + ph.join(', ') + ')' + (fresh ? '' : oldApp ? '; она от прошлой версии плеера — пересоберу, когда плеер будет без дела' : '; новые посты добавлю, когда плеер будет без дела'));
   emit();
   if (!fresh) rebuildLater();
   return true;
