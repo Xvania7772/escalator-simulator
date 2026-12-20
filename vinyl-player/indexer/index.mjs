@@ -287,6 +287,16 @@ async function drop(files) {
   const ids = (files || []).map((f) => f.msg.id);
   if (ids.length) await client.deleteMessages(svc, ids, { revoke: true });
 }
+// для других скриптов (meta.mjs): подключиться к «Vinyl · каталог» тем же аккаунтом, что и индексатор
+export async function openCatalog() {
+  await connect(workKey());
+  svc = await findOrCreateSvc();
+  return {
+    listAll, load, drop,
+    send: (name, buf, caption) => client.sendFile(svc, { file: new CustomFile(name, buf.length, '', buf), caption: JSON.stringify(caption), forceDocument: true, workers: 4 }),
+    close: async () => { try { await client.disconnect(); } catch (e) {} },
+  };
+}
 
 async function page(args) {
   for (let attempt = 1; ; attempt++) {

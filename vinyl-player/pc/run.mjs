@@ -4,7 +4,8 @@
 //   node run.mjs --check  — только проверить программы, ключи и место
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
 //   node run.mjs --login2 — войти во второй аккаунт (login2.cmd): архивы и каталог пойдут с него, плеер семьи — на твинке
-//   node run.mjs --service — служба (service.cmd, автозапуск): раз в 3 часа архивы, если есть, и каталог плеера; не выходит
+//   node run.mjs --service — служба (service.cmd, автозапуск): раз в 3 часа архивы, если есть, и каталог плеера; не выходит.
+//                            В остаток времени — тип и год альбомов из MusicBrainz (meta.mjs)
 //   node run.mjs --autostart on|off — включить/выключить запуск службы при входе в Windows (autostart.cmd)
 // Ключи — в keys.txt рядом (TG_INDEXER=… и ARCH_BOT=…). Их никому не показывать и никуда не отправлять.
 import { spawn, execFileSync } from 'node:child_process';
@@ -204,6 +205,14 @@ async function service() {
     if (ix.code !== 0) { ok = false; say('каталог: сбой (код ' + ix.code + ')'); }
     if (paused()) stop();
     keepAwake(false);
+    // тип и год альбомов из MusicBrainz — в оставшееся до следующего прохода время (ПК может уснуть: продолжим потом, кеш на диске)
+    const metaMin = Math.min(120, Math.floor((CYCLE_MS - (Date.now() - t0)) / 60000) - 10);
+    if (ok && metaMin >= 15 && fs.existsSync(path.join(DIR, 'meta.mjs'))) {
+      say('Альбомы: тип и год из MusicBrainz (до ' + metaMin + ' мин)');
+      const mt = await runScript('meta.mjs', { META_MINUTES: String(metaMin) });
+      if (mt.code !== 0) say('MusicBrainz: сбой (код ' + mt.code + ') — продолжу в следующий раз');
+      if (paused()) stop();
+    }
     const wait = ok ? Math.max(5 * 60000, CYCLE_MS - (Date.now() - t0)) : 20 * 60000;
     say((ok ? 'Готово. ' : '') + 'Следующий проход через ' + Math.round(wait / 60000) + ' мин');
     // ждём кусками по минуте: pause.cmd срабатывает сразу, а после сна ПК не ждём лишнего
