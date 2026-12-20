@@ -1020,6 +1020,13 @@ export function prev() {
   if (audio.currentTime > 4 || P.qi <= 0) { audio.currentTime = 0; return; }
   go(P.qi - 1);
 }
+// свайп обложки вправо — именно предыдущий трек (без «сначала в начало этого»); false — предыдущего нет
+export function prevTrack() {
+  const b = pend ? pendIdx() : P.qi;
+  if (b <= 0) return false;
+  go(b - 1);
+  return true;
+}
 
 // ---------- песня кончилась на заблокированном экране ----------
 // В фоне iPhone держит плеер живым, только пока звучит музыка: включить можно лишь то, что уже есть целиком.

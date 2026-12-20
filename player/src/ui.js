@@ -3,7 +3,7 @@ import { UNAME, ukey, fsOn } from './util.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
+import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, coverBigUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -18,7 +18,7 @@ import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, 
 import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
-import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
+import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
 // ---------- иконки ----------
 const I = {
@@ -52,15 +52,21 @@ const I = {
   pic: 'M3 5h18v14H3zm2 2v8.6l4.2-4.2 3 3 2.3-2.3L19 16.6V7zm10.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   edit: 'M4 17.2V20h2.8l9.4-9.4-2.8-2.8zm15.7-9.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
   trash: 'M9 3h6l1 1.5h4v2H4v-2h4zM5.5 8h13l-1 13h-11zm4 2.5v8h1.5v-8zm3.5 0v8h1.5v-8z',
+  up: 'M6.4 15.4L12 9.8l5.6 5.6L19 14l-7-7-7 7z',
+  heartO: 'M12 20.5s-7.5-4.6-9.3-9.2C1.6 8.3 3.6 4.8 7 4.6c2-.1 3.6 1 5 2.8 1.4-1.8 3-2.9 5-2.8 3.4.2 5.4 3.7 4.3 6.7-1.8 4.6-9.3 9.2-9.3 9.2z',
+  dlok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3z',
   timer: 'M9 1.5h6v2H9zM12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM11 8.5h2v5h-2z',
 };
-const EO = new Set(['radio', 'disc', 'pic', 'trash', 'timer']); // контурные: дырки в заливке
+const EO = new Set(['radio', 'disc', 'pic', 'trash', 'timer', 'dlok']); // контурные: дырки в заливке
+const STROKE = new Set(['heartO']); // нарисованные линией (пустое сердечко)
 function icon(name, size = 24, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size);
   if (cls) s.setAttribute('class', cls);
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  p.setAttribute('d', I[name]); p.setAttribute('fill', 'currentColor');
+  p.setAttribute('d', I[name]);
+  if (STROKE.has(name)) { p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1.9'); p.setAttribute('stroke-linejoin', 'round'); }
+  else p.setAttribute('fill', 'currentColor');
   if (EO.has(name)) p.setAttribute('fill-rule', 'evenodd');
   s.appendChild(p);
   return s;
@@ -264,15 +270,22 @@ function header(title, sub, right, subId) {
 function section(title, ...kids) { return h('section', null, title ? h('h2', null, title) : null, ...kids); }
 const DL_TYPES = ['album', 'playlist', 'likes', 'topic'];
 const fmtMB = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' ГБ' : Math.round(b / 1048576) + ' МБ');
-function dlButton(list) {
-  const btn = h('button', { class: 'btn', 'aria-label': 'Скачать' });
+function dlButton(list, iconOnly) {
+  const btn = h('button', { class: iconOnly ? 'ib dlb' : 'btn', 'aria-label': 'Скачать' });
   let seen = false;
   const upd = () => {
     if (btn.isConnected) seen = true; else if (seen) return false;
     const n = list.filter((t) => isPinned(t.key)).length;
     const pending = list.some((t) => inJob(t.key));
-    fill(btn, icon('dl', 20), n === list.length ? 'Скачано' : pending ? n + '/' + list.length : n ? 'Докачать' : 'Скачать');
-    btn.classList.toggle('pri', n === list.length);
+    if (iconOnly) {
+      // кружок со стрелкой: пусто — скачать, цветной — скачано, число — сколько процентов уже скачано
+      fill(btn, icon(n === list.length ? 'dlok' : 'dl', 26), n && n < list.length ? h('small', null, Math.floor((n / list.length) * 100) + '%') : null);
+      btn.classList.toggle('acc', n === list.length); btn.classList.toggle('dim', n < list.length && !pending);
+      btn.setAttribute('aria-label', n === list.length ? 'Скачано' : 'Скачать');
+    } else {
+      fill(btn, icon('dl', 20), n === list.length ? 'Скачано' : pending ? n + '/' + list.length : n ? 'Докачать' : 'Скачать');
+      btn.classList.toggle('pri', n === list.length);
+    }
     return true;
   };
   btn.onclick = async () => {
@@ -299,23 +312,53 @@ function dlButton(list) {
   upd();
   return btn;
 }
-function playButtons(desc, list) {
-  return h('div', { class: 'pbtns' },
-    h('button', { class: 'btn pri', onclick: () => { haptic('medium'); playContext(desc, null, { shuffle: false }); } }, icon('play', 20), 'Слушать'),
-    h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext(desc, null, { shuffle: true }); } }, icon('shuffle', 20), 'Перемешать'),
-    DL_TYPES.includes(desc.type) && list.length ? dlButton(list) : null,
-    h('span', { class: 'sub' }, plural(list.length, 'трек', 'трека', 'треков') + ' · ' + fmtDur(list.reduce((s, t) => s + t.d, 0))));
+// сколько длится: «22 мин», «3 ч 12 мин»
+function fmtLen(list) {
+  const m = Math.round(list.reduce((s, t) => s + (t.d || 0), 0) / 60);
+  return m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : '');
+}
+const lenInfo = (list) => plural(list.length, 'трек', 'трека', 'треков') + ' · ' + fmtLen(list);
+// Ряд под шапкой, как в Spotify: слева мелкие действия (♥, скачать, поделиться) и длина, справа «перемешать» и большая ▶.
+// ▶ того, что уже играет, — пауза (и снова играть)
+const ctxKey = (d) => (d ? d.type + ':' + (d.id || d.title || '') : '');
+function playButtons(desc, list, { extra = [], info = true } = {}) {
+  const ck = ctxKey(desc);
+  const pb = h('button', { class: 'pplay', 'data-ctx': ck, 'aria-label': 'Слушать', onclick: () => {
+    haptic('medium');
+    if (P.ctx && ctxKey(P.ctx) === ck && current()) { toggle(); return; }
+    playContext(desc, null, { shuffle: false });
+  } }, icon('play', 30));
+  const bar = h('div', { class: 'pbar' },
+    h('div', { class: 'pbar-l' }, extra,
+      DL_TYPES.includes(desc.type) && list.length ? dlButton(list, true) : null,
+      info && list.length ? h('span', { class: 'sub' }, lenInfo(list)) : null),
+    list.length ? ibtn('shuffle', () => { haptic('medium'); playContext(desc, null, { shuffle: true }); }, 'pshuf', 28, 'Перемешать') : null,
+    list.length ? pb : null);
+  setTimeout(syncPlayBtns, 0);
+  return bar;
+}
+function syncPlayBtns() {
+  const ck = P.ctx && current() ? ctxKey(P.ctx) : '', on = !audio.paused || P.loading;
+  document.querySelectorAll('.pplay').forEach((b) => {
+    const me = b.dataset.ctx === ck && on;
+    if (b.classList.contains('on') === me && b.firstChild) return;
+    b.classList.toggle('on', me); b.replaceChildren(icon(me ? 'pause' : 'play', 30));
+  });
 }
 
+const marks = (t) => clean([t.src !== 'g' && ownerNow() ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null]);
 function trackRow(t, desc, { num, onMore, grip } = {}) {
-  const sub = [artName(t)];
+  const sub = [];
+  // в альбоме исполнитель под каждым треком не повторяется — только если он другой (фит, сборник)
+  if (!(desc.type === 'album' && t.al && artName(t) === t.al.artist)) sub.push(artName(t));
   if (t.al && desc.type !== 'album') sub.push(t.al.title);
-  return h('div', { class: isGone(t.key) ? 'row gone' : 'row', 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
+  return h('div', { class: 'row' + (isGone(t.key) ? ' gone' : '') + (sub.length ? '' : ' one'), 'data-k': t.key, onclick: () => { haptic('light'); playContext(desc, t, desc.type === 'album' ? { shuffle: false } : {}); } },
     num != null ? h('div', { class: 'num' }, String(num)) : cover(t, 'sm'),
     h('div', { class: 'mid' },
-      h('div', { class: 'tt' }, t.t),
+      // без подписи (трек альбома) метки — за названием, а не отдельной строкой с одним сердечком
+      h('div', { class: 'tt' }, t.t, sub.length ? null : h('span', { class: 'mk' }, marks(t))),
       // метка «канал» — в начале строки: в конце длинная подпись её обрезала (оставался серый прямоугольник)
-      h('div', { class: 'ts' }, t.src !== 'g' && ownerNow() ? h('span', { class: 'badge' }, 'канал') : null, isPinned(t.key) ? h('span', { class: 'offd' }, '↓ ') : null, isLiked(t) ? h('span', { class: 'lk' }, '♥ ') : null, sub.join(' · '))),
+      sub.length ? h('div', { class: 'ts' }, marks(t), sub.join(' · ')) : null),
     grip ? null : h('div', { class: 'dur' }, fmtDur(t.d)),
     ibtn('more', (e) => { e.stopPropagation(); (onMore || trackMenu)(t, desc); }, 'more', 22, 'Ещё'),
     grip ? gripEl() : null);
@@ -583,14 +626,15 @@ function simBox(a) {
 }
 // «♥ В любимое» для альбома
 function albumLikeBtn(a) {
-  const b = h('button', { class: 'btn' });
-  const upd = () => { const on = isSavedAlbum(a.key, a.alt); b.classList.toggle('pri', !on); fill(b, on ? '♥ В любимом' : '♡ В любимое'); };
+  const b = h('button', { class: 'ib like' });
+  const upd = () => { const on = isSavedAlbum(a.key, a.alt); b.classList.toggle('on', on); b.setAttribute('aria-label', on ? 'Убрать из любимого' : 'В любимое'); fill(b, icon(on ? 'heart' : 'heartO', 28)); };
   b.onclick = () => {
     haptic('light');
     if (isSavedAlbum(a.key, a.alt)) { unsaveAlbum(a.key, a.alt); toast('Альбом убран из любимого'); }
     else {
       if (saveAlbum(a.key) === null) { toast('Любимых альбомов уже ' + ALBUM_MAX + ' — уберите какой-нибудь'); return; }
       toast('Альбом в любимом и в «Моей волне»');
+      b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
     }
     upd();
   };
@@ -642,8 +686,8 @@ const VIEWS = {
       waveCard(own, myArtists, rec),
       waveModes(),
       h('div', { class: 'cards' },
-        own ? card('Моя музыка', 'перемешать · ' + mine.length, () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
-          : card('Популярное', 'перемешать · ' + (pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'каталог загружается'), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
+        own ? card('Моя музыка', plural(mine.length, 'трек', 'трека', 'треков') + ' · вперемешку', () => { haptic('medium'); playContext({ type: 'all', title: 'Моя музыка' }, null, { shuffle: true }); }, '', mine.find(hasCover) || null)
+          : card('Популярное', pop.length ? plural(pop.length, 'трек', 'трека', 'треков') + ' · вперемешку' : 'каталог загружается', () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); }, '', pop.find(hasCover) || null),
         card('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), 'fav', null, icon('heart', 24))),
       !mixes ? section('Миксы для вас', hscroll(ghostTiles())) : mixes.length || wk.length >= 10 ? section('Миксы для вас', hscroll((wk.length >= 10 ? [weeklyTile(wk)] : []).concat(mixes.map((m) => mixTile(m)))))
         : own ? null : section('Миксы для вас', h('div', { class: 'sub' }, 'Появятся, когда вы послушаете несколько артистов до конца или поставите ♥. Пока — «Моя волна», жанры и поиск.')),
@@ -732,14 +776,15 @@ const VIEWS = {
     if (!a) return h('div', { class: 'view' }, header('Артист не найден'));
     const desc = { type: 'artist', id: an, title: a.name };
     const list = artistTracks(a);
-    const heroCov = cover(a.albums[0] || a.tracks.find(hasCover) || null, 'xl round', a.name);
+    const heroX = a.albums[0] || a.tracks.find(hasCover) || null;
+    const heroCov = bigCover(cover(heroX, 'xl round', a.name), heroX);
     const facts = h('div', { class: 'sub afacts' });
     return h('div', { class: 'view' },
       h('div', { class: 'hero-a' }, heroCov, h('h1', null, a.name),
         h('div', { class: 'sub' }, [a.mine ? 'в группе ' + a.mine : '', a.albums.length ? plural(a.albums.length, 'альбом', 'альбома', 'альбомов') : ''].filter(Boolean).join(' · ')),
         facts,
-         h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', 'aria-label': 'Поделиться', onclick: () => { const t = a.tracks[0]; if (t) share('a', t.key, a.name); } }, '↗'), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('play', 18), 'Микс с похожими'))),
-      playButtons(desc, list),
+         h('div', { class: 'fbtns' }, followBtn(a), h('button', { class: 'btn', onclick: () => { haptic('medium'); playContext({ type: 'amix', id: a.an, title: 'Микс: ' + a.name }); } }, icon('radio', 18), 'Микс с похожими'))),
+      playButtons(desc, list, { extra: [ibtn('share', () => { const t = a.tracks[0]; if (t) share('a', t.key, a.name); }, 'dim', 24, 'Поделиться')] }),
       bestBox(a),
       a.albums.length ? h('section', null,
         h('div', { class: 'h2row', onclick: () => go('discog', { an }) }, h('h2', null, 'Альбомы'), h('span', { class: 'more-link' }, 'Все ' + a.albums.length + ' ›')),
@@ -936,11 +981,10 @@ const VIEWS = {
     try { albumReport(a); } catch (e) {}
     const desc = { type: 'album', id: key, title: a.title };
     return h('div', { class: 'view' },
-      h('div', { class: 'hero-a' }, cover(a, 'xl'), h('h1', null, a.title),
+      h('div', { class: 'hero-a' }, bigCover(cover(a, 'xl'), a), h('h1', null, a.title),
         artistByKey(a.ark) ? h('div', { class: 'sub link', onclick: () => go('artist', { an: a.ark }) }, a.artist) : h('div', { class: 'sub' }, a.artist),
-        h('div', { class: 'sub' }, [a.year, RT_NAME[a.rt || 0], ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
-      playButtons(desc, a.tracks),
-      h('div', { class: 'fbtns l' }, albumLikeBtn(a), h('button', { class: 'btn', onclick: () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')) }, '↗ Поделиться')),
+        h('div', { class: 'sub' }, [a.year, RT_NAME[a.rt || 0], lenInfo(a.tracks), ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
+      playButtons(desc, a.tracks, { info: false, extra: [albumLikeBtn(a), ibtn('share', () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')), 'dim', 24, 'Поделиться')] }),
       trackList(a.tracks, desc, { numbered: true }));
   },
 
@@ -1378,7 +1422,7 @@ function pager(items, mk, step = 150) {
 let searchView, searchInput, searchOut, searchTimer, serverTimer, lastQ = '', serverRes = null, serverQ = '';
 const rsOn = (el, k, id) => { el.addEventListener('click', () => rsAdd(k, id), true); return el; };
 function buildSearch() {
-  searchInput = h('input', { class: 'inp big', type: 'search', placeholder: 'Артист, альбом, песня', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'search' });
+  searchInput = h('input', { class: 'inp big srch', type: 'search', placeholder: 'Артист, альбом, песня', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'search' });
   // большой каталог: ищем, когда человек сделал паузу в наборе, а не на каждую букву
   searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, C.tracks.length > 100000 ? 300 : 120); });
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { searchInput.blur(); runSearch(); } });
@@ -1434,7 +1478,7 @@ function runSearch() {
     try { mine = topGenres(6).map((k) => C.genres.get(k)).filter(Boolean); } catch (e) {}
     const gs = [...new Set(mine.concat([...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length)))].slice(0, 40);
     fill(searchOut,
-      h('button', { class: 'btn pri wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
+      h('button', { class: 'btn wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
       recentSearches(),
       gs.length ? section('Жанры', h('div', { class: 'gcards' }, gs.slice(0, 12).map(genreCard)),
         gs.length > 12 ? h('div', { class: 'chips wrap' }, gs.slice(12).map((g) => h('button', { class: 'chip', onclick: () => go('genre', { id: g.name.toLowerCase() }) }, '#' + g.name))) : null) : null,
@@ -1525,6 +1569,7 @@ function toggleLike(t) {
   feedback(t, isLiked(t));
   haptic('light');
   saveLib();
+  syncLikes(t);
 }
 function trackMenu(t, desc, playlist) {
   sheet(t, [
@@ -1785,17 +1830,25 @@ function openVolPop(anchor, auto) {
   const k = anchor.getBoundingClientRect(), W = Math.min(260, window.innerWidth - 16);
   vpop.style.width = W + 'px';
   vpop.style.left = Math.max(8, Math.min(window.innerWidth - W - 8, k.right - W + 6)) + 'px';
-  vpop.style.top = (k.bottom + 6) + 'px';
+  // кнопка внизу экрана (нижний ряд полного плеера) — плашка над ней, иначе под ней
+  const up = k.top > window.innerHeight / 2;
+  vpop.style.top = (up ? k.top - 6 - (vpop.offsetHeight || 52) : k.bottom + 6) + 'px';
+  vpop.classList.toggle('up', up);
   vpop.classList.add('open'); anchor.classList.add('acc');
   armVolPop(auto ? 1500 : 3000);
 }
 function armVolPop(ms) { clearTimeout(vpopT); vpopT = setTimeout(closeVolPop, typeof ms === 'number' ? ms : 3000); }
 function closeVolPop() { clearTimeout(vpopT); if (vpop) vpop.classList.remove('open'); if (vpopBtn) vpopBtn.classList.remove('acc'); vpopBtn = null; }
-// клавиши на компьютере: пробел — пауза, ↑/↓ — громкость, ←/→ — перемотка на 10 с
+// клавиши на компьютере: пробел — пауза, ↑/↓ — громкость, ←/→ — перемотка на 10 с,
+// Shift+←/→ — предыдущий/следующий трек, L — лайк, M — без звука, Esc — свернуть плеер
 document.addEventListener('keydown', (e) => {
   if (!canVolume() || e.ctrlKey || e.metaKey || e.altKey || !current()) return;
   const tag = (e.target && e.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) && !(e.target.type === 'range')) return;
+  if (e.shiftKey && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) { e.preventDefault(); if (e.code === 'ArrowRight') { swipeDir = 'l'; next(); } else { swipeDir = 'r'; if (!prevTrack()) seek(0); } return; }
+  if (e.code === 'KeyL') { e.preventDefault(); toggleLike(current()); return; }
+  if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); return; }
+  if (e.code === 'Escape' && fullOpen && !sheetOpen && !(vpop && vpop.classList.contains('open'))) { closeFull(); return; }
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
     e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
@@ -1806,24 +1859,152 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- мини-плеер и полный плеер ----------
-let fullOpen = false, pane = ''; // pane: '' — обложка, 'q' — очередь, 'ly' — текст
-function renderMini() {
+let fullOpen = false, pane = ''; // pane: '' — обложка, 'q' — очередь, 'ly' — текст (телефон и узкое окно)
+let wpane = store.get('wpane') === 'q' ? 'q' : 'ly'; // широкое окно: справа всегда текст или очередь
+let shownPane = ''; // что сейчас на экране полного плеера
+let swipeDir = ''; // откуда въедет следующая обложка: 'l' — следующий (уехала влево), 'r' — предыдущий
+// широкое окно (компьютер): боковое меню, нижняя панель плеера, полный плеер в две колонки
+const isWide = () => window.innerWidth >= 900 && window.innerHeight >= 520;
+let wideNow = false;
+function wideCheck() {
+  const w = isWide();
+  if (w === wideNow) return;
+  wideNow = w;
+  document.documentElement.classList.toggle('wide', w);
+  renderMini(true); renderFull(true);
+}
+const likeIcon = (t, size) => icon(isLiked(t) ? 'heart' : 'heartO', size);
+function likeBtn(t, size, cls = '') {
+  const b = h('button', { class: 'ib like ' + cls + (isLiked(t) ? ' on' : ''), 'aria-label': 'Любимое', onclick: (e) => {
+    e.stopPropagation(); toggleLike(t);
+    b.classList.remove('pop'); void b.offsetWidth; if (isLiked(t)) b.classList.add('pop');
+  } }, likeIcon(t, size));
+  b.dataset.k = t.key;
+  return b;
+}
+// лайк поставили в одном месте — сердечки этого трека в мини-плеере, полном плеере и строках списков меняются сразу
+function syncLikes(t) {
+  document.querySelectorAll('.ib.like').forEach((b) => {
+    if (b.dataset.k !== t.key) return;
+    const on = isLiked(t);
+    if (b.classList.contains('on') === on) return;
+    const sv = b.querySelector('svg');
+    b.classList.toggle('on', on); b.replaceChildren(likeIcon(t, sv ? +sv.getAttribute('width') : 24));
+  });
+}
+// Полоса перемотки: тонкая, при касании толще; нажать в любое место — перемотать туда, вести пальцем — двигать
+let seeking = false;
+function seekBar() {
+  const bar = h('div', { class: 'sk', role: 'slider', 'aria-label': 'Перемотка' }, h('div', { class: 'sk-tr' }, h('div', { class: 'sk-b' }), h('div', { class: 'sk-f' })), h('div', { class: 'sk-th' }));
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || !current()) return;
+    e.preventDefault(); e.stopPropagation();
+    const t = current();
+    const r = bar.getBoundingClientRect();
+    const dur = () => audio.duration || t.d || 0;
+    let f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const show = () => { setSeekP(f); document.querySelectorAll('.skc').forEach((x) => { x.textContent = fmtDur(f * dur()); }); };
+    seeking = true; bar.classList.add('on'); show();
+    const mv = (ev) => { if (ev.pointerId !== e.pointerId) return; f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); show(); };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      bar.classList.remove('on');
+      if (ev.type === 'pointerup' && current() === t) { seek(f * dur()); haptic('light'); }
+      seeking = false; tick();
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+  return bar;
+}
+function setSeekP(f) { const p = (Math.min(1, Math.max(0, f)) * 100).toFixed(2) + '%'; document.querySelectorAll('.sk').forEach((b) => b.style.setProperty('--p', p)); }
+const seekRow = (cls) => h('div', { class: cls }, h('span', { class: 'skc' }, '0:00'), seekBar(), h('span', { class: 'skd' }, '0:00'));
+// откуда играет: подпись и переход туда (альбом, плейлист, артист, любимое)
+function ctxInfo() {
+  const c = P.ctx;
+  if (!c) return { title: '', go: null };
+  const title = c.title || (c.type === 'wave' ? 'Моя волна' : '');
+  let to = null;
+  if (c.type === 'album' && C.albums.has(c.id)) to = () => go('album', { key: c.id });
+  else if (c.type === 'playlist' && lib.playlists.some((p) => p.id === c.id)) to = () => go('coll', { type: 'playlist', id: c.id, title: c.title });
+  else if (c.type === 'artist' && artistByKey(c.id)) to = () => go('artist', { an: c.id });
+  else if (c.type === 'likes') to = () => go('coll', { type: 'likes', title: 'Любимое' });
+  return { title, go: to };
+}
+const ctxLabel = () => ({ album: 'Из альбома', playlist: 'Из плейлиста', artist: 'Исполнитель', likes: 'Из любимого', radio: 'Радио', wave: 'Играет', amix: 'Микс' }[P.ctx && P.ctx.type] || 'Играет из');
+// Смахнуть мини-плеер в сторону — следующий/предыдущий, вверх — открыть плеер (только палец)
+function miniSwipe(box) {
+  let st = null, blockTill = 0;
+  box.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || e.target.closest('button,.sk,.vol')) return;
+    st = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, ax: '' };
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.ax && Math.hypot(dx, dy) > 8) st.ax = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (st.ax === 'x') { box.style.transition = 'none'; box.style.transform = 'translateX(' + dx + 'px)'; box.style.opacity = String(1 - Math.min(0.6, Math.abs(dx) / box.offsetWidth)); }
+    else if (st.ax === 'y' && dy < 0) { box.style.transition = 'none'; box.style.transform = 'translateY(' + Math.max(-30, dy / 3) + 'px)'; }
+  });
+  const end = (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y, dt = performance.now() - st.t, ax = st.ax;
+    st = null;
+    if (ax) blockTill = Date.now() + 400; // это был жест — «клик» после него не открывает плеер
+    box.style.transition = ''; box.style.transform = ''; box.style.opacity = '';
+    if (e.type !== 'pointerup' || !ax) return;
+    const fast = Math.abs(ax === 'x' ? dx : dy) / Math.max(1, dt) > 0.5;
+    if (ax === 'x' && (Math.abs(dx) > box.offsetWidth * 0.28 || (fast && Math.abs(dx) > 30))) { haptic('light'); if (dx < 0) { swipeDir = 'l'; next(); } else { swipeDir = 'r'; prevTrack(); } }
+    else if (ax === 'y' && (dy < -40 || (fast && dy < -20))) openFull();
+  };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+  box.addEventListener('click', (e) => { if (Date.now() < blockTill) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+function renderMini(force) {
   const t = current();
   const el = $('mini');
   if (!t) { el.classList.remove('show'); return; }
   el.classList.add('show');
-  if (el.dataset.k !== t.key) {
-    el.dataset.k = t.key;
-    applyTint(t);
-    fill(el,
-      h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
+  const wide = wideNow;
+  if (force || el.dataset.k !== t.key || el.dataset.w !== (wide ? '1' : '')) {
+    const changed = el.dataset.k !== t.key;
+    el.dataset.k = t.key; el.dataset.w = wide ? '1' : '';
+    if (changed) applyTint(t);
+    const ar = artistByKey(t.pa || t.an);
+    if (wide) {
+      // компьютер: панель как в настольных плеерах — трек слева, кнопки и перемотка по центру, громкость справа
+      fill(el, h('div', { class: 'mb' },
+        h('div', { class: 'mb-l' }, h('div', { class: 'mb-cv', onclick: openFull, title: 'Открыть плеер' }, cover(t, 'sm')),
+          h('div', { class: 'mid' }, h('div', { class: 'tt', onclick: openFull }, t.t),
+            h('div', { class: 'ts' + (ar ? ' a' : ''), onclick: ar ? () => go('artist', { an: ar.an }) : null }, artName(t))),
+          likeBtn(t, 22)),
+        h('div', { class: 'mb-c' },
+          h('div', { class: 'mb-ctl' },
+            ibtn('shuffle', () => { setShuffle(!P.shuffle); renderMini(true); renderFull(true); }, 'mbs ' + (P.shuffle ? 'acc' : 'dim'), 20, 'Перемешка'),
+            ibtn('prev', () => { swipeDir = 'r'; prev(); }, '', 26, 'Назад'),
+            h('button', { class: 'ib mbp', id: 'miniPlay', 'aria-label': 'Играть/пауза', onclick: toggle }),
+            ibtn('next', () => { swipeDir = 'l'; next(); }, '', 26, 'Вперёд'),
+            h('button', { class: 'ib mbr ' + (P.repeat !== 'off' ? 'acc' : 'dim'), 'aria-label': 'Повтор', onclick: () => { cycleRepeat(); renderMini(true); renderFull(true); } }, icon('repeat', 20), P.repeat === 'one' ? h('small', null, '1') : null)),
+          seekRow('mb-sk')),
+        h('div', { class: 'mb-r' },
+          ibtn('lyr', () => { wpane = 'ly'; store.set('wpane', 'ly'); openFull(); }, 'dim', 22, 'Текст песни'),
+          ibtn('list', () => { wpane = 'q'; store.set('wpane', 'q'); openFull(); }, 'dim', 22, 'Очередь'),
+          canVolume() ? volBox('mini-vol') : null,
+          ibtn('up', openFull, 'dim', 22, 'Открыть плеер'))));
+    } else {
+      const inner = h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t))),
-        h('button', { class: 'ib', id: 'miniPlay', onclick: (e) => { e.stopPropagation(); toggle(); } }),
-        ibtn('next', (e) => { e.stopPropagation(); next(); }, '', 26, 'Следующий'),
-        canVolume() ? volBox('mini-vol') : null),
-      h('div', { class: 'mini-bar' }, h('div', { id: 'miniFill' })));
+        likeBtn(t, 24, 'mlike'),
+        h('button', { class: 'ib', id: 'miniPlay', 'aria-label': 'Играть/пауза', onclick: (e) => { e.stopPropagation(); toggle(); } }),
+        ibtn('next', (e) => { e.stopPropagation(); swipeDir = 'l'; next(); }, '', 26, 'Следующий'),
+        canVolume() ? volBox('mini-vol') : null);
+      miniSwipe(inner);
+      fill(el, inner, h('div', { class: 'mini-bar' }, h('div', { id: 'miniFill' })));
+      if (changed && swipeDir) { inner.classList.add('in-' + swipeDir); }
+    }
+    tick();
   }
-  $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', 28));
+  $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', wide ? 22 : 28));
 }
 // Цвет песни: фон полноэкранного плеера — её обложка, размытая во весь экран и подкрашенная её цветом;
 // мини-плеер — тем же цветом (в светлой теме — светлым оттенком). Без обложки — цвет по имени артиста.
@@ -1882,47 +2063,130 @@ function ambient() {
     ambLayer ^= 1;
   })().catch(() => {});
 }
-function openFull() { fullOpen = true; $('full').classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; closeVolPop(); $('full').classList.remove('open'); updateBack(); }
-let seeking = false;
+function openFull() { if (fullOpen) return; fullOpen = true; const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
+function closeFull() { if (!fullOpen) return; fullOpen = false; closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); }
+// Жесты полного плеера (палец): вниз — свернуть, обложку влево/вправо — следующий/предыдущий.
+// Текст песни и очередь листаются как обычно — жесты там не ловим.
+function fullGestures(el) {
+  let st = null, blockTill = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || !fullOpen || e.target.closest('.sk,.queue,.lyr,input,.volpop')) return;
+    const cw = e.target.closest('.fp-cw');
+    st = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, ax: '', cw };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.ax && Math.hypot(dx, dy) > 8) st.ax = Math.abs(dx) > Math.abs(dy) ? (st.cw ? 'x' : '-') : dy > 0 ? 'y' : '-';
+    if (st.ax === 'x') { st.cw.style.transition = 'none'; st.cw.style.transform = 'translateX(' + dx + 'px) rotate(' + dx / 40 + 'deg)'; st.cw.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / 600)); }
+    else if (st.ax === 'y') { el.style.transition = 'none'; el.style.transform = 'translateY(' + Math.max(0, dy) + 'px)'; }
+  });
+  const end = (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y, dt = Math.max(1, performance.now() - st.t), s = st;
+    st = null;
+    if (s.ax === 'x' || s.ax === 'y') blockTill = Date.now() + 400; // после жеста кнопка под пальцем не нажимается
+    if (s.ax === 'x') {
+      const w = s.cw.offsetWidth, ok = e.type === 'pointerup' && (Math.abs(dx) > w * 0.25 || (Math.abs(dx) / dt > 0.5 && Math.abs(dx) > 40));
+      s.cw.style.transition = 'transform .18s ease-in, opacity .18s';
+      if (ok && dx > 0 && P.qi <= 0) { s.cw.style.transform = ''; s.cw.style.opacity = ''; return; }
+      if (ok) {
+        haptic('light');
+        s.cw.style.transform = 'translateX(' + (dx < 0 ? -1 : 1) * (w + 60) + 'px) rotate(' + (dx < 0 ? -8 : 8) + 'deg)'; s.cw.style.opacity = '0';
+        setTimeout(() => { if (dx < 0) { swipeDir = 'l'; next(); } else { swipeDir = 'r'; if (!prevTrack()) renderFull(true); } }, 150);
+      } else { s.cw.style.transform = ''; s.cw.style.opacity = ''; }
+    } else if (s.ax === 'y') {
+      el.style.transition = '';
+      if (e.type === 'pointerup' && (dy > 140 || (dy / dt > 0.6 && dy > 50))) { haptic('light'); closeFull(); }
+      else el.style.transform = '';
+    }
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('click', (e) => { if (Date.now() < blockTill) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+// «⋯» полного плеера: всё, что раньше теснилось рядом с названием и наверху
+function fullMenu(t) {
+  haptic('light');
+  const l = sleepLeft();
+  sheet(t, [
+    ['📻 Радио по треку', () => { playContext({ type: 'radio', id: t.key, title: 'Радио: ' + t.t }); toast('Радио: ' + t.t); }],
+    ['В плейлист…', () => choosePlaylist(t)],
+    ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + artName(t))],
+    ['⬇️ Скачать файлом', () => sendFile(t)],
+    [l > 0 ? 'Таймер сна: ' + Math.ceil(l / 60000) + ' мин' : l === -1 ? 'Таймер сна: в конце трека' : 'Таймер сна…', sleepMenu, '', 'timer'],
+    ...banItems(t),
+    ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
+    t.al ? ['Альбом: ' + t.al.title, () => go('album', { key: t.al.key })] : null,
+  ], 'Сейчас играет');
+}
+// Название, которое не влезает, медленно проезжает туда-обратно
+function marquee(box) {
+  requestAnimationFrame(() => {
+    const s = box.firstChild;
+    if (!s || !box.isConnected) return;
+    const over = s.scrollWidth - box.clientWidth;
+    box.classList.toggle('mq', over > 4);
+    if (over > 4) { box.style.setProperty('--mq', -over + 'px'); box.style.setProperty('--mqt', Math.max(6, over / 18 + 4) + 's'); }
+  });
+}
+// крупная обложка поверх обычной — как придёт (обычная видна сразу)
+function bigCover(el, x) {
+  if (!x || !hasCover(x)) return el;
+  coverBigUrl(x).then((u) => { if (u && el.isConnected && !el.dataset.own) { el.style.backgroundImage = 'url(' + u + ')'; el.classList.add('has'); } });
+  return el;
+}
 function renderFull(force) {
   if (!fullOpen) return;
   const t = current();
   if (!t) return closeFull();
   const el = $('full');
-  if (force || el.dataset.k !== t.key || el.dataset.q !== pane) {
+  const wide = wideNow;
+  const pn = wide ? wpane : pane;
+  if (force || el.dataset.k !== t.key || el.dataset.q !== pn || el.dataset.w !== (wide ? '1' : '')) {
+    const changed = !!el.dataset.k && el.dataset.k !== t.key;
     // очередь перерисовывается целиком (перетащили, убрали трек) — прокрутку сохраняем, иначе список прыгает наверх
-    const oq = pane === 'q' && el.dataset.q === 'q' ? el.querySelector('.queue') : null, qTop = oq ? oq.scrollTop : 0;
-    el.dataset.k = t.key; el.dataset.q = pane;
-    const range = h('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0 });
-    range.addEventListener('pointerdown', () => { seeking = true; });
-    range.addEventListener('input', () => { seeking = true; $('tCur').textContent = fmtDur((range.value / 1000) * (audio.duration || t.d)); });
-    range.addEventListener('change', () => { seek((range.value / 1000) * (audio.duration || t.d)); seeking = false; });
-    fill(el,
-      h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
-        h('div', { class: 'fp-ctx' }, h('div', { class: 'ts' }, 'Играет из'), h('b', null, P.ctx ? P.ctx.title || '' : '')),
-        canVolume() ? volPop() : null,
-        h('button', { class: 'ib sleepb', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }),
-        ibtn('lyr', () => { pane = pane === 'ly' ? '' : 'ly'; haptic('light'); renderFull(true); }, pane === 'ly' ? 'acc' : '', 26, 'Текст песни'),
-        ibtn('list', () => { pane = pane === 'q' ? '' : 'q'; renderFull(true); }, pane === 'q' ? 'acc' : '', 26, 'Очередь')),
-      pane === 'q' ? queueView() : pane === 'ly' ? lyricsView(t) : cover(t, 'fp-cov'),
-      h('div', { class: 'fp-meta' },
-        h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, t.t), h('div', { class: 'fp-a', onclick: () => { const k = t.pa || t.an; if (artistByKey(k)) { closeFull(); go('artist', { an: k }); } } }, artName(t) + (t.al ? ' · ' + t.al.title : ''))),
-        ibtn('ban', () => { if (isBannedTrack(t.key)) { unbanTrack(t.key); toast('Трек вернулся в миксы'); renderFull(true); } else sheet(t, banItems(t)); }, 'fp-sh' + (isBanned(t) ? ' acc' : ''), 24, 'Не нравится'),
-        ibtn('share', () => share('t', t.key, '«' + t.t + '» — ' + artName(t)), 'fp-sh', 24, 'Поделиться'),
-        h('button', { class: 'ib heart' + (isLiked(t) ? ' acc' : ''), id: 'fpLike', onclick: () => { toggleLike(t); renderFull(true); } }, icon('heart', 28))),
-      h('div', { class: 'fp-seek' }, range, h('div', { class: 'fp-load', id: 'fpLoad' }),
-        h('div', { class: 'fp-times' }, h('span', { id: 'tCur' }, '0:00'), h('span', { id: 'tDur' }, fmtDur(t.d)))),
-      h('div', { class: 'fp-ctl' },
-        ibtn('shuffle', () => { setShuffle(!P.shuffle); haptic('light'); renderFull(true); }, P.shuffle ? 'acc' : 'dim', 26, 'Перемешка'),
-        ibtn('prev', prev, '', 38, 'Назад'),
-        h('button', { class: 'ib big', id: 'fpPlay', onclick: toggle }),
-        ibtn('next', () => next(), '', 38, 'Вперёд'),
-        h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), onclick: () => { cycleRepeat(); renderFull(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null)));
+    const oq = pn === 'q' && el.dataset.q === 'q' ? el.querySelector('.queue') : null, qTop = oq ? oq.scrollTop : 0;
+    el.dataset.k = t.key; el.dataset.q = pn; el.dataset.w = wide ? '1' : '';
+    shownPane = pn;
+    el.classList.toggle('wide', wide);
+    const ci = ctxInfo();
+    const ar = artistByKey(t.pa || t.an);
+    const setPane = (p) => () => {
+      haptic('light');
+      if (wide) { wpane = p; store.set('wpane', p); } else pane = pane === p ? '' : p;
+      renderFull(true);
+    };
+    const cw = h('div', { class: 'fp-cw' + (changed ? ' in-' + (swipeDir || 'f') : '') }, bigCover(cover(t, 'fp-cov'), t));
+    const meta = h('div', { class: 'fp-meta' },
+      h('div', { class: 'mid' }, h('div', { class: 'fp-t' }, h('span', null, t.t)),
+        h('div', { class: 'fp-a' },
+          h('span', { class: ar ? 'a' : '', onclick: ar ? () => go('artist', { an: ar.an }) : null }, artName(t)),
+          t.al ? h('span', { class: 'al', onclick: () => go('album', { key: t.al.key }) }, ' · ' + t.al.title) : null)),
+      likeBtn(t, 30, 'fp-like'));
+    const ctl = h('div', { class: 'fp-ctl' },
+      ibtn('shuffle', () => { setShuffle(!P.shuffle); haptic('light'); renderFull(true); renderMini(true); }, P.shuffle ? 'acc' : 'dim', 26, 'Перемешка'),
+      ibtn('prev', () => { swipeDir = 'r'; prev(); }, '', 40, 'Назад'),
+      h('button', { class: 'ib big', id: 'fpPlay', 'aria-label': 'Играть/пауза', onclick: toggle }),
+      ibtn('next', () => { swipeDir = 'l'; next(); }, '', 40, 'Вперёд'),
+      h('button', { class: 'ib ' + (P.repeat !== 'off' ? 'acc' : 'dim'), 'aria-label': 'Повтор', onclick: () => { cycleRepeat(); renderFull(true); renderMini(true); } }, icon('repeat', 26), P.repeat === 'one' ? h('small', null, '1') : null));
+    const bot = h('div', { class: 'fp-bot' },
+      ibtn('lyr', setPane('ly'), pn === 'ly' ? 'acc' : 'dim', 24, 'Текст песни'),
+      h('div', { class: 'fp-bc' }, h('button', { class: 'ib sleepb dim', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }), canVolume() ? volPop() : null),
+      ibtn('list', setPane('q'), pn === 'q' ? 'acc' : 'dim', 24, 'Очередь'));
+    const sk = h('div', { class: 'fp-seek' }, seekBar(), h('div', { class: 'fp-times' }, h('span', { class: 'skc' }, '0:00'), h('span', { class: 'fp-load', id: 'fpLoad' }), h('span', { class: 'skd' }, fmtDur(t.d))));
+    const topBar = h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
+      h('div', { class: 'fp-ctx' + (ci.go ? ' go' : ''), onclick: ci.go }, h('div', { class: 'ts' }, ctxLabel()), h('b', null, ci.title)),
+      ibtn('more', () => fullMenu(t), '', 26, 'Ещё'));
+    const paneEl = pn === 'q' ? queueView() : pn === 'ly' ? lyricsView(t) : null;
+    if (wide) fill(el, topBar, h('div', { class: 'fp-cols' }, h('div', { class: 'fp-l' }, cw, meta, sk, ctl, bot), h('div', { class: 'fp-r' }, paneEl)));
+    else fill(el, topBar, paneEl || cw, meta, sk, ctl, bot);
+    marquee(el.querySelector('.fp-t'));
     closeVolPop();
     if (qTop) { const nq = el.querySelector('.queue'); if (nq) nq.scrollTop = qTop; }
+    tick();
   }
   sleepIcon();
+  el.classList.toggle('paused', audio.paused && !P.loading);
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
   $('fpLoad').textContent = P.loading ? (P.lvl ? 'Выравниваю громкость ' : 'Загрузка ') + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
 }
@@ -1931,7 +2195,7 @@ function sleepIcon() {
   const b = $('fpSleep');
   if (!b) return;
   const l = sleepLeft();
-  b.classList.toggle('acc', l !== 0);
+  b.classList.toggle('acc', l !== 0); b.classList.toggle('dim', l === 0);
   fill(b, icon('moon', 24), l > 0 ? h('small', null, String(Math.ceil(l / 60000))) : l === -1 ? h('small', null, '♪') : null);
 }
 function sleepMenu() {
@@ -1993,7 +2257,7 @@ function lyricsView(t) {
 }
 function lyrTick(force) {
   const st = lyr;
-  if (!st || !st.lines || !fullOpen || pane !== 'ly' || !st.box.isConnected) return;
+  if (!st || !st.lines || !fullOpen || shownPane !== 'ly' || !st.box.isConnected) return;
   const i = lineAt(st.lines, posNow() + 0.25);
   if (i === st.on && !force) return;
   if (st.els[st.on]) st.els[st.on].classList.remove('on');
@@ -2016,21 +2280,27 @@ function tick() {
   const d = audio.duration || (t ? t.d : 0);
   const f = $('miniFill');
   if (f) f.style.width = (d ? (posNow() / d) * 100 : 0) + '%';
-  if (fullOpen && !seeking && $('seek')) {
-    $('seek').value = d ? Math.round((posNow() / d) * 1000) : 0;
-    $('tCur').textContent = fmtDur(posNow());
-    $('tDur').textContent = fmtDur(d);
+  if (!seeking && (fullOpen || wideNow)) {
+    setSeekP(d ? posNow() / d : 0);
+    const cur = fmtDur(posNow()), dd = fmtDur(d);
+    document.querySelectorAll('.skc').forEach((x) => { if (x.textContent !== cur) x.textContent = cur; });
+    document.querySelectorAll('.skd').forEach((x) => { if (x.textContent !== dd) x.textContent = dd; });
+    // сколько файла уже есть, пока он качается
+    const b = P.loading || P.partial ? Math.round(P.progress * 100) + '%' : '0%';
+    document.querySelectorAll('.sk').forEach((x) => x.style.setProperty('--b', b));
   }
   lyrTick();
 }
+// Играющая строка: название цветом и «эквалайзер» вместо номера или поверх обложки (пляшет, пока играет)
+const eqEl = () => h('i', { class: 'eq' }, h('b'), h('b'), h('b'));
 function markPlaying() {
   const t = current();
-  document.querySelectorAll('#views .row.on').forEach((r) => r.classList.remove('on'));
-  if (t) document.querySelectorAll('#views .row[data-k="' + t.key + '"]').forEach((r) => r.classList.add('on'));
+  document.querySelectorAll('#views .row.on').forEach((r) => { r.classList.remove('on'); const q = r.querySelector('.eq'); if (q) q.remove(); });
+  if (t) document.querySelectorAll('#views .row[data-k="' + t.key + '"]').forEach((r) => { r.classList.add('on'); const c = r.firstElementChild; if (c && (c.classList.contains('num') || c.classList.contains('cov'))) c.append(eqEl()); });
 }
 
 // ---------- запуск ----------
-let backend = null;
+let backend = null, wideT = null;
 export function startUI(b) {
   backend = b;
   viewsEl = $('views');
@@ -2045,7 +2315,15 @@ export function startUI(b) {
   onWarm(() => { if (top().v === 'search' && lastSearchPartial && searchInput && searchInput.value.trim()) runSearch(); });
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
   let lastMark = null;
-  onPlayer(() => { renderMini(); renderFull(); const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); } });
+  onPlayer(() => {
+    renderMini(); renderFull();
+    const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); swipeDir = ''; }
+    document.documentElement.classList.toggle('playing', !!c && !audio.paused && !P.loading);
+    syncPlayBtns();
+  });
+  wideCheck();
+  window.addEventListener('resize', () => { clearTimeout(wideT); wideT = setTimeout(wideCheck, 120); });
+  fullGestures($('full'));
   audio.addEventListener('timeupdate', tick);
   // iOS: после того как клавиатура спряталась, страница иногда остаётся сдвинутой или не перерисованной
   // (виден пустой экран) — возвращаем на место и заставляем перерисовать

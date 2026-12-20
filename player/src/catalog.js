@@ -1730,7 +1730,7 @@ export async function clearCovers() {
   await db.clear('covers');
   for (const k in covIdx) delete covIdx[k];
   covTotal = 0; covSave();
-  covMem.clear(); covNow.clear();
+  covMem.clear(); covNow.clear(); bigMem.clear(); bigNo.clear();
 }
 // в памяти (ОЗУ) держим ссылки не больше чем на COV_MEM обложек — старые освобождаем
 const COV_MEM = 600;
@@ -1742,6 +1742,38 @@ function covMemTrim() {
     covMem.delete(k); covNow.delete(k);
     p.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 10000); });
   }
+}
+// Крупная обложка (800–1280 px) — только для полноэкранного плеера и страницы альбома: обычная (320 px)
+// на большом экране телефона мутная. Есть только у фото-постов. На диске — в тех же «covers» (ключ 'X…')
+// под общим пределом COV_MB, в ОЗУ — не больше BIG_MEM ссылок. Нет крупной — запоминаем на сеанс, не спрашиваем снова.
+const BIG_MEM = 8;
+const bigMem = new Map(); // ключ -> Promise<url|null>
+const bigNo = new Set();
+export function coverBigUrl(x) {
+  const s = coverSource(x);
+  if (!s || s.kind !== 'photo' || bigNo.has(s.k)) return Promise.resolve(null);
+  const k = 'X' + s.k;
+  if (bigMem.has(k)) { const p = bigMem.get(k); bigMem.delete(k); bigMem.set(k, p); return p; }
+  const p = (async () => {
+    let blob = await db.get('covers', k);
+    if (blob) covTouch(k, blob.size);
+    else {
+      await slot();
+      try { blob = await B.cover(s.src, s.id, s.kind, true); }
+      catch (e) { if (covErrs++ < 5) log('крупная обложка: ' + (e.errorMessage || e.message)); bigMem.delete(k); return null; }
+      finally { release(); }
+      if (!blob) { if (bigNo.size > 2000) bigNo.clear(); bigNo.add(s.k); return null; }
+      await db.put('covers', k, blob); covTouch(k, blob.size); covEvict();
+    }
+    return URL.createObjectURL(blob);
+  })();
+  bigMem.set(k, p);
+  while (bigMem.size > BIG_MEM) {
+    const [ok, op] = bigMem.entries().next().value;
+    bigMem.delete(ok);
+    op.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 10000); });
+  }
+  return p;
 }
 // уже загруженная обложка — сразу строкой (или null)
 export function coverNowUrl(x) {

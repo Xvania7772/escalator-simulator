@@ -96,15 +96,18 @@ async function download0(src, id, onProgress, ctl) {
   }
   return { bytes: b, mime: 'audio/flac' };
 }
-export async function cover(src, id) {
+export async function cover(src, id, kind, big) {
+  if (big && kind !== 'photo') return null;
+  const W = big ? 800 : 320, k = W / 320;
+  (window.__mockBig = window.__mockBig || []).push(big ? 1 : 0);
   const c = document.createElement('canvas');
-  c.width = c.height = 320;
+  c.width = c.height = W;
   const x = c.getContext('2d');
   const hu = hash(src + id) % 360;
-  const gr = x.createLinearGradient(0, 0, 320, 320);
+  const gr = x.createLinearGradient(0, 0, W, W);
   gr.addColorStop(0, 'hsl(' + hu + ',60%,45%)'); gr.addColorStop(1, 'hsl(' + ((hu + 60) % 360) + ',60%,20%)');
-  x.fillStyle = gr; x.fillRect(0, 0, 320, 320);
-  x.fillStyle = 'rgba(255,255,255,.85)'; x.font = 'bold 120px sans-serif'; x.fillText('♪', 110, 200);
+  x.fillStyle = gr; x.fillRect(0, 0, W, W);
+  x.fillStyle = 'rgba(255,255,255,.85)'; x.font = 'bold ' + 120 * k + 'px sans-serif'; x.fillText('♪', 110 * k, 200 * k);
   await sleep(80);
   return new Promise((res) => c.toBlob(res, 'image/jpeg'));
 }
