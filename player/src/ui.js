@@ -15,6 +15,7 @@ import { wrapped, weekly } from './mixes.js';
 import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
+import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
 // ---------- иконки ----------
@@ -469,6 +470,23 @@ function waveModes() {
   return box;
 }
 // новичку: выбрать любимых артистов — с них начнётся волна
+// «Продолжить с другого устройства»: что играло на компьютере или телефоне, если там слушали позже, чем здесь
+function handoffCard() {
+  const hf = getHandoff();
+  if (!hf) return null;
+  const t = hf.q[0], o = hf.o;
+  const ago = Math.round((Date.now() - o.t) / 60000);
+  const when = ago < 1 ? 'только что' : ago < 60 ? ago + ' мин назад' : ago < 1440 ? Math.round(ago / 60) + ' ч назад' : Math.round(ago / 1440) + ' дн назад';
+  const more = hf.q.length - 1;
+  return h('div', { class: 'onb hoff' },
+    h('div', { class: 'hoff-r' }, cover(t, 'sm'),
+      h('div', { class: 'onb-t' }, h('b', null, 'Продолжить с ' + hf.from),
+        h('span', null, '«' + t.t + '» — ' + artName(t) + (o.pos ? ' · с ' + fmtDur(o.pos) : '')),
+        h('span', null, (o.ctx && o.ctx.title ? o.ctx.title + ' · ' : '') + (more > 0 ? 'ещё ' + plural(more, 'трек', 'трека', 'треков') + ' в очереди · ' : '') + when))),
+    h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => { haptic('medium'); resumeHandoff(); } }, icon('play', 18), 'Продолжить'),
+      h('button', { class: 'btn', onclick: () => { dropHandoff(); } }, 'Скрыть')));
+}
+onHandoff(() => { if (top().v === 'home') rerender(false); });
 function onboardCard() {
   return h('div', { class: 'onb' },
     h('div', { class: 'onb-t' }, h('b', null, 'Настройте «Мою волну»'), h('span', null, 'Выберите 3–5 любимых исполнителей — волна сразу начнётся с них и похожих')),
@@ -550,6 +568,7 @@ const VIEWS = {
     const wk = (ready && weekly(() => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); })) || [];
     return h('div', { class: 'view' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
+      handoffCard(),
       needsOnboard() ? onboardCard() : null,
       waveCard(own, myArtists, rec),
       waveModes(),

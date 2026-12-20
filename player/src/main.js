@@ -3,7 +3,7 @@ import { tg, log, sleep, store, UID, fsOn, ukey } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
-import { setPlayerBackend, restore, warmRestored, recent, audio } from './player.js';
+import { setPlayerBackend, restore, warmRestored, recent, audio, checkHandoff } from './player.js';
 import { startRemoteLog } from './rlog.js';
 import { levelAfter } from './level.js';
 import { loadLib } from './cloud.js';
@@ -130,6 +130,7 @@ window.alert = (m) => log('alert: ' + m);
   setTimeout(covCheck, 8000);
   restore(); // без снимка — здесь; со снимком — пересчитывает контекст очереди по полному каталогу
   warmRestored();
+  setTimeout(checkHandoff, 1500);
   saveSnap();
   setInterval(saveSnap, 120000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveSnap(); });

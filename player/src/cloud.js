@@ -218,3 +218,33 @@ export async function saveTaste(pairs, m) {
   try { await cloudWrite('tst-' + devId(), JSON.stringify({ t: Math.floor(Date.now() / 1000), a: pairs, m })); }
   catch (e) { log('вкус в облако: ' + e.message); }
 }
+
+// ---------- «Продолжить с другого устройства» ----------
+// Каждое устройство кладёт в облако Telegram, что у него играет: ключ `now-<id устройства>`, одно значение
+// (≤ 4000 знаков): время, трек и позиция, до 40 ключей очереди, контекст. Пишется при смене трека, паузе,
+// сворачивании и раз в минуту, пока играет. Чужие читаются при запуске и при возврате из фона.
+// Записи старше NOW_MAX_AGE удаляются при чтении (после переустановки у устройства новый id — старый ключ уйдёт сам).
+const NOW_MAX_AGE = 7 * 86400 * 1000;
+export async function saveNow(o) {
+  if (!CS) return false;
+  const s = JSON.stringify(o);
+  if (s.length > CHUNK) return false;
+  return csSet('now-' + devId(), s);
+}
+export async function loadNows() {
+  if (!CS) return [];
+  const me = 'now-' + devId();
+  const names = (await csKeys()).filter((k) => /^now-[a-z0-9]+$/.test(k) && k !== me).slice(0, 20);
+  if (!names.length) return [];
+  const v = (await csGet(names)) || {};
+  const out = [], old = [];
+  for (const k of names) {
+    let j = null;
+    try { j = v[k] ? JSON.parse(v[k]) : null; } catch (e) {}
+    if (!j || !Array.isArray(j.q) || typeof j.t !== 'number') { old.push(k); continue; }
+    if (Date.now() - j.t > NOW_MAX_AGE) { old.push(k); continue; }
+    out.push(j);
+  }
+  if (old.length) csDel(old);
+  return out;
+}

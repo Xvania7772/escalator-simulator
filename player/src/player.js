@@ -1,6 +1,6 @@
 import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, artName, altCopy, goneNoted } from './catalog.js';
-import { lib, isBanned } from './cloud.js';
+import { lib, isBanned, saveNow, loadNows } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo, waveMode } from './mixes.js';
 import * as off from './offline.js';
@@ -1319,8 +1319,69 @@ function persist() {
     ctx: P.ctx ? { type: P.ctx.type, id: P.ctx.id, title: P.ctx.title } : null,
   });
 }
+// ---------- «Продолжить с другого устройства» (облако: cloud.js, saveNow/loadNows) ----------
+const onPhone = !!(window.Telegram && window.Telegram.WebApp && /^(ios|android)$/.test(window.Telegram.WebApp.platform || '')) || /iPhone|iPad|Android/.test(navigator.userAgent);
+let nowAt = 0, nowSig = '';
+function pushNow(force) {
+  const t = current();
+  if (!t || silent) return;
+  const now = Date.now(), pl = audio.paused ? 0 : 1, sig = t.key + ':' + pl;
+  if (sig === nowSig ? now - nowAt < (force ? 15000 : 60000) : !force && now - nowAt < 60000) return;
+  nowAt = now; nowSig = sig;
+  if (pl) store.set(ukey('nowAt'), String(now)); // когда это устройство последний раз само играло
+  const c = P.ctx;
+  saveNow({ t: now, ph: onPhone ? 1 : 0, pl, sh: P.shuffle ? 1 : 0, pos: Math.floor(posNow()),
+    q: P.queue.slice(P.qi, P.qi + 40).map((x) => x.t.key),
+    ctx: c ? { type: c.type, id: c.id, title: c.title } : null }).catch(() => {});
+}
+audio.addEventListener('playing', () => { if (!silent) { if (handoff) { handoff = null; hoffEmit(); } pushNow(true); } });
+audio.addEventListener('pause', () => { if (!silent && current()) setTimeout(() => { if (audio.paused) pushNow(true); }, 1500); });
+let handoff = null; // { o: запись другого устройства, q: её треки в нашем каталоге, from: 'компьютера' | 'телефона' | … }
+const hoffL = new Set();
+export function onHandoff(f) { hoffL.add(f); }
+export const getHandoff = () => handoff;
+function hoffEmit() { hoffL.forEach((f) => { try { f(); } catch (e) {} }); }
+let hoffAt = 0;
+export async function checkHandoff() {
+  if (!C.full) { setTimeout(checkHandoff, 5000); return; }
+  if (Date.now() - hoffAt < 20000) return;
+  hoffAt = Date.now();
+  let list;
+  try { list = await loadNows(); } catch (e) { return; }
+  const mine = +store.get(ukey('nowAt')) || 0, seen = +store.get(ukey('hoffX')) || 0;
+  let o = null;
+  for (const x of list) if (x.t > mine + 5000 && x.t > seen && (!o || x.t > o.t)) o = x;
+  const q = o ? o.q.map((k) => trackByKey(k)).filter(Boolean) : [];
+  const was = handoff;
+  handoff = q.length && audio.paused ? { o, q, from: o.ph === (onPhone ? 1 : 0) ? (onPhone ? 'другого телефона' : 'другого компьютера') : o.ph ? 'телефона' : 'компьютера' } : null;
+  if (handoff && (!was || was.o.t !== o.t)) log('с другого устройства (' + handoff.from + ', ' + Math.round((Date.now() - o.t) / 60000) + ' мин назад): «' + q[0].t + '» ' + mmss(o.pos) + ', в очереди ' + q.length);
+  if (handoff || was) hoffEmit();
+}
+export function dropHandoff() {
+  if (!handoff) return;
+  store.set(ukey('hoffX'), String(handoff.o.t));
+  handoff = null; hoffEmit();
+}
+export function resumeHandoff() {
+  const hf = handoff;
+  if (!hf) return;
+  dropHandoff();
+  const { o, q } = hf;
+  P.shuffle = !!o.sh; store.set(ukey('shuffle'), P.shuffle ? '1' : '0');
+  const c = o.ctx;
+  const r = c && c.type !== 'search' && c.type !== 'list' ? resolveCtx(c) : null;
+  P.ctx = { ...(c || { type: 'list', title: 'С другого устройства' }), list: r && r.list.length ? r.list : q, parts: r && r.parts, hits: r && r.hits };
+  P.queue = q.map((t) => ({ t, manual: false }));
+  // альбом или плейлист по порядку: после 40 треков очереди — остаток списка
+  if (!P.shuffle && r && r.list.length) { const j = r.list.indexOf(q[q.length - 1]); if (j >= 0) P.queue = P.queue.concat(r.list.slice(j + 1).map((t) => ({ t, manual: false }))); }
+  P.qi = 0;
+  if (P.shuffle && MIX_TYPES.includes(P.ctx.type)) ensureAhead();
+  const first = trackByKey(o.q[0]) === q[0];
+  log('продолжаю с ' + hf.from + ': «' + q[0].t + '»' + (first && o.pos ? ' с ' + mmss(o.pos) : ''));
+  playAt(0, { seek: first ? o.pos || 0 : 0 });
+}
 const mmss = (x) => (isFinite(x) ? Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0') : '?');
-setInterval(() => { const t = current(); aliveMark(!audio.paused, t ? '«' + t.t + '» ' + mmss(audio.currentTime) + ' из ' + mmss(audio.duration) : ''); if (!audio.paused) persist(); }, 5000);
+setInterval(() => { const t = current(); aliveMark(!audio.paused, t ? '«' + t.t + '» ' + mmss(audio.currentTime) + ' из ' + mmss(audio.duration) : ''); if (!audio.paused) { persist(); pushNow(false); } }, 5000);
 // Когда время трека последний раз двигалось — чтобы по логу было видно, в какой момент встал звук
 let moveAt = 0, movePos = -1, hidAt = 0;
 audio.addEventListener('timeupdate', () => { if (Math.abs(audio.currentTime - movePos) > 0.2) { movePos = audio.currentTime; moveAt = Date.now(); } });
@@ -1342,8 +1403,8 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && pend) { const x = pend.x; dropPend(); const k = P.queue.indexOf(x); if (k >= 0) playAt(k); return; }
-  if (!document.hidden) return;
-  persist(); prefetch(); mediaButtons();
+  if (!document.hidden) { if (hidAt && Date.now() - hidAt > 30000) checkHandoff(); return; }
+  persist(); pushNow(true); prefetch(); mediaButtons();
   // что было в момент блокировки — чтобы по логу понять паузы в фоне
   const t = current();
   if (!t || audio.paused) return;
@@ -1422,4 +1483,4 @@ off.setDownloader(async (t) => {
   return new Blob([r.bytes], { type: blobType(r.mime) });
 });
 window.__P = P;
-if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, waveProbe, P, playContext, playAt, next, audio, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });
+if (location.search.includes("mock=1")) import("./catalog.js").then((m) => { window.__M = { lib, resolveMix, filterTracks, C, searchLocal: m.searchLocal, bcTest: m.bcTest, catalogDump: m.catalogDump, rawDump: m.rawDump, rebuild: m.rebuild, waveProbe, P, playContext, playAt, next, audio, checkHandoff, resumeHandoff, getHandoff, sampleWave: (n) => { const out = []; for (let i = 0; i < n; i++) { const t = pickParts(P.ctx.parts); if (!t) break; P.queue.push({ t, manual: false }); out.push(t.pa); } return out; }, logText: () => import("./util.js").then((u) => u.logText()) }; });
