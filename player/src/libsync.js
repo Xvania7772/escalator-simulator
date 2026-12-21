@@ -1,6 +1,6 @@
 // Одни и те же лайки, плейлисты, подписки и вкус в Telegram и в приложении на экране «Домой».
 // Общая копия — файл в «Избранном» твинка (tg.js: libPull / libPush), по одному на человека. Сверка — в три стороны
-// (libmerge.js): что было в прошлый раз (база — IndexedDB kv `libbase`), что сейчас здесь, что сейчас там. Поэтому лайк,
+// (libmerge.js): что было в прошлый раз (база — IndexedDB kv `libbase@…`), что сейчас здесь, что сейчас там. Поэтому лайк,
 // поставленный в самолёте, не пропадёт, а снятый — не вернётся.
 // Приложение сверяется всегда, плеер в Telegram — только если человек поставил приложение (флаг `applink` в облаке).
 import { store, log, UID, UNAME, APP, ukey } from './util.js';
@@ -10,6 +10,7 @@ import { mergeLib } from './libmerge.js';
 import { libSnapshot, replaceLib, onSaveLib, cloudFlag, setCloudFlag, setExtTaste, ownTaste } from './cloud.js';
 
 const TASTE_DEV = 6, TASTE_OLD = 6 * 3600; // выжимок вкуса в файле не больше 6; свою обновляем не чаще раза в 6 часов
+const BASE = 'libbase@' + UID, LK = 'libsynced@' + UID;
 let api = null, on = APP, running = null, again = false, timer = null, lastAt = 0;
 export const syncOn = () => on;
 // метка человека: по ней приложение находит свой файл. Не номер Telegram, а хеш от него
@@ -22,17 +23,16 @@ const str = (l) => JSON.stringify(mergeLib(l, l, l)); // одинаковый п
 
 async function once(why) {
   const h = await personTag();
-  const st = (await db.get('kv', 'libbase')) || {};
-  let base = st.h === h ? st.lib : null;
+  const st = (await db.get('kv', BASE)) || {};
+  // лайки лежат в localStorage, база — в IndexedDB. Если браузер стёр первое, а второе осталось, «пусто» выглядело бы
+  // как «всё удалили»: метка LK рядом с лайками — без неё базе не верим и просто объединяем
+  const base = st.h === h && store.get(LK) === '1' ? st.lib : null;
   const r = await api.libPull(h, base ? st.ver : '');
   let doc = null;
   if (r && !r.same) { try { doc = JSON.parse(r.text); } catch (e) { log('сверка лайков: файл не читается'); } }
   if (doc && (doc.v !== 1 || !doc.lib)) doc = null;
   // с этого места и до replaceLib — без ожиданий: пока ждали сеть, человек мог поставить лайк
   const cur = libSnapshot(), curS = str(cur);
-  // здесь вдруг пусто, а в прошлый раз было не пусто — это пропала память, а не «всё удалили»: ничего не стираем
-  const count = (l) => l.likes.length + l.playlists.length + l.follows.length + l.albums.length;
-  if (base && !count(cur) && count(base) > 4) { log('сверка лайков: здесь пусто — беру общую копию целиком'); base = null; if (r && r.same) { r.same = false; doc = { v: 1, lib: st.lib, ts: st.ts }; } }
   const there = doc ? doc.lib : r && r.same ? base : null;
   const res = there ? mergeLib(base, cur, there) : cur, resS = str(res);
   if (resS !== curS) replaceLib(res);
@@ -47,7 +47,8 @@ async function once(why) {
     ts = Object.fromEntries(Object.entries(ts).sort((a, b) => b[1].t - a[1].t).slice(0, TASTE_DEV));
     ver = (await api.libPush(h, JSON.stringify({ v: 1, n: UNAME || (doc && doc.n) || '', lib: res, ts }), UNAME)) || '';
   }
-  if (push || !r || !r.same) await db.put('kv', 'libbase', { h, ver, lib: JSON.parse(resS), ts });
+  if (push || !r || !r.same) await db.put('kv', BASE, { h, ver, lib: JSON.parse(resS), ts });
+  store.set(LK, '1');
   setExtTaste(ts);
   if (resS !== curS || push) log('сверка лайков (' + why + '): ' + [resS !== curS ? 'взял новое' : '', push ? 'отправил своё' : ''].filter(Boolean).join(', ') + ' — ♥ ' + res.likes.length + ', плейлистов ' + res.playlists.length);
   lastAt = Date.now();

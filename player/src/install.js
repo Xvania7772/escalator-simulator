@@ -32,7 +32,7 @@ export function installScreen() {
       h('img', { src: 'icon-180.png', alt: '' }), h('h1', null, 'Vinyl на экран «Домой»'),
       h('p', { class: 'sub' }, 'Откроется без интернета и без Telegram.'),
       step('1', 'Эта страница должна быть открыта в Safari. Если она внутри Telegram — скопируйте ссылку кнопкой ниже и вставьте в Safari.'),
-      step('2', 'Внизу нажмите «Поделиться» (квадрат со стрелкой вверх), затем «На экран „Домой“» и «Добавить».'),
+      step('2', 'Нажмите «Поделиться» (квадрат со стрелкой вверх; если его не видно — он под «⋯»), затем «На экран „Домой“» и «Добавить».'),
       step('3', 'Откройте Vinyl с экрана «Домой». Если попросит код: ', h('b', null, prettyCode(code))),
       h('button', { class: 'btn wide pri', onclick: (e) => copy(appUrl(code), e.currentTarget) }, 'Скопировать ссылку'),
       h('button', { class: 'btn wide', onclick: (e) => copy(prettyCode(code), e.currentTarget) }, 'Скопировать код'),
