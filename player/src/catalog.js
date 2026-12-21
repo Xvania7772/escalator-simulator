@@ -1,6 +1,7 @@
 import { db } from './db.js';
 import { norm, log, sleep, busy, store, isGone, goneIds, isPhone } from './util.js';
 import { lib, onLib } from './cloud.js';
+import { dzCover } from './deezer.js';
 
 let B = null; // бэкенд (tg или mock)
 export function setBackend(b) { B = b; }
@@ -1749,11 +1750,22 @@ function covMemTrim() {
 const BIG_MEM = 8;
 const bigMem = new Map(); // ключ -> Promise<url|null>
 const bigNo = new Set();
+// Своя крупная мельче нужного (фото в канале бывает 320–600 px) или её нет — берём обложку альбома из Deezer (1000 px).
+const isPC = () => !isPhone() && !/iPhone|iPad|Android/.test(navigator.userAgent);
 export function coverBigUrl(x) {
+  const al = x && (x.al || (x.tracks ? x : null));
+  const need = isPC() ? 760 : 600;
+  return ownBig(x).then((r) => {
+    if (r && r.w >= need) return r.u;
+    if (!al) return r ? r.u : null;
+    return dzCover(al.artist, al.title, al.tracks ? al.tracks.length : 0).then((u) => u || (r ? r.u : null), () => (r ? r.u : null));
+  });
+}
+function ownBig(x) {
   const s = coverSource(x);
   if (!s || s.kind !== 'photo' || bigNo.has(s.k)) return Promise.resolve(null);
   // на компьютере — сначала 1280 px (окно большое, экран часто с масштабом 125–150%), ключ свой ('Y'), под тем же пределом
-  const hi = !isPhone() && !/iPhone|iPad|Android/.test(navigator.userAgent);
+  const hi = isPC();
   const k = (hi ? 'Y' : 'X') + s.k;
   if (bigMem.has(k)) { const p = bigMem.get(k); bigMem.delete(k); bigMem.set(k, p); return p; }
   const p = (async () => {
@@ -1767,13 +1779,15 @@ export function coverBigUrl(x) {
       if (!blob) { if (bigNo.size > 2000) bigNo.clear(); bigNo.add(s.k); return null; }
       await db.put('covers', k, blob); covTouch(k, blob.size); covEvict();
     }
-    return URL.createObjectURL(blob);
+    let w = 9999;
+    try { const bm = await createImageBitmap(blob); w = bm.width; bm.close(); } catch (e) {}
+    return { u: URL.createObjectURL(blob), w };
   })();
   bigMem.set(k, p);
   while (bigMem.size > BIG_MEM) {
     const [ok, op] = bigMem.entries().next().value;
     bigMem.delete(ok);
-    op.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 10000); });
+    op.then((r) => { if (r) setTimeout(() => URL.revokeObjectURL(r.u), 10000); });
   }
   return p;
 }

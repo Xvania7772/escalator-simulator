@@ -3,6 +3,7 @@
 // поэтому — JSONP (проверено на телефоне). В Deezer уходят только имена артистов и их номера в Deezer.
 // Ответы запоминаются на неделю в localStorage (`dzRel`, `dzTop`, с пределами — см. CACHE.md).
 import { store, log, norm } from './util.js';
+import { skel, cleanTitle, artistOk } from './lyrmatch.js';
 
 const API = 'https://api.deezer.com';
 const TTL = 7 * 86400;
@@ -110,5 +111,39 @@ export function fetchTopByName(name, same) {
     } catch (e) { log('Deezer: «Лучшее» у «' + name + '» — не ответил (' + e.message + ')'); return false; }
   })().finally(() => topBusy.delete(k));
   topBusy.set(k, p);
+  return p;
+}
+
+// Крупная обложка альбома (1000 px) — когда своей крупной нет или она мелкая (у фото в канале бывает 320–600 px).
+// Нужна только играющему альбому и открытой странице альбома. В Deezer уходят имя артиста и название альбома.
+// Совпадение — тот же артист и то же название (без года и скобок); среди таких — ближе по числу треков.
+// Ссылки запоминаются в localStorage `dzCov` (не больше COV_MAX, «не нашлось» — на 30 дней; см. CACHE.md),
+// сама картинка — в обычном кеше браузера.
+const COV_MAX = 400, COV_MISS = 30 * 86400;
+const covBusy = new Map();
+const albSk = (t) => skel(cleanTitle(String(t || '').replace(/^\s*(19|20)\d\d\s*[-–—.:]\s*/, '')));
+export function dzCover(artist, title, n) {
+  if (!artist || !title || /^(va|various|сборник)/i.test(artist)) return Promise.resolve(null);
+  const key = norm(artist) + '\t' + norm(title);
+  const e = load('dzCov')[key];
+  if (e && (e.u || now() - e.at < COV_MISS)) return Promise.resolve(e.u || null);
+  if (covBusy.has(key)) return covBusy.get(key);
+  const p = (async () => {
+    const want = albSk(title);
+    if (want.length < 2) return null;
+    const q = 'artist:"' + artist.replace(/["\\]/g, ' ') + '" album:"' + String(title).replace(/["\\]/g, ' ') + '"';
+    const v = await dz('/search/album?q=' + encodeURIComponent(q) + '&limit=15');
+    let best = null, bd = 1e9;
+    for (const r of (v && v.data) || []) {
+      if (!r.cover_xl || albSk(r.title) !== want || !artistOk(r.artist && r.artist.name, artist)) continue;
+      const d = n && r.nb_tracks ? Math.abs(r.nb_tracks - n) : 0;
+      if (d < bd) { bd = d; best = r; }
+    }
+    return best ? best.cover_xl : null;
+  })().then((u) => {
+    const m = load('dzCov'); m[key] = { u: u || 0, at: now() }; save('dzCov', m, COV_MAX);
+    return u;
+  }, (err) => { log('обложка Deezer: ' + err.message); return null; }).finally(() => covBusy.delete(key));
+  covBusy.set(key, p);
   return p;
 }

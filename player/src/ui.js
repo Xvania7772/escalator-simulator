@@ -646,6 +646,14 @@ function followsNew() {
     h('div', { class: 'h2row', onclick: () => go('follows') }, h('h2', null, 'Новое у ваших артистов'), h('span', { class: 'more-link' }, 'Все ›')),
     hscroll(feed.map((x) => feedTile(x, list))));
 }
+// На компьютере экран большой — под волной не пусто: альбомы, которые недавно играли, и ваши артисты
+function pcHome(rec, arts, own) {
+  const seen = new Set(), als = [];
+  for (const t of recent(60)) { const a = t.al; if (a && !seen.has(a.key)) { seen.add(a.key); als.push(a); if (als.length >= 12) break; } }
+  return h('div', null,
+    als.length >= 2 ? section('Недавно играло', hscroll(als.map(albumTile))) : rec.length ? section('Недавно играло', hscroll(rec.map((t) => h('div', { class: 'tile', onclick: () => playContext({ type: 'list', title: 'Недавно играло', list: rec }, t) }, cover(t, 'big'), h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t)))))) : null,
+    arts.length ? section(own ? 'Ваши артисты' : 'Вы слушаете', hscroll(arts.map(artistTile))) : null);
+}
 // цветная карточка под волной: значок, название, число треков и наклонённая обложка в углу
 function quickCard(title, sub, ic, cls, x, onclick) {
   return h('div', { class: 'qc ' + cls, onclick, role: 'button' },
@@ -710,6 +718,7 @@ const VIEWS = {
     const ready = mine.length || C.tracks.length;
     const myArtists = ready ? myTopArtists(8) : [];
     const pop = own ? [] : popularTracks();
+    const wide = isWide();
     // похожие и хиты из Deezer — заранее, чтобы волна по нажатию уже была с ними (не чаще раза в 10 минут)
     if (ready && C.full) setTimeout(() => warmWave(refreshMix).catch(() => {}), 5000);
     const allCard = own
@@ -723,6 +732,7 @@ const VIEWS = {
       waveModes(),
       h('div', { class: 'qk' }, quickCard('Любимое', plural(liked.length, 'трек', 'трека', 'треков'), 'heart', 'fav', liked.find(hasCover), () => go('coll', { type: 'likes', title: 'Любимое' })), allCard),
       lib.follows.length ? followsNew() : null,
+      wide ? pcHome(rec, myArtists, own) : null,
       h('button', { class: 'expl', onclick: () => go('explore') }, h('span', null, h('b', null, 'Обзор'), h('small', null, 'миксы, жанры, новое в канале')), icon('chevron', 22)),
       st.cDone ? null : h('div', { class: 'note' }, 'Свежие посты канала индексируются в фоне' + (C.status.c ? ': ' + C.status.c : '') + '. Поиск по всему каналу работает через Telegram.'));
   },
