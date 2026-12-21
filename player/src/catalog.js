@@ -419,6 +419,31 @@ function applyIndexMeta() {
   M.top = Math.max(M.top || 0, idxTop());
   M.done = true;
 }
+// Недокачанный файл каталога: куски по 512 КБ лежат в kv `cdl:<номер>`, `cdl` — какой это файл. Закрыли плеер на 46% —
+// следующий запуск продолжит. Хранится один файл; скачался, или вышел новый — куски удаляются
+const partStore = {
+  async load(sig) {
+    if ((await db.get('kv', 'cdl')) !== sig) { await partStore.clear(); await db.put('kv', 'cdl', sig); return []; }
+    const out = [];
+    for (const k of await db.keys('kv')) if (/^cdl:\d+$/.test(k)) { const b = await db.get('kv', k); if (b && b.length) out.push([+k.slice(4), b]); }
+    if (out.length) log('каталог канала: продолжаю с места обрыва, уже есть ' + (out.reduce((s, x) => s + x[1].length, 0) / 1048576).toFixed(1) + ' МБ');
+    return out;
+  },
+  save: (i, b) => db.put('kv', 'cdl:' + i, new Uint8Array(b)),
+  async clear() { for (const k of await db.keys('kv')) if (/^cdl(:\d+)?$/.test(k)) await db.del('kv', k); },
+};
+// обрыв связи не должен откладывать каталог до следующего запуска: куски уже на диске, пробуем ещё
+async function getCatalogFile(f, onProgress) {
+  const parts = f.bytes > 2097152 ? partStore : null;
+  for (let a = 1; ; a++) {
+    try { return await B.catalogDownload(f.id, onProgress, parts); }
+    catch (e) {
+      if (a >= 6) throw e;
+      log('каталог канала: ' + (e.errorMessage || e.message) + ' — продолжу через ' + a * 5 + ' с');
+      await sleep(a * 5000);
+    }
+  }
+}
 // скачиваем новые файлы каталога, если индексатор их обновил. true — каталог канала есть
 async function syncChannelIndex() {
   if (typeof DecompressionStream === 'undefined' || typeof TextDecoderStream === 'undefined') { log('каталог канала: телефон не умеет распаковывать — индексирую по-старому'); return false; }
@@ -441,8 +466,9 @@ async function syncChannelIndex() {
       const mb = (f.bytes / 1048576).toFixed(1);
       setStage('каталог канала: скачиваю ' + mb + ' МБ…');
       const t0 = Date.now();
-      const bytes = await B.catalogDownload(f.id, (got, total) => setStage('каталог канала: ' + Math.round((got / Math.max(1, total)) * 100) + '% из ' + mb + ' МБ'));
+      const bytes = await getCatalogFile(f, (got, total) => setStage('каталог канала: ' + Math.round((got / Math.max(1, total)) * 100) + '% из ' + mb + ' МБ'));
       const blob = new Blob([bytes]);
+      await partStore.clear(); // сначала освобождаем место: файл целиком уже в памяти
       await db.put('kv', 'cidx:' + name, blob);
       cidx = { ...(cidx || {}), [name]: { id: f.id, top: f.top, built: f.built, nA: f.nA, bytes: bytes.length } };
       await db.put('kv', 'cidx', cidx);
@@ -650,6 +676,7 @@ export function indexStats() {
 export async function resetIndex() {
   await db.clear('pages');
   cidx = null; await db.del('kv', 'cidx'); for (const { name } of SLOTS) await db.del('kv', 'cidx:' + name);
+  await partStore.clear();
   AM = null; amId = 0; await db.del('kv', 'amet');
   bcSig = ''; await db.del('kv', 'bcache');
   for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }

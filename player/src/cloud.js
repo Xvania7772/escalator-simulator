@@ -201,10 +201,10 @@ export function unbanArtist(an) { lib.ban.a = lib.ban.a.filter((x) => x.an !== a
 export const remoteTaste = { aw: new Map(), v: 0, mon: [] }; // mon — итоги по месяцам с других устройств (по одному объекту на устройство)
 const TASTE_MAX_AGE = 120 * 86400;
 // вкус из общей копии (libsync.js): {id устройства: выжимка}; myTaste — своя последняя выжимка
-let extTaste = {}, myTaste = null;
+let extTaste = {}, myTaste = null, shared = new Set(); // shared — устройства с общей историей: их прослушивания уже в наших счётчиках
 export const ownTaste = () => (myTaste ? { id: devId(), j: myTaste } : null);
-export function setExtTaste(o) { extTaste = o || {}; return loadTaste(); }
-function devId() {
+export function setExtTaste(o, sd) { extTaste = o || {}; shared = new Set(Array.isArray(sd) ? sd : []); return loadTaste(); }
+export function devId() {
   let d = store.get('dev_id');
   if (!d || !/^[a-z0-9]{6,12}$/.test(d)) { d = Math.random().toString(36).slice(2, 10); store.set('dev_id', d); }
   return d;
@@ -220,19 +220,19 @@ export async function loadTaste() {
     const now = Date.now() / 1000;
     const aw = new Map(), mons = [];
     let n = 0;
-    const take = (j) => {
-      for (const [an, w] of j.a) if (typeof an === 'string' && typeof w === 'number') aw.set(an, (aw.get(an) || 0) + w);
+    const take = (j, d) => {
+      if (!shared.has(d)) for (const [an, w] of j.a) if (typeof an === 'string' && typeof w === 'number') aw.set(an, (aw.get(an) || 0) + w);
       if (j.m && typeof j.m === 'object') mons.push(j.m);
       n++;
     };
-    for (const [d, j] of Object.entries(extTaste)) if ('tst-' + d !== me && !names.includes('tst-' + d) && j && Array.isArray(j.a) && now - (j.t || 0) < TASTE_MAX_AGE) take(j);
+    for (const [d, j] of Object.entries(extTaste)) if ('tst-' + d !== me && !names.includes('tst-' + d) && j && Array.isArray(j.a) && now - (j.t || 0) < TASTE_MAX_AGE) take(j, d);
     for (const name of names.slice(0, 20)) {
       const s = await cloudRead(name);
       let j = null;
       try { j = s ? JSON.parse(s) : null; } catch (e) {}
       if (!j || !Array.isArray(j.a)) continue;
       if (now - (j.t || 0) > TASTE_MAX_AGE) { await cloudWrite(name, ''); await csDel([name]); continue; }
-      take(j);
+      take(j, name.slice(4));
     }
     remoteTaste.aw = aw; remoteTaste.mon = mons; remoteTaste.v++;
     if (n) log('вкус с других устройств: ' + n + ' шт., ' + aw.size + ' артистов');

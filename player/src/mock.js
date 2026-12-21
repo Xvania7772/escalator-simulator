@@ -127,9 +127,20 @@ export async function logRead() { await sleep(100); return mlog.slice().reverse(
 export async function logPrune() {}
 // тест: window.__mockIdx = [{id, kind, v, top, nA, bytes}] — файлы каталога; сам файл берётся по адресу __idx/<id>
 export async function catalogFiles() { return window.__mockIdx || null; }
-export async function catalogDownload(id, onProgress) {
+export async function catalogDownload(id, onProgress, parts) {
   const r = await fetch('__idx/' + id);
   const b = new Uint8Array(await r.arrayBuffer());
+  // проверка докачки: по кускам, как tg.js; __mockStop — «обрыв» после стольких кусков
+  if (parts && window.__mockStop != null) {
+    const C = 524288, n = Math.ceil(b.length / C), out = new Uint8Array(b.length), got = new Set();
+    for (const [i, x] of await parts.load(id + ':' + b.length)) { out.set(x, i * C); got.add(i); }
+    window.__mockParts = { had: got.size, n, took: 0 };
+    for (let i = 0; i < n; i++) if (!got.has(i)) {
+      if (window.__mockParts.took >= window.__mockStop) { window.__mockParts.stuck = true; await new Promise(() => {}); }
+      const x = b.slice(i * C, (i + 1) * C); await sleep(15); out.set(x, i * C); got.add(i); window.__mockParts.took++; await parts.save(i, x); onProgress(got.size * C, b.length);
+    }
+    return out;
+  }
   onProgress(b.length, b.length);
   return b;
 }

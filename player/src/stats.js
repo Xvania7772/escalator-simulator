@@ -57,6 +57,20 @@ export function saveStats() {
   monPrune(); if (secAcc >= 1) { monNow().s += Math.round(secAcc); secAcc = 0; } store.setJson(ukey('histT'), histT); store.setJson(ukey('mon'), mon);
   statsVer.v++;
 }
+// общая история с другими устройствами человека (libsync.js, statmerge.js)
+export function statSnapshot() {
+  const t = {}, add = (o, i) => { for (const k of Object.keys(o)) (t[k] || (t[k] = [0, 0, 0]))[i] = o[k]; };
+  add(plays, 0); add(lastPlayed, 1); add(skips, 2);
+  const off = hist.length - histT.length;
+  return { t, h: hist.map((k, i) => [k, i >= off ? histT[i - off] || 0 : 0]) };
+}
+export function replaceStats(s) {
+  const put = (o, i) => { for (const [k, v] of Object.entries(s.t)) if (v[i]) o[k] = v[i]; };
+  put(plays, 0); put(lastPlayed, 1); put(skips, 2);
+  hist.length = 0; histT.length = 0;
+  for (const [k, t] of s.h.slice(-1500)) { hist.push(k); histT.push(t); }
+  saveStats();
+}
 export function markListened(key, artists) {
   const now = Math.floor(Date.now() / 1000);
   // у старых записей истории нет времени — выравниваем, чтобы histT[i] относилось к hist[i]

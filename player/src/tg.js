@@ -670,8 +670,9 @@ async function catalogFilesNow() {
   log('каталог канала: файлов ' + out.length + (out.length ? ' (' + out.map((f) => f.kind + ' v' + f.v).join(', ') + ')' : ''));
   return out;
 }
-export async function catalogDownload(id, onProgress = () => {}) {
-  return (await download('k', id, onProgress, { cancelled: false }, 8)).bytes;
+// parts — где хранить скачанные куски (catalog.js), чтобы продолжить после обрыва или закрытия
+export async function catalogDownload(id, onProgress = () => {}, parts = null) {
+  return (await download('k', id, onProgress, { cancelled: false, parts }, 8)).bytes;
 }
 
 // Канал, группа и служебный канал запоминаются (id и ключ доступа — строка в localStorage на каждый):
@@ -1118,6 +1119,14 @@ async function downloadOnce(src, id, onProgress, ctl, threads) {
     const i = later.shift(); taken[i] = 1;
     return i;
   };
+  if (ctl.parts) {
+    for (const [i, b] of await ctl.parts.load(String(doc.id) + ':' + size + ':' + CHUNK)) {
+      if (!(i >= 0 && i < parts) || got[i] || b.length !== Math.min(CHUNK, size - i * CHUNK)) continue;
+      out.set(b, i * CHUNK); got[i] = taken[i] = 1; bytes += b.length;
+    }
+    while (contig < parts && got[contig]) contig++;
+    lead = contig;
+  }
   const tw = performance.now();
   let tFirst = 0, bFirst = 0, paceLogged = false;
   // экономно: втрое быстрее, чем трек играет (не меньше PACE_MIN). ctl.pace(скачано подряд, размер) — решает плеер
@@ -1141,6 +1150,7 @@ async function downloadOnce(src, id, onProgress, ctl, threads) {
       if (ctl.cancelled) return;
       out.set(b, i * CHUNK);
       got[i] = 1;
+      if (ctl.parts) ctl.parts.save(i, b);
       const c0 = contig, l0 = lead;
       while (contig < parts && got[contig]) contig++;
       if (fl) {

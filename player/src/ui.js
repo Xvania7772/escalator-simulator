@@ -1668,6 +1668,7 @@ function runSearch() {
     try { mine = topGenres(6).map((k) => C.genres.get(k)).filter(Boolean); } catch (e) {}
     const gs = [...new Set(mine.concat([...C.genres.values()].sort((a, b) => b.albums.length - a.albums.length)))].slice(0, 40);
     fill(searchOut,
+      indexStats().cDone ? null : h('div', { class: 'note' }, h('div', null, 'Каталог ещё загружается. Жанры и остальные песни появятся здесь сами.'), h('div', { class: 'sub', 'data-sub': 'stage' }, C.status.stage || '')),
       h('button', { class: 'btn wide flt-open', onclick: () => go('filter') }, icon('shuffle', 20), 'Фильтр и «Случайно»'),
       recentSearches(),
       gs.length ? section('Жанры', h('div', { class: 'gcards' }, gs.slice(0, 12).map(genreCard)),
