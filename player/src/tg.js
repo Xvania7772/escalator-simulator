@@ -1050,8 +1050,8 @@ export async function logPrune(days = 14) {
 const sizeBytes = (s) => (s.className === 'PhotoSizeProgressive' ? (s.sizes || []).slice(-1)[0] || 0 : s.size || 0);
 function pickSize(sizes, big) {
   const ok = (sizes || []).filter((s) => s.className === 'PhotoSize' || s.className === 'PhotoSizeProgressive');
-  // big — для полноэкранного плеера и страницы альбома: 800 px (x), иначе 1280 (y); не больше 500 КБ (берём одним куском)
-  if (big) { for (const t of ['x', 'y']) { const s = ok.find((z) => z.type === t); if (s && sizeBytes(s) && sizeBytes(s) <= 500000) return s; } return null; }
+  // big — для полноэкранного плеера и страницы альбома: 800 px (x), иначе 1280 (y); big === 2 (компьютер) — наоборот; не больше 500 КБ (берём одним куском)
+  if (big) { for (const t of big === 2 ? ['y', 'x'] : ['x', 'y']) { const s = ok.find((z) => z.type === t); if (s && sizeBytes(s) && sizeBytes(s) <= 500000) return s; } return null; }
   for (const t of ['m', 'x', 'y', 's']) { const s = ok.find((z) => z.type === t); if (s) return s; }
   return ok[ok.length - 1];
 }

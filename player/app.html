@@ -201,7 +201,7 @@ textarea.imp { width: 100%; color: inherit; min-height: 180px; resize: vertical;
 .chips.wmode { margin: 0 -16px 14px; padding: 0 16px; scrollbar-width: none; } .wmode::-webkit-scrollbar { display: none; }
 .partial { margin: 6px 0 2px; font-size: 13px; color: var(--mut); }
 .grid.pk { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; } .grid.pk .tt { font-size: 13px; }
-.chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; } .chips.wrap { flex-wrap: wrap; }
+.chips { display: flex; gap: 8px; margin: 6px 0; overflow-x: auto; scrollbar-width: none; } .chips::-webkit-scrollbar { display: none; } .chips.wrap { flex-wrap: wrap; }
 .chip { padding: 7px 13px; border-radius: 16px; background: var(--card); font-size: 14px; white-space: nowrap; }
 .flt-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 -16px; padding: 8px 16px 10px; }
 .flt-bar .flt-count { width: 100%; }
@@ -261,7 +261,7 @@ textarea.imp { width: 100%; color: inherit; min-height: 180px; resize: vertical;
 .fp-top { margin-bottom: 14px; }
 .fp-cov { width: min(100%, 46vh, calc(100vh - var(--st) - var(--sb) - 400px)); min-width: 140px; aspect-ratio: 1; height: auto; border-radius: 12px; font-size: 110px; box-shadow: 0 18px 44px rgba(0,0,0,.45); flex: none; transition: transform .45s cubic-bezier(.2,.8,.2,1), box-shadow .45s; }
 .fp-meta .fp-sh { color: var(--mut); }
-.queue { flex: 1; overflow-y: auto; margin: 8px -6px; padding: 0 6px; }
+.queue { flex: 1; overflow-y: auto; overflow-x: hidden; margin: 8px -6px; padding: 0 6px; }
 .queue h2 { font-size: 15px; margin: 14px 0 4px; }
 .stc { display: flex; align-items: center; gap: 10px; margin: 18px 0 4px; padding: 14px 16px; border-radius: 14px; background: linear-gradient(120deg, color-mix(in srgb, var(--acc) 30%, var(--bg2, var(--card))), var(--card)); cursor: pointer; }
 .stc .mid { flex: 1; min-width: 0; } .stc .tt { font-weight: 700; font-size: 16px; } .stc .ts { margin-top: 3px; }
@@ -366,6 +366,9 @@ html.playing .eq b { animation: eqb .9s ease-in-out infinite alternate; }
 /* ---------- мышь (компьютер): подсветка под курсором, ▶ вместо номера ---------- */
 @media (hover: hover) and (pointer: fine) {
   .list > .row, .queue .row { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; }
+  .queue { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
+  /* полосы прокрутки Windows — тонкие и под цвет */
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg) 18%, transparent) transparent; }
   .row:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
   .row:active { opacity: 1; background: color-mix(in srgb, var(--fg) 11%, transparent); }
   .row[data-k]:hover .num { font-size: 0; }

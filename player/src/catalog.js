@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { norm, log, sleep, busy, store, isGone, goneIds } from './util.js';
+import { norm, log, sleep, busy, store, isGone, goneIds, isPhone } from './util.js';
 import { lib, onLib } from './cloud.js';
 
 let B = null; // бэкенд (tg или mock)
@@ -1752,14 +1752,16 @@ const bigNo = new Set();
 export function coverBigUrl(x) {
   const s = coverSource(x);
   if (!s || s.kind !== 'photo' || bigNo.has(s.k)) return Promise.resolve(null);
-  const k = 'X' + s.k;
+  // на компьютере — сначала 1280 px (окно большое, экран часто с масштабом 125–150%), ключ свой ('Y'), под тем же пределом
+  const hi = !isPhone() && !/iPhone|iPad|Android/.test(navigator.userAgent);
+  const k = (hi ? 'Y' : 'X') + s.k;
   if (bigMem.has(k)) { const p = bigMem.get(k); bigMem.delete(k); bigMem.set(k, p); return p; }
   const p = (async () => {
     let blob = await db.get('covers', k);
     if (blob) covTouch(k, blob.size);
     else {
       await slot();
-      try { blob = await B.cover(s.src, s.id, s.kind, true); }
+      try { blob = await B.cover(s.src, s.id, s.kind, hi ? 2 : true); }
       catch (e) { if (covErrs++ < 5) log('крупная обложка: ' + (e.errorMessage || e.message)); bigMem.delete(k); return null; }
       finally { release(); }
       if (!blob) { if (bigNo.size > 2000) bigNo.clear(); bigNo.add(s.k); return null; }
