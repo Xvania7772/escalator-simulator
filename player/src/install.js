@@ -25,8 +25,8 @@ export async function install() {
 }
 // Заставка: убрать, когда экран готов
 export function hideSplash() {
-  const s = $('spl'); if (!s || s.classList.contains('off')) return;
-  s.classList.add('off'); setTimeout(() => s.remove(), 350);
+  store.del('boot_try'); // запуск удался (docs/index.html)
+  for (const s of document.querySelectorAll('#spl:not(.off)')) { s.classList.add('off'); setTimeout(() => s.remove(), 350); }
 }
 // Картинка, которую iPhone показывает в самый первый миг, пока страница ещё не открыта. Без неё там чёрный экран.
 // Нужна точно под экран телефона, поэтому рисуем на месте (нигде не хранится). iOS берёт её, когда добавляют значок

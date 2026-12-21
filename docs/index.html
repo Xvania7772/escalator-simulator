@@ -35,9 +35,13 @@ html.app body{background:#000} html.app #m{position:fixed;left:24px;right:24px;t
   if (!inTg) document.documentElement.className = 'app';
   let html = null, how = 'net', fresh = false;
   try { fresh = sessionStorage.getItem('fresh') === '1'; sessionStorage.removeItem('fresh'); } catch (e) {}
+  // Два запуска подряд не дошли до конца (main.js снимает метку, когда экран готов) — страница в памяти, похоже,
+  // сломана: берём свежую из сети. Нет сети — откроем ту, что есть
+  try { const n = +localStorage.getItem('boot_try') || 0; localStorage.setItem('boot_try', n + 1); if (n >= 2) fresh = true; } catch (e) {}
   // только страница, чей код сам обновляет память (метка boot2); старую из памяти не берём — иначе застряли бы на ней
   if (!fresh) { try { html = localStorage.getItem(K); if (html && html.indexOf('data-boot2') >= 0) how = 'ls'; else html = null; } catch (e) {} }
   if (!html) {
+    setTimeout(() => { const m = document.getElementById('m'); if (m) m.className = ''; }, 6000);
     try {
       const r = await fetch('app.html?ts=' + Date.now(), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
@@ -57,6 +61,9 @@ html.app body{background:#000} html.app #m{position:fixed;left:24px;right:24px;t
     if (m) html = html.replace('</title>', () => '</title>' + m[1] + (ios ? '' : '<link rel="manifest" href="manifest.webmanifest">'));
     html = html.replace('<html ', '<html class="app" ');
   }
+  // Страница из памяти пишется прямо во время разбора этой, и document.open() её не стирает: без уборки заставка загрузчика
+  // осталась бы поверх плеера. Своя заставка есть в app.html
+  for (const id of ['spl', 'm']) { const e = document.getElementById(id); if (e) e.remove(); }
   document.open(); document.write(html); document.close();
 })();
 </script></body></html>
