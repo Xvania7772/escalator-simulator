@@ -76,8 +76,15 @@ sessSave();
 
 // ---------- кто открыл приложение ----------
 // У каждого члена семьи свой Telegram — свои лайки, плейлисты, история
-export const UID = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 'anon');
-export const UNAME = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || '';
+// Отдельное приложение (экран «Домой», applink.js): Telegram не скажет, кто это, — человек известен по коду, которым
+// подключили приложение (app_uid), имя приходит вместе с лайками (app_name)
+const ls0 = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+export const APP = !tg && !!ls0('app_uid');
+export const UID = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || (!tg && ls0('app_uid')) || 'anon');
+export const UNAME = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || (!tg && ls0('app_name')) || '';
+export const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// открыто значком с экрана «Домой», а не во вкладке
+export const isStandalone = () => { try { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; } catch (e) { return false; } };
 
 // ---------- localStorage ----------
 export const store = {
@@ -176,5 +183,5 @@ export function withTimeout(p, ms, what) {
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('таймаут: ' + what)), ms); })]).finally(() => clearTimeout(t));
 }
 // «На весь экран»: своя настройка у каждого устройства; если не трогали — на телефоне да, на компьютере окно
-export const isPhone = () => !!(tg && /^(android|ios)$/.test(tg.platform || ''));
+export const isPhone = () => (tg ? /^(android|ios)$/.test(tg.platform || '') : isIOS || /Android/.test(navigator.userAgent));
 export const fsOn = () => { const v = store.get('fullscreen'); return v ? v !== '0' : isPhone(); };

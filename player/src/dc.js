@@ -7,6 +7,7 @@ import { AuthKey } from 'telegram/crypto/AuthKey';
 import { Api } from 'telegram/tl';
 import { LAYER } from 'telegram/tl/AllTLObjects';
 import { store, sleep } from './util.js';
+export * from './net.js';
 
 const DC_MAX = 4; // всего их пять, один — основной
 const INIT_WAIT = 5000;
@@ -126,26 +127,4 @@ export function usedDc(dc) {
   const a = recentDcs();
   if (!dc || a[0] === dc) return;
   store.set('dc_files', [dc, ...a.filter((x) => x !== dc)].slice(0, RECENT).join(','));
-}
-
-// ---------- сеть ----------
-let lies = false; // «сети нет», а Telegram отвечает (бывает на компьютере с VPN) — больше этому не верим
-const offline = () => !lies && typeof navigator !== 'undefined' && navigator.onLine === false;
-export const netOk = () => { if (offline()) lies = true; };
-// Сети нет (тоннель, самолёт) — ждём, а не тратим попытки. true — ждали. Телефон иногда ошибается, что сети нет,
-// поэтому не дольше maxMs: потом всё равно пробуем
-export async function netWait(maxMs = 8000, alive = () => true) {
-  if (!offline()) return false;
-  const end = Date.now() + maxMs;
-  while (offline() && alive() && Date.now() < end) await sleep(250);
-  return true;
-}
-// пауза до повтора; появилась сеть — сразу
-export function backoff(ms) {
-  if (typeof window === 'undefined') return sleep(ms);
-  return new Promise((res) => {
-    const done = () => { clearTimeout(t); window.removeEventListener('online', done); res(); };
-    const t = setTimeout(done, ms);
-    window.addEventListener('online', done);
-  });
 }

@@ -39,7 +39,8 @@ const DATA = build();
 // для проверок: настоящие данные можно подложить через window.__mockData = { g, c }
 if (typeof window !== 'undefined' && window.__mockData) Object.assign(DATA, window.__mockData);
 
-export async function init() { await sleep(200); }
+import { noNet, netWait } from './net.js';
+export async function init(ui) { if (noNet()) { ui.net(false); while (await netWait(60000)); ui.net(true); } await sleep(200); }
 // window.__mockRelative = true — проверить, как видит приложение родственник
 export async function groupCreatorId() { return window.__mockRelative ? 'someone' : 'anon'; }
 export const viaFamily = () => !!window.__mockRelative;
@@ -53,6 +54,11 @@ export async function indexerKey() { await sleep(500); return 'C'.repeat(400); }
 export async function indexerStatus() { await sleep(100); return null; }
 export async function familyList() { await sleep(200); return fam.slice(); }
 export async function familyRevoke(hash) { const i = fam.findIndex((x) => x.hash === hash); if (i >= 0) fam.splice(i, 1); }
+// приложение на экран «Домой»: общая копия лайков — в localStorage тестовой страницы
+export async function appLink(h, own) { await sleep(300); window.__mockAppLink = [h, own]; return 'K7PQ2MXZ4RT'; }
+const docGet = () => { try { return JSON.parse(localStorage.getItem('mock_doc') || 'null'); } catch (e) { return null; } };
+export async function libPull(h, ver) { await sleep(50); const d = docGet(); return !d || d.h !== h ? null : d.ver === ver ? { ver, same: true } : { ver: d.ver, text: d.text }; }
+export async function libPush(h, text) { await sleep(50); const ver = String(Date.now()); localStorage.setItem('mock_doc', JSON.stringify({ h, ver, text })); return ver; }
 export async function resolve() { return { g: true, c: true }; }
 export function connected() { return true; }
 export async function topics() {
@@ -76,6 +82,7 @@ export async function download(src, id, onProgress, ctl) {
 async function download0(src, id, onProgress, ctl) {
   // тест удалённого поста: window.__mockGone = ['g12', …] — как Telegram: «сообщение не найдено»
   if (window.__mockGone && window.__mockGone.includes(src + id)) { await sleep(50); const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; throw e; }
+  if (noNet()) { await sleep(50); throw new Error('mock: нет сети'); }
   const f = 't2_' + ((id % 5) + 1) + '.flac';
   const r = await fetch(f);
   const b = new Uint8Array(await r.arrayBuffer());

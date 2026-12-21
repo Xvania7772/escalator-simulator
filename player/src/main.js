@@ -1,15 +1,17 @@
-import { bootFrom, refreshLater } from './boot.js';
-import { tg, log, sleep, store, UID, fsOn, ukey } from './util.js';
+import { bootFrom, refreshLater, offlineShell } from './boot.js';
+import { tg, log, sleep, store, UID, fsOn, ukey, APP, isIOS, isStandalone } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, C } from './catalog.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, trackByKey, C } from './catalog.js';
 import { setPlayerBackend, restore, warmRestored, recent, audio, checkHandoff } from './player.js';
 import { startRemoteLog } from './rlog.js';
 import { levelAfter } from './level.js';
 import { loadLib } from './cloud.js';
-import { loadOffline } from './offline.js';
+import { loadOffline, resumeDownloads } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
 import { lib } from './cloud.js';
+import { startLibSync } from './libsync.js';
+import { urlCode, installScreen } from './install.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
@@ -56,12 +58,15 @@ const backend = {
   logRead: async (n) => { await ready; return impl.logRead(n); },
   logPrune: async () => { await ready; return impl.logPrune(); },
   speedTest: async (...a) => { await ready; return impl.speedTest(...a); },
+  libPull: async (...a) => { await ready; return impl.libPull(...a); },
+  libPush: async (...a) => { await ready; return impl.libPush(...a); },
+  appLink: async (...a) => { await ready; return impl.appLink(...a); },
   isOwner: () => ownerNow(),
 };
 setBackend(backend);
 setPlayerBackend(backend);
 
-log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platform : 'нет') + (isMock ? ' [ТЕСТОВЫЕ ДАННЫЕ]' : ''));
+log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platform : 'нет' + (isStandalone() ? ', приложение с экрана «Домой»' : ', браузер')) + (isMock ? ' [ТЕСТОВЫЕ ДАННЫЕ]' : ''));
 // сколько открывалась сама страница — до этого момента Telegram показывает свою заставку и наш лог ещё пуст
 try {
   const res = performance.getEntriesByType('resource');
@@ -82,6 +87,9 @@ refreshLater(log); // свежая версия плеера — в фоне, к
 // библиотека Telegram на непонятный ответ сервера показывает окно alert() — сам ответ она пропускает, работе это не мешает
 window.alert = (m) => log('alert: ' + m);
 (async () => {
+  if (!tg) offlineShell(log);
+  // iPhone: сайт во вкладке и значок на «Домой» — разная память. Вход по коду — один раз, поэтому не здесь, а в приложении
+  if (!tg && isIOS && !isStandalone() && !isMock && !store.get('tg_session') && urlCode()) await installScreen();
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
   if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
@@ -108,7 +116,7 @@ window.alert = (m) => log('alert: ' + m);
   // Связь с Telegram не ждёт каталога: на iPhone его сборка — секунды (660 тыс. треков), и раньше подключение
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
-    const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    const startParam = tg ? tg.initDataUnsafe && tg.initDataUnsafe.start_param : urlCode();
     await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr,
       net: (ok) => { setStage(ok ? '' : 'нет связи с Telegram — подключусь, как появится. Скачанное играет'); } }, startParam);
     await impl.resolve();
@@ -147,7 +155,7 @@ window.alert = (m) => log('alert: ' + m);
       store.set(ownKey, own ? '1' : '0');
       setOwner(own);
       log(own ? 'вы — владелец (' + (cid === UID ? 'создатель группы' : 'вход в твинк без ссылки') + ')' : 'пользователь: ' + UID + ' (вход по ссылке)');
-    });
+    }).catch(() => {});
   } catch (e) {
     log('ОШИБКА входа: ' + (e.errorMessage || e.message || e));
     setStage('нет связи с Telegram — откройте ⚙ → лог');
@@ -155,6 +163,9 @@ window.alert = (m) => log('alert: ' + m);
     return;
   }
   startRemoteLog(backend, () => !audio.paused);
+  setTimeout(() => resumeDownloads(trackByKey), 12000);
+  setTimeout(() => startLibSync(backend).catch((e) => log('сверка лайков: ' + e.message)), APP ? 500 : 6000);
+  if (tg && impl.appLinkWipe) setTimeout(() => impl.appLinkWipe().catch(() => {}), 60000);
   await sync();
   // новое у подписок — сказать один раз за запуск (лента — на главной и в «Подписках»)
   const tellFollows = () => {

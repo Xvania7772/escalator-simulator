@@ -13,7 +13,8 @@ import { computeCheck } from 'telegram/Password';
 import { CTR as TgCTR } from 'telegram/crypto/crypto';
 import { IGE as TgIGE } from 'telegram/crypto/IGE';
 import { patchCtr, patchIge } from './fastctr.js';
-import { attachDc, dropSenders, recentDcs, usedDc, netWait, netOk, backoff } from './dc.js';
+import { attachDc, dropSenders, recentDcs, usedDc } from './dc.js';
+import { netWait, netOk, backoff, setLink, noNet } from './net.js';
 import { flacLead } from './flachead.js';
 import { store, log, sleep, withTimeout, UNAME, isGone, markGone, unGone, tg } from './util.js';
 import * as inv from './invite.js';
@@ -103,11 +104,12 @@ export function parseFamily(code) {
     const c = (code || '').trim().replace(/^.*startapp=/, '').replace(/[^A-Za-z0-9_-].*$/, '');
     if (c.length < 300) return null;
     const b = unb64u(c);
-    if (![2, 3, 4].includes(b[0]) || b.length < 280) return null;
-    return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64'), shared: b[0] === 3, key: b[0] === 4, code: c };
+    if (![2, 3, 4, 6].includes(b[0]) || b.length < 280) return null;
+    return { apiId: b.readUInt32BE(1), apiHash: b.slice(5, 21).toString('hex'), session: '1' + b.slice(21).toString('base64'), shared: b[0] === 3, key: b[0] === 4, code: c, ...(b[0] === 6 ? { app: (/\.([0-9a-f]{16})\.([01])$/.exec((code || '').trim()) || []).slice(1) } : {}) };
   } catch (e) { return null; }
 }
 function applyFamily(f) {
+  if (f.app) { applyApp(f); return; }
   store.set('fam_via', '1'); // это устройство вошло по ссылке от владельца — значит, оно не владелец
   store.set('fam_pending', f.key ? 'key' : f.shared ? 'shared' : 'own');
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
@@ -364,6 +366,103 @@ async function makeLinkOneTime(shared) {
 }
 
 // Кто подключён из семьи (сессии твинка с именем «Vinyl · …»)
+// ---------- приложение на экран «Домой» ----------
+// Telegram без интернета мини-приложения не открывает (адрес страницы он каждый раз спрашивает у своего сервера),
+// поэтому для офлайна Vinyl ставится отдельно, как сайт на экран «Домой». У него своя память и свой вход:
+// «Vinyl · <имя> · приложение» — его видно в «Семье» и можно отключить. Вход передаётся коротким кодом (invite.js).
+// Длинный код: пачка входа + «.<метка человека>.<владелец ли>» — без имени и номера Telegram.
+const APP_DM = 'Vinyl · приложение';
+const APP_LINK_AGE = 20 * 3600000; // код живёт сутки, потом стирается с telegra.ph
+function applyApp(f) {
+  const [h, own] = f.app;
+  if (!h) return;
+  for (const k of ['fam_via', 'fam_link', 'fam_pending', 'fam_new', 'vlib_id', 'app_name']) store.del(k);
+  store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
+  store.set('tg_dm', APP_DM); store.set('app_uid', 'a' + h);
+  if (own === '1') store.set('owner@a' + h, '1'); else { store.set('fam_via', '1'); store.del('owner@a' + h); }
+  log('приложение подключено');
+}
+export async function appLink(h, own, askPassword) {
+  const old = (store.get('app_link') || '').split(':');
+  if (old[2] && Date.now() - old[2] < APP_LINK_AGE) return old[0];
+  await appLinkWipe();
+  let c2;
+  try { c2 = await newLoginVia(client, (UNAME || 'семья').slice(0, 24) + ' · приложение', askPassword); }
+  catch (e) { if (e.code === '2FA') throw new Error('нужен облачный пароль твинка'); throw e; }
+  try {
+    const long = packFamily(parseInt(store.get('api_id'), 10), store.get('api_hash'), c2.session.save(), false, 6) + '.' + h + '.' + (own ? 1 : 0);
+    let tok = store.get('tph_tok');
+    if (!tok) { tok = await withTimeout(inv.account(), 15000, 'telegra.ph'); store.set('tph_tok', tok); }
+    const r = await withTimeout(inv.publish(long, tok), 40000, 'telegra.ph');
+    store.set('app_link', r.code + ':' + r.path + ':' + Date.now());
+    log('код для приложения готов');
+    try { await c2.disconnect(); } catch (e) {}
+    return r.code;
+  } catch (e) {
+    try { await c2.invoke(new Api.auth.LogOut()); } catch (er) {} // код не вышел — вход, который только что создали, не нужен
+    try { await c2.disconnect(); } catch (er) {}
+    throw e;
+  }
+}
+// код старше суток — стираем страницу с шифром
+export async function appLinkWipe() {
+  const old = (store.get('app_link') || '').split(':');
+  if (!old[2] || Date.now() - old[2] < APP_LINK_AGE) return;
+  if (old[1] && store.get('tph_tok')) await inv.wipe(old[1], store.get('tph_tok'));
+  store.del('app_link');
+}
+
+// Лайки и плейлисты для приложения: облако Telegram (CloudStorage) видно только внутри Telegram, поэтому общая копия —
+// файл в «Избранном» твинка, одно сообщение на человека, правится на месте (libsync.js)
+const VL = '#vlib_';
+const self = () => new Api.InputPeerSelf();
+const vlOk = (m, h) => m && m.className === 'Message' && (m.message || '').startsWith(VL + h) && m.media && m.media.document;
+async function vlFind(h) {
+  const [h0, id] = (store.get('vlib_id') || '').split(':');
+  if (h0 === h && id) {
+    const r = await withTimeout(client.invoke(new Api.messages.GetMessages({ id: [new Api.InputMessageID({ id: +id })] })), 20000, 'лайки');
+    if (vlOk(r.messages[0], h)) return r.messages.slice(0, 1);
+  }
+  const r = await withTimeout(client.invoke(new Api.messages.Search({ peer: self(), q: VL + h, filter: new Api.InputMessagesFilterEmpty(),
+    minDate: 0, maxDate: 0, offsetId: 0, addOffset: 0, limit: 10, maxId: 0, minId: 0, hash: BigInt(0) })), 20000, 'лайки');
+  return (r.messages || []).filter((m) => vlOk(m, h)).sort((a, b) => (b.editDate || b.date) - (a.editDate || a.date));
+}
+const vlVer = (m) => String(m.media.document.id);
+// {ver, text} — что лежит; {ver, same: true} — то же, что видели (ver); null — ещё ничего нет
+export async function libPull(h, ver) {
+  const m = (await vlFind(h))[0];
+  if (!m) return null;
+  store.set('vlib_id', h + ':' + m.id);
+  const v = vlVer(m), d = m.media.document;
+  if (v === ver) return { ver: v, same: true };
+  const parts = [], P2 = 524288, size = Number(d.size);
+  for (let off = 0; off < size; off += P2) {
+    const r = await withTimeout(client.invoke(new Api.upload.GetFile({ location: new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }), offset: BigInt(off), limit: P2 }), d.dcId), 30000, 'лайки');
+    parts.push(Buffer.from(r.bytes));
+  }
+  return { ver: v, text: Buffer.concat(parts).toString('utf8') };
+}
+export async function libPush(h, text, name) {
+  const buf = Buffer.from(text, 'utf8'), P2 = 524288, n = Math.max(1, Math.ceil(buf.length / P2)), fileId = rid();
+  for (let i = 0; i < n; i++) await withTimeout(client.invoke(new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf.slice(i * P2, (i + 1) * P2) })), 30000, 'лайки');
+  const media = new Api.InputMediaUploadedDocument({ file: new Api.InputFile({ id: fileId, parts: n, name: 'vinyl.json', md5Checksum: '' }),
+    mimeType: 'application/json', attributes: [new Api.DocumentAttributeFilename({ fileName: 'vinyl.json' })], forceFile: true });
+  const message = VL + h + '\nЛайки и плейлисты Vinyl' + (name ? ': ' + name : '') + '. Не удаляйте — по этому файлу сверяется приложение.';
+  const had = await vlFind(h);
+  const msgOf = (r) => ((r.updates || []).find((u) => u.message && u.message.media) || {}).message;
+  let m = null;
+  if (had[0]) {
+    try { m = msgOf(await withTimeout(client.invoke(new Api.messages.EditMessage({ peer: self(), id: had[0].id, message, media })), 30000, 'лайки')); had.shift(); }
+    catch (e) { const x = e.errorMessage || ''; if (!/MESSAGE_|EDIT/.test(x)) throw e; log('лайки: сообщение не правится (' + x + ') — пишу новое'); }
+  }
+  if (!m) m = msgOf(await withTimeout(client.invoke(new Api.messages.SendMedia({ peer: self(), message, media, randomId: rid(), silent: true })), 30000, 'лайки'));
+  if (!m) return null;
+  store.set('vlib_id', h + ':' + m.id);
+  // лишние копии (два устройства записали впервые одновременно)
+  if (had.length) client.invoke(new Api.messages.DeleteMessages({ id: had.map((x) => x.id), revoke: true })).catch(() => {});
+  return vlVer(m);
+}
+
 let lastLoginsLine = '';
 export async function familyList() {
   const r = await client.invoke(new Api.account.GetAuthorizations());
@@ -407,8 +506,10 @@ async function connectFirst(mk, ui) {
   for (let a = 0; ; a++) {
     const c = client = mk();
     try {
-      await netWait(5000);
+      if (!a && noNet() && ui.net) ui.net(false);
+      if (await netWait(5000) && !a) a = 1; // сообщить, когда подключимся
       if (!(await withTimeout(c.connect(), 20000, 'подключение'))) throw new Error('таймаут: не подключается');
+      setLink(true);
       if (!store.get('tg_session')) return null;
       const me = await withTimeout(c.getMe(), 15000, 'проверка входа');
       if (me) { if (a && ui.net) ui.net(true); return me; }
@@ -418,6 +519,7 @@ async function connectFirst(mk, ui) {
       if (/AUTH_KEY|SESSION_|USER_DEACTIVATED|UNAUTHORIZED/.test(m) || e.code === 401) { log('вход не действует: ' + m); return null; }
       const wait = e.seconds ? Math.min(60, Number(e.seconds)) + 1 : Math.min(15, 2 + 2 * a);
       log('нет связи с Telegram (' + m + ') — повтор через ' + wait + ' с');
+      setLink(false);
       if (ui.net) ui.net(false);
       quit(c);
       await backoff(wait * 1000);
@@ -432,20 +534,23 @@ function quit(c) {
 // ui: { net(ok), ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
 export async function init(ui, startParam) {
   // короткий код вместо длинной ссылки: достаём длинный с telegra.ph
+  if (!tg && store.get('tg_session')) startParam = null; // код остаётся в адресе значка навсегда — он нужен один раз
   if (startParam && inv.isShortCode(startParam)) {
     try { const l = await withTimeout(inv.resolve(startParam), 20000, 'код'); log(l ? 'код-приглашение прочитан' : 'код-приглашение не подошёл (устарел?)'); startParam = l; }
     catch (e) { log('код-приглашение: ' + (e.errorMessage || e.message)); startParam = null; }
   }
   // ссылка из семьи: применяем, если это новая ссылка (старую не применяем повторно поверх рабочей сессии)
   const fam = startParam && parseFamily(startParam);
-  if (fam && fam.code === store.get('fam_key')) log('это ваша же семейная ссылка — на этом телефоне ничего не меняю');
+  if (fam && fam.app) { if (tg) log('код приложения — для экрана «Домой», здесь не нужен'); else { applyApp(fam); location.reload(); return new Promise(() => {}); } }
+  else if (fam && fam.code === store.get('fam_key')) log('это ваша же семейная ссылка — на этом телефоне ничего не меняю');
   else if (fam && store.get('fam_link') !== fam.session.slice(-24)) {
     applyFamily(fam); store.set('fam_link', fam.session.slice(-24)); log('вход по ссылке-приглашению');
   }
   let apiId = parseInt(store.get('api_id') || '', 10);
   let apiHash = store.get('api_hash') || '';
   while (!apiId || !apiHash) {
-    const v = await ui.ask('Вход', 'Введите код от владельца (например K7PQ-2MXZ-4RT). Владелец: api_id с my.telegram.org');
+    const v = await ui.ask(tg ? 'Вход' : 'Код приложения', tg ? 'Введите код от владельца (например K7PQ-2MXZ-4RT). Владелец: api_id с my.telegram.org'
+      : 'Откройте плеер в Telegram → ⚙ → «Без интернета» → «Поставить приложение» и введите код оттуда (например K7PQ-2MXZ-4RT)');
     const f = await famFrom(v);
     if (f) { applyFamily(f); location.reload(); return new Promise(() => {}); }
     const pi = parseInvite(v);
@@ -778,10 +883,10 @@ export function revive(why) {
     try {
       // connect() не бросает ошибку, а отвечает false, когда попытки кончились
       if (!(await withTimeout(client.connect(), 20000, 'подключение'))) throw new Error('не подключается');
-      seedDc(); down = 0; log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+      seedDc(); down = 0; setLink(true); log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
       warmDcs(used);
     } catch (e) {
-      down++;
+      down++; setLink(false);
       log('переподключение: ' + (e.errorMessage || e.message) + ' — попробую ещё');
       // раньше после неудачи связь поднимал только следующий запрос; теперь — сами, пока плеер открыт
       backoff(Math.min(60, 8 + 6 * down) * 1000).then(() => { if (down && !document.hidden) revive('повтор'); });
@@ -1219,5 +1324,6 @@ export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'))
 export function logout() {
   store.del('dc_keys'); store.del('dc_files');
   store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_l'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
+  store.del('app_uid'); store.del('app_name'); store.del('app_link'); store.del('vlib_id');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

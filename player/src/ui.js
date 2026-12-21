@@ -1,5 +1,9 @@
 import qrcode from 'qrcode-generator';
-import { UNAME, ukey, fsOn } from './util.js';
+import { UNAME, ukey, fsOn, APP, isIOS, isStandalone } from './util.js';
+import { noNet } from './net.js';
+import { onNotice, waveSet } from './player.js';
+import { canInstall, onInstall, install, appUrl } from './install.js';
+import { personTag, enableLibSync } from './libsync.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
@@ -299,22 +303,27 @@ function dlButton(list, iconOnly) {
       if (await confirmBox('Убрать из скачанного? Треки останутся в кеше, пока не понадобится место.')) unpinKeys(list.map((t) => t.key));
       return;
     }
-    const need = list.filter((t) => !isCached(t.key));
-    const fit = fitCheck(list);
-    if (!fit.ok) {
-      // не влезает в лимит: предлагаем поднять его (если телефон позволяет)
-      const opts = [500, 1000, 2000, 5000, 10000, 20000].filter((v) => !fit.quotaMB || v <= fit.quotaMB * 0.8);
-      const want = opts.find((v) => v * 1048576 - (offStats().psize) >= fit.need);
-      if (!want) { toast('Не влезет: нужно ~' + fmtMB(fit.need) + ', а свободно ' + fmtMB(Math.max(0, fit.free)) + '. Удалите скачанное в ⚙ → Память телефона'); return; }
-      if (!(await confirmBox('Не влезет в лимит ' + (fit.limit >= 1000 ? Math.round(fit.limit / 100) / 10 + ' ГБ' : fit.limit + ' МБ') + ': нужно ~' + fmtMB(fit.need) + ', свободно ' + fmtMB(Math.max(0, fit.free)) + '. Поднять лимит до ' + (want >= 1000 ? want / 1000 + ' ГБ' : want + ' МБ') + '?'))) return;
-      store.set('cacheMB', String(want));
-    }
-    await downloadTracks(list);
-    toast(need.length ? 'Скачиваю ' + plural(need.length, 'трек', 'трека', 'треков') + ' (~' + fmtMB(need.reduce((a, t) => a + (t.s || 3e7), 0)) + ')' : 'Сохранено в скачанное');
+    await downloadList(list);
   };
   const un = onOffline(() => { if (!upd()) un(); });
   upd();
   return btn;
+}
+// Скачать список кнопкой: место под лимитом проверяется заранее. true — началось
+async function downloadList(list) {
+  const need = list.filter((t) => !isCached(t.key));
+  const fit = fitCheck(list);
+  if (!fit.ok) {
+    // не влезает в лимит: предлагаем поднять его (если телефон позволяет)
+    const opts = [500, 1000, 2000, 5000, 10000, 20000].filter((v) => !fit.quotaMB || v <= fit.quotaMB * 0.8);
+    const want = opts.find((v) => v * 1048576 - (offStats().psize) >= fit.need);
+    if (!want) { toast('Не влезет: нужно ~' + fmtMB(fit.need) + ', а свободно ' + fmtMB(Math.max(0, fit.free)) + '. Удалите скачанное в ⚙ → Память телефона'); return false; }
+    if (!(await confirmBox('Не влезет в лимит ' + (fit.limit >= 1000 ? Math.round(fit.limit / 100) / 10 + ' ГБ' : fit.limit + ' МБ') + ': нужно ~' + fmtMB(fit.need) + ', свободно ' + fmtMB(Math.max(0, fit.free)) + '. Поднять лимит до ' + (want >= 1000 ? want / 1000 + ' ГБ' : want + ' МБ') + '?'))) return false;
+    store.set('cacheMB', String(want));
+  }
+  await downloadTracks(list);
+  toast(need.length ? 'Скачиваю ' + plural(need.length, 'трек', 'трека', 'треков') + ' (~' + fmtMB(need.reduce((a, t) => a + (t.s || 3e7), 0)) + ')' : 'Сохранено в скачанное');
+  return true;
 }
 // сколько длится: «22 мин», «3 ч 12 мин»
 function fmtLen(list) {
@@ -676,6 +685,37 @@ function handoffCard() {
       h('button', { class: 'btn', onclick: () => { dropHandoff(); } }, 'Скрыть')));
 }
 onHandoff(() => { if (top().v === 'home') rerender(false); });
+// Без сети — вход в скачанное; в приложении с экрана «Домой», пока музыки в нём мало, — что скачать в дорогу
+const WAVE_DL = 50;
+async function dlWave(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const l = waveSet(WAVE_DL);
+    if (!l.length) { toast('Волна ещё не готова — подождите, пока загрузится каталог'); return false; }
+    return await downloadList(l);
+  } finally { if (btn) btn.disabled = false; }
+}
+function offCard(liked) {
+  const st = offStats();
+  if (noNet()) {
+    return h('div', { class: 'onb' },
+      h('div', { class: 'onb-t' }, h('b', null, 'Нет сети'), h('span', null, st.n ? 'Играет только скачанное: ' + plural(st.n, 'трек', 'трека', 'треков') + '. Волна и перемешка сами выбирают из него.' : 'Скачанной музыки ещё нет — появится сеть, скачайте что-нибудь в дорогу.')),
+      st.n ? h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => { haptic('medium'); playContext({ type: 'offline', title: 'Скачанное' }, null, { shuffle: true }); } }, icon('play', 18), 'Слушать'),
+        h('button', { class: 'btn', onclick: () => go('coll', { type: 'offline', title: 'Скачанное' }) }, 'Список')) : null);
+  }
+  if (tg) return null;
+  if (canInstall()) {
+    return h('div', { class: 'onb' }, h('div', { class: 'onb-t' }, h('b', null, 'Поставить Vinyl как приложение'), h('span', null, 'Откроется со значка — без интернета и без Telegram')),
+      h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => install() }, 'Установить')));
+  }
+  if (!APP || st.pn >= 20 || job.active || !C.full || store.get('offcard') === '0') return null;
+  const lk = liked.filter((t) => !isPinned(t.key)), after = (ok) => { if (ok) rerender(false); };
+  return h('div', { class: 'onb' },
+    h('div', { class: 'onb-t' }, h('b', null, 'Скачайте музыку в дорогу'), h('span', null, 'У приложения своя память — скачанное в Telegram сюда не переходит. Пока качается, держите Vinyl открытым.')),
+    h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: async (e) => after(await dlWave(e.currentTarget)) }, WAVE_DL + ' песен волны'),
+      lk.length ? h('button', { class: 'btn', onclick: async () => after(await downloadList(liked)) }, 'Любимое (' + lk.length + ')') : null,
+      h('button', { class: 'btn', onclick: () => { store.set('offcard', '0'); rerender(false); } }, 'Скрыть')));
+}
 function onboardCard() {
   return h('div', { class: 'onb' },
     h('div', { class: 'onb-t' }, h('b', null, 'Настройте «Мою волну»'), h('span', null, 'Выберите 3–5 любимых исполнителей — волна сразу начнётся с них и похожих')),
@@ -776,6 +816,7 @@ const VIEWS = {
     return h('div', { class: 'view home' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
       handoffCard(),
+      offCard(liked),
       needsOnboard() ? onboardCard() : null,
       waveCard(own, myArtists, rec),
       waveModes(),
@@ -1281,10 +1322,11 @@ const VIEWS = {
         own ? rebuildBtn : null),
       own ? loadSec : null,
       soundSection(),
+      noNetSection(),
       offlineSection(),
       section('Экран',
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
-        h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)'),
+        tg ? h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)') : null,
         glassBox()),
       section('Моя волна', h('div', { class: 'kv lk', onclick: () => go('onboard') }, (lib.follows.length ? 'Ваши исполнители: ' + lib.follows.length : 'Исполнители не выбраны') + ' — выбрать заново ›')),
       section('Не нравится', h('div', { class: 'kv lk', onclick: () => go('banned') }, lib.ban.t.length || lib.ban.a.length
@@ -1311,6 +1353,44 @@ function soundSection() {
     h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'),
     h('label', { class: 'kv' }, cl, ' Текст песни на экране блокировки и в CarPlay'),
     h('div', { class: 'kv', style: { color: 'var(--mut)', fontSize: '13px' } }, 'Под названием трека бежит строчка, которая сейчас звучит. Если слов нет — показывается исполнитель.'));
+}
+
+// ---------- без интернета ----------
+function noNetSection() {
+  const st = offStats();
+  return section('Без интернета',
+    h('div', { class: 'kv' }, st.pn ? 'Скачано в дорогу: ' + plural(st.pn, 'трек', 'трека', 'треков') : 'В дорогу пока ничего не скачано'),
+    h('div', { class: 'pbtns' }, h('button', { class: 'btn' + (tg ? '' : ' pri'), onclick: (e) => dlWave(e.currentTarget) }, 'Скачать ' + WAVE_DL + ' песен волны'),
+      !tg && canInstall() ? h('button', { class: 'btn', onclick: () => install() }, 'Установить приложение') : null),
+    tg ? [h('div', { class: 'sub' }, 'Сам Telegram без интернета плеер не открывает: адрес он каждый раз спрашивает у своего сервера. Vinyl можно поставить отдельным приложением на экран «Домой» — оно откроется и в самолёте. Лайки и плейлисты будут общие, а музыку в дорогу скачайте уже в нём: память у него своя.'),
+      h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true; toast('Готовлю код…');
+        try {
+          const code = await backend.appLink(await personTag(), ownerNow(), () => prompt('Облачный пароль твинка', 'Нужен один раз, чтобы создать вход для приложения. Приложение его не сохраняет.', '', true));
+          enableLibSync(backend).catch((er) => log('сверка лайков: ' + er.message));
+          showApp(code);
+        } catch (er) { log('приложение: ' + (er.errorMessage || er.message)); toast('Не вышло: ' + (er.errorMessage || er.message)); }
+        b.disabled = false;
+      } }, 'Поставить приложение'))]
+      : h('div', { class: 'sub' }, (APP ? 'Лайки и плейлисты — общие с плеером в Telegram: сверяются, когда есть сеть. ' : '') + 'Скачать можно и альбом, и плейлист, и «Любимое» — кнопкой со стрелкой на их страницах.'));
+}
+function showApp(code) {
+  const url = appUrl(code), ios = isIOS || (tg && tg.platform === 'ios');
+  const copy = async (v, what) => { if (await copyText(v)) toast(what + ' — в буфере'); else prompt(what, 'Скопируйте вручную', v); };
+  const li = (n, t) => h('div', { class: 'ist' }, h('b', null, n), h('span', null, t));
+  $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Vinyl на экран «Домой»'),
+    ios ? [li('1', 'Скопируйте ссылку, откройте Safari и вставьте её в адресную строку.'),
+      li('2', '«Поделиться» (квадрат со стрелкой) → «На экран „Домой“» → «Добавить».'),
+      li('3', 'Откройте Vinyl с экрана «Домой». Если попросит — введите код:')]
+      : [li('1', 'Откройте ссылку в браузере (Chrome, Edge).'), li('2', 'Нажмите «Установить» на главной Vinyl.'), li('3', 'Если попросит код — вот он:')],
+    h('div', { class: 'invcode' }, prettyCode(code)),
+    h('div', { class: 'sub' }, 'Код только для вас и действует сутки: по нему открывается музыка с вашими лайками. Отключить приложение можно в ⚙ → «Семья».'),
+    h('div', { class: 'opts' },
+      h('button', { class: 'btn wide pri', onclick: () => copy(url, 'Ссылка') }, 'Скопировать ссылку'),
+      ios ? null : h('button', { class: 'btn wide', onclick: () => { if (tg && tg.openLink) tg.openLink(url); else window.open(url, '_blank'); } }, 'Открыть в браузере'),
+      h('button', { class: 'btn wide', onclick: () => copy(prettyCode(code), 'Код') }, 'Скопировать код'),
+      h('button', { class: 'btn wide', onclick: () => $('modal').classList.remove('open') }, 'Готово'))));
+  $('modal').classList.add('open');
 }
 
 // ---------- память телефона ----------
@@ -1706,7 +1786,7 @@ function trackMenu(t, desc, playlist) {
     ['Добавить в очередь', () => { addToQueue(t); toast('Добавлено в очередь'); }],
     [isLiked(t) ? 'Убрать из любимого' : '♥ В любимое', () => toggleLike(t)],
     ['В плейлист…', () => choosePlaylist(t)],
-    ['⬇️ Скачать файлом', () => sendFile(t)],
+    tg ? ['⬇️ Скачать файлом', () => sendFile(t)] : null,
     ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + artName(t))],
     ...banItems(t),
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
@@ -2274,7 +2354,7 @@ function fullMenu(t) {
     ['📻 Радио по треку', () => { playContext({ type: 'radio', id: t.key, title: 'Радио: ' + t.t }); toast('Радио: ' + t.t); }],
     ['В плейлист…', () => choosePlaylist(t)],
     ['↗ Поделиться', () => share('t', t.key, '«' + t.t + '» — ' + artName(t))],
-    ['⬇️ Скачать файлом', () => sendFile(t)],
+    tg ? ['⬇️ Скачать файлом', () => sendFile(t)] : null,
     [l > 0 ? 'Таймер сна: ' + Math.ceil(l / 60000) + ' мин' : l === -1 ? 'Таймер сна: в конце трека' : 'Таймер сна…', sleepMenu, '', 'timer'],
     ...banItems(t),
     ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
@@ -2529,6 +2609,9 @@ export function startUI(b) {
   $('tabs').replaceChildren(...[['home', 'home', 'Главная'], ['search', 'search', 'Поиск'], ['library', 'lib', 'Медиатека']].map(([t, ic, n]) =>
     h('button', { 'data-t': t, onclick: () => switchTab(t) }, icon(ic, 24), h('span', null, n))));
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
+  onNotice(toast);
+  onInstall(() => { if (top().v === 'home') rerender(false); });
+  for (const ev of ['online', 'offline']) window.addEventListener(ev, () => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); });
   let pend = null;
   onCatalog(() => { clearTimeout(pend); pend = setTimeout(() => rerender(true), 150); });
   onStage((text) => { const el = viewsEl.querySelector('[data-sub="stage"]'); if (el) el.textContent = text; });

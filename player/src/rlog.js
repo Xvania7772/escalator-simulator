@@ -1,7 +1,7 @@
 // Лог каждого плеера семьи уходит в закрытый канал твинка «Vinyl · логи» — владелец читает его в настройках.
 // Нужен, чтобы понять, что случилось у человека (зависло в машине и т. п.), не прося его копировать лог.
 // На телефоне ничего не хранится: в памяти — только номер последней отправленной строки.
-import { log, logSince, onLog, prevCut, prevUnsentTail, sessInfo, markSent, store, UNAME, UID, tg } from './util.js';
+import { log, logSince, onLog, prevCut, prevUnsentTail, sessInfo, markSent, store, UNAME, UID, tg, isStandalone, isIOS } from './util.js';
 
 const PART = 3800;          // лимит сообщения Telegram — 4096
 const MAX_PARTS = 8;        // за раз не больше; лог в памяти и так ≤ 600 строк
@@ -13,7 +13,7 @@ export const remoteLogOn = () => store.get('rlog') !== '0';
 const redact = (s) => { s = s.replace(/(\bid\s*:?\s*|пользователь:\s*)-?\d{5,}/gi, '$1…'); return UID.length > 4 ? s.split(UID).join('…') : s; };
 
 function head(extra, tg2, ver) {
-  const p = tg ? tg.platform : 'браузер';
+  const p = tg ? tg.platform : isStandalone() ? (isIOS ? 'приложение-ios' : 'приложение') : 'браузер';
   return '#' + (tg2 || tag) + ' ' + (UNAME || 'без имени') + ' · v' + (ver || window.APP_VER || '?') + ' · ' + p + (extra ? ' · ' + extra : '');
 }
 let unsentDone = false;

@@ -3,6 +3,7 @@
 // закреплённые — то, что скачали кнопкой «Скачать» (не удаляются сами)
 import { db } from './db.js';
 import { store, log, busy, sleep } from './util.js';
+import { isOffline } from './net.js';
 
 const meta = new Map(); // key -> {key, size, t, pin, mime}
 const listeners = new Set();
@@ -132,7 +133,29 @@ export async function clearOffline(withPinned) {
 // ---------- «Скачать альбом/плейлист» ----------
 export const job = { active: false, done: 0, total: 0, failed: 0, cur: '' };
 const todo = [];
-let dl = null;
+let dl = null, cancels = 0;
+// недокачанное — в память телефона (только ключи, не больше TODO_MAX): плеер закрыли посередине — при следующем
+// запуске докачает сам
+const TODO_MAX = 1000;
+function keepTodo() {
+  const l = (job.cur ? [job.cur] : []).concat(todo.map((t) => t.key)).slice(0, TODO_MAX);
+  if (l.length) store.setJson('dltodo', l); else store.del('dltodo');
+}
+export function resumeDownloads(byKey) {
+  const l = store.json('dltodo', []).map(byKey).filter((t) => t && !isPinned(t.key));
+  if (!l.length) { store.del('dltodo'); return; }
+  log('докачиваю начатое в прошлый раз: ' + l.length);
+  downloadTracks(l);
+}
+// экран не гаснет, пока качается: с погасшим экраном iPhone останавливает загрузку (музыка играет — не нужно)
+let wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wake && !document.hidden && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); if (!job.active) keepAwake(false); }
+    else if (!on && wake) { const w = wake; wake = null; await w.release(); }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && job.active) keepAwake(true); });
 export function setDownloader(fn) { dl = fn; } // (t) -> Promise<Blob>
 export function inJob(key) { return todo.some((t) => t.key === key) || job.cur === key; }
 
@@ -144,31 +167,36 @@ export async function downloadTracks(tracks) {
     todo.push(t); added++;
   }
   job.total += added;
+  keepTodo();
   emit();
   run();
   return added;
 }
-export function cancelJob() { todo.length = 0; job.total = job.done + (job.cur ? 1 : 0); emit(); }
+export function cancelJob() { cancels++; todo.length = 0; store.del('dltodo'); job.total = job.done + (job.cur ? 1 : 0); emit(); }
 
 async function run() {
   if (job.active || !dl) return;
-  job.active = true; emit();
+  job.active = true; emit(); keepAwake(true);
   const t0 = Date.now();
   while (todo.length) {
-    while (busy.loading) await sleep(500); // сначала — то, что играет сейчас
-    const t = todo.shift();
+    while (todo.length && (busy.loading || isOffline())) await sleep(500); // сначала — то, что играет сейчас; сети нет — ждём
+    const t = todo.shift(), c0 = cancels;
+    if (!t) break;
     job.cur = t.key; emit();
     try {
       const blob = await dl(t);
       if (await save(t.key, blob, true)) job.done++; else { job.failed++; if (!todo.length) break; }
     } catch (e) {
+      if (isOffline() && c0 === cancels) { todo.unshift(t); job.cur = ''; emit(); await sleep(1000); continue; } // пропала сеть — тот же трек потом
       job.failed++;
       log('скачать «' + t.t + '»: ' + ((e && (e.errorMessage || e.message)) || e));
       await sleep(3000);
     }
-    job.cur = ''; emit();
+    job.cur = ''; if (c0 === cancels) keepTodo(); emit();
   }
   log('загрузка закончена: ' + job.done + ' из ' + job.total + (job.failed ? ', ошибок ' + job.failed : '') + ' за ' + Math.round((Date.now() - t0) / 1000) + ' с');
+  if (!todo.length) store.del('dltodo');
+  keepAwake(false);
   job.active = false; job.cur = ''; job.done = 0; job.total = 0; job.failed = 0;
   emit();
 }

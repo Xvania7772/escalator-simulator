@@ -3,7 +3,8 @@
 // 1) если страница старая, а player.js уже новый (старого нет в кеше браузера) — страница и код не пара:
 //    просим загрузчик взять свежую страницу из сети и перезапускаемся (один раз);
 // 2) через несколько секунд после запуска тихо скачиваем свежую app.html, и если вышла новая версия —
-//    заранее кладём её player.js в кеш браузера, чтобы следующее открытие было мгновенным.
+//    заранее кладём её player.js в кеш браузера, чтобы следующее открытие было мгновенным;
+// 3) вне Telegram — служебный поток sw.js: он хранит страницу и код, и плеер открывается без интернета.
 /* global __BUILD_VER__ */
 const K = 'app-html-cache';
 const BUILD = typeof __BUILD_VER__ === 'string' ? __BUILD_VER__ : '';
@@ -34,15 +35,30 @@ export function refreshLater(log, ms = 4000) {
       const html = await r.text();
       const v = (html.match(/APP_VER = '(\d+)'/) || [])[1];
       if (!v) return;
-      try { localStorage.setItem(K, html); } catch (e) {}
-      if (v === String(window.APP_VER || '')) return;
-      log('вышла новая версия ' + v + ' — включится при следующем открытии плеера');
+      const keep = () => { try { localStorage.setItem(K, html); } catch (e) {} };
+      if (v === String(window.APP_VER || '')) { keep(); return; }
       // выкладка могла ещё не дойти до всех серверов: код должен быть той же версии, иначе в кеш он не годится
       for (let i = 0; i < 3; i++) {
         const js = await fetch('player.js?v=' + v, i ? { cache: 'reload' } : {}).then((x) => (x.ok ? x.text() : '')).catch(() => '');
-        if (js.includes('"' + v + '"')) break;
+        // страницу запоминаем только вместе с её кодом: иначе открыли бы без сети — а кода новой версии нет
+        if (js.includes('"' + v + '"')) { keep(); log('вышла новая версия ' + v + ' — включится при следующем открытии плеера'); break; }
         await new Promise((r2) => setTimeout(r2, 30000));
       }
     } catch (e) {}
   }, ms);
+}
+
+// Вне Telegram: всё нужное для запуска без интернета — в кеш (sw.js). Вернёт true, когда готово
+export async function offlineShell(log) {
+  if (!('serviceWorker' in navigator) || !window.caches) return false;
+  try {
+    await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise((r) => setTimeout(r, 100));
+    const url = 'player.js?v=' + (window.APP_VER || '');
+    if (!(await caches.match(url))) await fetch(url).then((r) => r.blob());
+    const ok = !!(await caches.match(url)) && !!(await caches.match(new URL('./', location.href).href));
+    log(ok ? 'без интернета: плеер откроется (версия ' + (window.APP_VER || '?') + ' в памяти)' : 'без интернета: плеер ещё не сохранён');
+    return ok;
+  } catch (e) { log('без интернета: не вышло сохранить плеер — ' + e.message); return false; }
 }

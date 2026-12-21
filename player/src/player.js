@@ -4,6 +4,7 @@ import { lib, isBanned, saveNow, loadNows } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
 import { resolveMix, filterTracks, popularTracks, affinity, similar, followTracks, weekly, artistBest, warmWave, partsInfo, waveMode } from './mixes.js';
 import * as off from './offline.js';
+import { isOffline, noNet } from './net.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind } from './stream.js';
 import { getLyrics, lineAt } from './lyrics.js';
@@ -121,8 +122,45 @@ export function feedback(t, liked) {
   nudge(t, liked ? 3 : -1);
   if (liked && P.ctx && TASTE_TYPES.includes(P.ctx.type)) { repickAhead(); emit(); }
 }
+// ---------- нет сети ----------
+// Играем только то, что уже в памяти телефона: волна и перемешка выбирают из скачанного, «вперёд» перешагивает
+// нескачанное, а не ждёт по две минуты на каждом треке
+let notice = () => {};
+export const onNotice = (f) => { notice = f; };
+const anyReady = () => off.offStats().n > 0;
+// true — выбирать только из скачанного. Телефон сам говорит «сети нет» — всегда; сеть будто есть, а Telegram
+// не отвечает — если в этой подборке есть хоть что-то скачанное
+function onlyReady() { return isOffline() && (noNet() || !!(P.ctx && P.ctx.list && P.ctx.list.some(readyNow))); }
+// что-нибудь скачанное: сначала из того, что играет, потом любое; недавнее — только если другого нет
+function anyCached() {
+  const seen = P.queue.map((x) => x.t.key), last = new Set(seen.slice(-40)), cur = seen[P.qi];
+  const ok = (t) => t && readyNow(t) && !isBanned(t) && t.key !== cur;
+  const from = [P.ctx && P.ctx.list ? P.ctx.list.filter(ok) : [], off.cachedKeys().map(trackByKey).filter(ok)];
+  for (const l of from.map((x) => x.filter((t) => !last.has(t.key))).concat(from)) if (l.length) return l[Math.floor(Math.random() * l.length)];
+  return null;
+}
+// следующий по очереди j не скачан — кто вместо него (номер в очереди)
+function offPick(j) {
+  const want = P.queue[j];
+  if (want && readyNow(want.t)) return j;
+  for (let k = j + 1; k < P.queue.length; k++) {
+    if (!readyNow(P.queue[k].t) || (!P.queue[k].manual && isBanned(P.queue[k].t))) continue;
+    if (!P.shuffle) { log('нет сети: пропускаю нескачанное — дальше «' + P.queue[k].t.t + '»'); return k; }
+    P.queue.splice(j, 0, P.queue.splice(k, 1)[0]);
+    return j;
+  }
+  const t = anyCached();
+  if (!t) return j;
+  log('нет сети: дальше — «' + t.t + '» из скачанного');
+  P.queue.splice(j, 0, { t, manual: false });
+  return j;
+}
+// сеть вернулась — следующие снова можно качать заранее
+window.addEventListener('online', () => setTimeout(() => { if (current() && !audio.paused) prefetch(); }, 3000));
+
 function pick(list, { strict = false, K: Kc } = {}) {
   if (!list.length) return null;
+  const inMem = onlyReady();
   const cnt = new Map();
   for (const t of list) cnt.set(t.pa, (cnt.get(t.pa) || 0) + 1);
   const nArt = cnt.size;
@@ -142,6 +180,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
     const cand = [], ws = [];
     let sum = 0;
     for (const t of list) {
+      if (inMem && !readyNow(t)) continue;
       if (isBanned(t)) continue; // «Не нравится» — никогда, даже если больше нечего
       if (relax === 0 && (recentKeys.has(t.key) || (K > 0 && (t.ars || [t.an]).some((a) => lastArt.includes(a))))) continue;
       if (relax === 1 && veryRecent.has(t.key)) continue;
@@ -159,7 +198,7 @@ function pick(list, { strict = false, K: Kc } = {}) {
     for (let i = 0; i < cand.length; i++) { r -= ws[i]; if (r <= 0) return cand[i]; }
     return cand[cand.length - 1];
   }
-  const ok = list.filter((t) => !isBanned(t));
+  const ok = list.filter((t) => !isBanned(t) && (!inMem || readyNow(t)));
   return ok.length ? ok[Math.floor(Math.random() * ok.length)] : null;
 }
 
@@ -216,6 +255,24 @@ export function waveProbe(n = 30) {
   const lines0 = 'дослушано до конца (за всё время на этом устройстве): ' + pk.length + ' треков, в каталоге нашлись ' + found + '; из ♥ дослушано ' + lkDone + ' из ' + lk.length + '; последних прослушиваний в истории ' + hist.length + ' (недавние волна не повторяет)';
   log('проба волны (' + waveModeName() + '): ' + partsInfo(r.parts) + '\n' + lines0 + '\n' + lines.join('\n'));
 }
+// n треков, которые волна поставила бы сейчас, — чтобы скачать их в дорогу. Уже скачанные не берём
+export function waveSet(n) {
+  const r = resolveMix({ type: 'wave' });
+  if (!r || !r.list.length) return [];
+  const save = { q: P.queue, qi: P.qi, ctx: P.ctx }, out = [], have = new Set();
+  try {
+    P.queue = P.queue.slice(0, P.qi + 1); P.qi = P.queue.length - 1;
+    P.ctx = { type: 'wave', list: r.list, parts: r.parts, hits: r.hits };
+    for (let i = 0; out.length < n && i < n * 4; i++) {
+      const t = r.parts ? pickParts(r.parts) : pick(r.list);
+      if (!t) break;
+      P.queue.push({ t, manual: false });
+      if (have.has(t.key) || isGone(t.key) || off.isPinned(t.key)) continue;
+      have.add(t.key); out.push(t);
+    }
+  } finally { P.queue = save.q; P.qi = save.qi; P.ctx = save.ctx; pickedPart = undefined; }
+  return out;
+}
 const waveModeName = () => ({ fam: 'больше знакомого', new: 'больше нового' })[waveMode()] || 'баланс';
 // из какой части волны взят трек — чтобы потом засчитать части «дослушали / пропустили» (stats.js: wstat)
 let pickedPart;
@@ -255,6 +312,10 @@ export function playContext(desc, start, opts = {}) {
   const r = resolveCtx(desc);
   const list = r.list;
   if (!list.length) return;
+  if (noNet()) {
+    if (start && !readyNow(start)) { notice('Нет сети — этот трек не скачан'); return; }
+    if (!start && !list.some(readyNow)) { notice(anyReady() ? 'Нет сети, а отсюда ничего не скачано. Скачанное — в Медиатеке' : 'Нет сети, а скачанной музыки ещё нет'); return; }
+  }
   if (MIX_TYPES.includes(desc.type) && opts.shuffle == null) opts.shuffle = true; // миксы всегда перемешаны
   if (opts.shuffle != null) { P.shuffle = opts.shuffle; store.set(ukey('shuffle'), P.shuffle ? '1' : '0'); }
   P.ctx = { ...desc, list, parts: r.parts, hits: r.hits };
@@ -263,14 +324,16 @@ export function playContext(desc, start, opts = {}) {
     P.queue = P.queue.slice(Math.max(0, P.qi - 30), P.qi + 1); // хвост истории для «назад»
     P.qi = P.queue.length - 1;
     pickedPart = undefined;
-    const first = start || r.first || (r.parts ? pickParts(r.parts) : pick(list));
+    const inMem = onlyReady();
+    const first = start || (r.first && (!inMem || readyNow(r.first)) && r.first) || (r.parts ? pickParts(r.parts) : pick(list));
+    if (!first) { P.qi = P.queue.length - 1; notice('Здесь нечего играть'); return; }
     P.queue.push({ t: first, manual: false, part: start ? undefined : partOf() });
     if (desc.type === 'wave' && r.parts) log('волна: ' + partsInfo(r.parts));
     P.qi = P.queue.length - 1;
     ensureAhead();
   } else {
     P.queue = list.map((t) => ({ t, manual: false }));
-    P.qi = Math.max(0, start ? list.indexOf(start) : 0);
+    P.qi = Math.max(0, start ? list.indexOf(start) : onlyReady() ? list.findIndex(readyNow) : 0);
   }
   playAt(P.qi);
 }
@@ -543,6 +606,7 @@ function prefetch() {
     if (!x) break;
     // удалённый пост: та же песня из другого поста; нет такой — не качаем, playAt его пропустит
     if (isGone(x.t.key) && !swapGone(x)) continue;
+    if (noNet() && !readyNow(x.t)) break; // без сети качать нечего; появится — продолжим
     const e = entry(x.t, false);
     prevDone = e.done;
   }
@@ -649,6 +713,15 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     setTimeout(() => next(true), 0);
     return;
   }
+  // нет сети, а трек не скачан — не ждём: дальше то, что есть в памяти
+  if (t && autoplay && noNet() && !readyNow(t) && anyReady() && !document.hidden) {
+    ++req;
+    log('нет сети, «' + t.t + '» не скачан — играю скачанное');
+    notice('Нет сети — играю скачанное');
+    endSilence(); pausedAt = Date.now(); audio.pause(); P.loading = false;
+    setTimeout(() => next(true), 0);
+    return;
+  }
   const my = ++req;
   quietUntil = Date.now() + 60000; // пока трек не заиграл (и ещё QUIET_MS после) — следующие не качаем
   P.loading = true; P.progress = 0; P.lvl = false; curCountedPlay = false;
@@ -716,6 +789,11 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     const delays = [2, 3, 5, 8, 12, 15, 15, 20, 20, 20];
     // пост удалён — та же песня из другого поста, если есть (иначе пропускаем, как раньше)
     if (missing) { if (e && e.gone) markGone(t.key); if (swapGone(P.queue[i])) { playAt(i, { seek }); return; } }
+    // сети нет, а скачанное есть — музыка не должна молчать две минуты
+    if (!missing && isOffline() && (noNet() || fails >= 1) && anyReady()) {
+      fails = 0; log('нет сети — играю скачанное'); if (!document.hidden) notice('Нет сети — играю скачанное');
+      next(true); return;
+    }
     if (!missing && fails < delays.length) {
       const d = delays[fails++];
       log('нет связи? повтор через ' + d + ' с (' + fails + '/' + delays.length + ')');
@@ -1011,22 +1089,26 @@ export function next(auto = false) {
   // «Не нравится» в альбоме или плейлисте по порядку — перешагиваем (поставленное вручную играет)
   let j = base + 1;
   while (j < P.queue.length - 1 && !P.queue[j].manual && isBanned(P.queue[j].t)) j++;
-  if (j < P.queue.length) return go(auto && document.hidden ? bgPick(j) : j);
-  if (P.repeat === 'all' && P.queue.length) return go(0);
+  if (j < P.queue.length) return go(isOffline() && anyReady() ? offPick(j) : auto && document.hidden ? bgPick(j) : j);
+  if (P.repeat === 'all' && P.queue.length) return go(isOffline() && anyReady() ? offPick(0) : 0);
   autoContinue();
+  if (base + 1 >= P.queue.length && isOffline() && (!auto || autoplayOn()) && anyReady()) return go(offPick(base + 1));
   if (base + 1 < P.queue.length) return go(base + 1);
   if (auto) { log('очередь закончилась'); emit(); }
 }
+// предыдущий; без сети — ближайший скачанный (-1 — такого нет)
+function backIdx(i) { let b = i - 1; if (noNet()) while (b >= 0 && !readyNow(P.queue[b].t)) b--; return b; }
 export function prev() {
   if (pend) { const b = pendIdx(); return go(Math.max(0, b - 1)); }
-  if (audio.currentTime > 4 || P.qi <= 0) { audio.currentTime = 0; return; }
-  go(P.qi - 1);
+  const b = backIdx(P.qi);
+  if (audio.currentTime > 4 || b < 0) { audio.currentTime = 0; return; }
+  go(b);
 }
 // свайп обложки вправо — именно предыдущий трек (без «сначала в начало этого»); false — предыдущего нет
 export function prevTrack() {
-  const b = pend ? pendIdx() : P.qi;
-  if (b <= 0) return false;
-  go(b - 1);
+  const b = backIdx(pend ? pendIdx() : P.qi);
+  if (b < 0) return false;
+  go(b);
   return true;
 }
 

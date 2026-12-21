@@ -9,7 +9,7 @@ const ITER = 300000;
 const enc = new TextEncoder();
 
 export const isShortCode = (s) => new RegExp('^[' + ABC + ']{11}$').test(normCode(s));
-export function normCode(s) { return String(s || '').trim().replace(/^.*startapp=/, '').replace(/[\s-]/g, '').toUpperCase(); }
+export function normCode(s) { return String(s || '').trim().replace(/^.*(startapp=|[#&?]c=)/, '').replace(/[\s-]/g, '').toUpperCase(); }
 export const prettyCode = (c) => c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8);
 
 const b64u = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

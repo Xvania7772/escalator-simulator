@@ -1,15 +1,31 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Плеер</title>
+<title>Vinyl</title>
+<!--app-->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vinyl">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<!--/app-->
 <style>body{margin:0;padding:16px;background:#17212b;color:#fff;font:16px -apple-system,system-ui,sans-serif}</style></head>
 <body><p id="m">Загрузка…</p>
 <script>
 // Загрузчик. Страница плеера (app.html) берётся сразу из памяти телефона — без ожидания сети
 // (в машине связь бывает плохая). Свежую версию плеер сам скачивает в фоне (boot.js) — она включится
 // при следующем открытии. Из сети сейчас — только в первый раз или если плеер попросил (sessionStorage 'fresh').
+// Вне Telegram (приложение на экране «Домой», браузер) плеер открывается и без интернета: страницу и код
+// хранит sw.js, а скрипт telegram.org не нужен и убирается — без сети он держал бы пустой экран.
 (async () => {
   const K = 'app-html-cache';
+  let inTg = false;
+  try {
+    inTg = !!window.TelegramWebviewProxy || !!(window.external && 'notify' in window.external) || window.parent !== window ||
+      /tgWebApp/.test(location.hash + location.search) || !!sessionStorage.getItem('__telegram__initParams') && /tgWebAppData/.test(sessionStorage.getItem('__telegram__initParams'));
+  } catch (e) {}
   let html = null, how = 'net', fresh = false;
   try { fresh = sessionStorage.getItem('fresh') === '1'; sessionStorage.removeItem('fresh'); } catch (e) {}
   // только страница, чей код сам обновляет память (метка boot2); старую из памяти не берём — иначе застряли бы на ней
@@ -24,8 +40,16 @@
       try { html = localStorage.getItem(K); how = 'ls'; } catch (e2) {}
     }
   }
-  if (!html) { document.getElementById('m').textContent = 'Не удалось загрузить приложение. Проверьте интернет.'; return; }
+  if (!html) { document.getElementById('m').textContent = 'Не удалось загрузить плеер. В первый раз нужен интернет.'; return; }
   try { sessionStorage.setItem('boot', how); } catch (e) {}
+  if (!inTg) {
+    html = html.replace(/<script src="https:\/\/telegram\.org[^>]*><\/script>/, '');
+    // значок и полный экран для «На экран „Домой“». Манифест — не для iPhone: там он стёр бы код из адреса значка
+    const m = /<!--app-->([\s\S]*?)<!--\/app-->/.exec(document.head.innerHTML);
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (m) html = html.replace('</title>', () => '</title>' + m[1] + (ios ? '' : '<link rel="manifest" href="manifest.webmanifest">'));
+    html = html.replace('<html ', '<html class="app" ');
+  }
   document.open(); document.write(html); document.close();
 })();
 </script></body></html>
