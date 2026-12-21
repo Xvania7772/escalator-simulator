@@ -18,7 +18,7 @@ import { runBackup } from './backup.mjs';
 const LIMIT = parseInt(process.env.ARCH_LIMIT || '30', 10);       // архивов за запуск
 const BUDGET = parseInt(process.env.ARCH_MINUTES || '200', 10) * 60000;
 const MAX_MB = parseInt(process.env.ARCH_MAX_MB || '40000', 10);  // архив (все части вместе) больше — пропускаем: на диске ~86 ГБ, нужно ~2× на распаковку
-const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК выключено: меньше места)
+const PIPE = process.env.ARCH_PIPELINE !== '0';   // качать следующий, пока заливается текущий (на ПК включено, если следующий помещается на диск)
 // кусков по 1 МБ в полёте при скачивании — на одно соединение. 12 вместо 6 не дало ничего (20.12: ~4,7 МБ/с и так и так):
 // Telegram ограничивает соединение (замер 20.12: одно 5,7 МБ/с, два 11,4). Поэтому качают ARCH_DL_CONN−1 отдельных
 // соединений того же бота (общая очередь кусков), а основное — только заливка: когда скачивание шло и по нему,
@@ -724,13 +724,13 @@ for (let j = 0; j < items.length; j++) {
   const up = (Date.now() - t0) / 1000;
   say('#' + i + ': ' + (x.set ? 'частей ' + x.set.list.length + ', ' : '') + MB(size) + ' МБ, скачан за ' + Math.round(dl) + ' с (' + (size / 1048576 / Math.max(1, dl)).toFixed(1) + ' МБ/с), распакован и разобран за ' + Math.round(unp) + ' с, альбомов ' + albums.length + ', треков ' + albums.reduce((s, a) => s + a.tracks.length, 0) +
     ', залито ' + Math.round(N.upMB - up0) + ' МБ за ' + Math.round(up) + ' с (' + ((N.upMB - up0) / Math.max(1, up)).toFixed(1) + ' МБ/с)' +
-    ' · за проход ' + (j + 1) + ' из ' + items.length + ', в среднем ' + ((Date.now() - T0) / 60000 / (j + 1)).toFixed(1) + ' мин на архив');
+    ' · за проход ' + (j + 1) + ' из ' + items.length + ', в среднем ' + ((Date.now() - T0) / 60000 / (j + 1)).toFixed(1) + ' мин на архив, итого ' + (N.archMB / Math.max(1, (Date.now() - T0) / 1000)).toFixed(1) + ' МБ/с');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 const min = Math.round((Date.now() - T0) / 60000);
 const line = 'архивов ' + N.arch + ' (' + Math.round(N.archMB / 1024) + ' ГБ), скачивание в среднем ' + (N.archMB / Math.max(1, N.dlSec)).toFixed(1) + ' МБ/с; альбомов ' + N.albums + ', треков ' + N.tracks +
   ', залито ' + Math.round(N.upMB / 1024) + ' ГБ, заливка в среднем ' + (N.upMB / Math.max(1, N.upSec)).toFixed(1) + ' МБ/с; образов с CUE ' + N.cue + ', перекодировано в FLAC ' + N.conv + ', MP3 ' + N.mp3 +
-  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + (N.connDrop ? ', соединений бота выбыло ' + N.connDrop + ' (заменено ' + (N.healed || 0) + ')' : '') + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин';
+  ', без обложки ' + (N.noCover || 0) + '; многотомных ' + (N.sets || 0) + ', скачано заранее ' + nPre + '; FLOOD ' + N.flood + ' раз (' + N.floodSec + ' с); таймаутов ' + (N.timeouts || 0) + ', переподключений ' + (N.reconn || 0) + (N.connDrop ? ', соединений бота выбыло ' + N.connDrop + ' (заменено ' + (N.healed || 0) + ')' : '') + '; не вышло: ' + JSON.stringify(N.fail) + '; ' + min + ' мин, итого ' + (N.archMB / Math.max(1, (Date.now() - T0) / 1000)).toFixed(1) + ' МБ/с';
 say(line); summary(line);
 await bkP;
 await bot.disconnect(); await tw.disconnect();
