@@ -27,7 +27,20 @@ export const bootFrom = (() => { try { return sessionStorage.getItem('boot') || 
   throw new Error('перезапуск: страница ' + page + ', код ' + BUILD);
 })();
 
+let newer = '', checkedAt = 0;
+// Приложение на экране «Домой» iOS держит открытым днями — «следующего открытия» можно не дождаться. Вернулись после
+// перерыва, ничего не играет, новая версия уже скачана — перезапускаемся сразу (очередь и место в песне сохраняются)
+export function updateOnReturn(log, idle) {
+  let hid = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hid = Date.now(); return; }
+    const away = hid ? Date.now() - hid : 0;
+    if (newer && away > 5 * 60000 && idle()) { log('включаю новую версию ' + newer); setTimeout(() => location.reload(), 50); return; }
+    if (!newer && Date.now() - checkedAt > 3600000) refreshLater(log, 3000);
+  });
+}
 export function refreshLater(log, ms = 4000) {
+  checkedAt = Date.now();
   setTimeout(async () => {
     try {
       const r = await fetch('app.html?ts=' + Date.now(), { cache: 'no-store' });
@@ -41,7 +54,7 @@ export function refreshLater(log, ms = 4000) {
       for (let i = 0; i < 3; i++) {
         const js = await fetch('player.js?v=' + v, i ? { cache: 'reload' } : {}).then((x) => (x.ok ? x.text() : '')).catch(() => '');
         // страницу запоминаем только вместе с её кодом: иначе открыли бы без сети — а кода новой версии нет
-        if (js.includes('"' + v + '"')) { keep(); log('вышла новая версия ' + v + ' — включится при следующем открытии плеера'); break; }
+        if (js.includes('"' + v + '"')) { keep(); newer = v; log('вышла новая версия ' + v + ' — включится при следующем открытии'); break; }
         await new Promise((r2) => setTimeout(r2, 30000));
       }
     } catch (e) {}

@@ -1,4 +1,4 @@
-import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark } from './util.js';
+import { log, store, sleep, busy, ukey, isGone, markGone, aliveMark, APP } from './util.js';
 import { C, trackByKey, isLiked, likedTracks, coverUrl, artistByKey, artName, altCopy, goneNoted } from './catalog.js';
 import { lib, isBanned, saveNow, loadNows } from './cloud.js';
 import { hist, skips, plays, markListened, markFinished, markSkipped, addListenSec, flushSec, markPart } from './stats.js';
@@ -1423,19 +1423,21 @@ function pushNow(force) {
   const c = P.ctx;
   saveNow({ t: now, ph: onPhone ? 1 : 0, pl, sh: P.shuffle ? 1 : 0, pos: Math.floor(posNow()),
     q: P.queue.slice(P.qi, P.qi + 40).map((x) => x.t.key),
-    ctx: c ? { type: c.type, id: c.id, title: c.title } : null }).catch(() => {});
+    ctx: c ? { type: c.type, id: c.id, title: c.title } : null }, !pl || document.hidden && force).catch(() => {});
 }
 audio.addEventListener('playing', () => { if (!silent) { if (handoff) { handoff = null; hoffEmit(); } pushNow(true); } });
 audio.addEventListener('pause', () => { if (!silent && current()) setTimeout(() => { if (audio.paused) pushNow(true); }, 1500); });
-let handoff = null; // { o: запись другого устройства, q: её треки в нашем каталоге, from: 'компьютера' | 'телефона' | … }
+let handoff = null; // { o: запись другого устройства, q: её треки в нашем каталоге, from: 'с компьютера' | 'из Telegram' | … }
+// приложение и Telegram обычно на одном и том же телефоне — называем не телефон, а откуда продолжаем
+const fromName = (o) => (!!o.ph !== onPhone ? (o.ph ? 'с телефона' : 'с компьютера') : !!o.ap !== APP ? (o.ap ? 'из приложения' : 'из Telegram') : onPhone ? 'с другого телефона' : 'с другого компьютера');
 const hoffL = new Set();
 export function onHandoff(f) { hoffL.add(f); }
 export const getHandoff = () => handoff;
 function hoffEmit() { hoffL.forEach((f) => { try { f(); } catch (e) {} }); }
 let hoffAt = 0;
-export async function checkHandoff() {
-  if (!C.full) { setTimeout(checkHandoff, 5000); return; }
-  if (Date.now() - hoffAt < 20000) return;
+export async function checkHandoff(now) {
+  if (!C.full) { setTimeout(() => checkHandoff(now), 5000); return; }
+  if (now !== true && Date.now() - hoffAt < 20000) return;
   hoffAt = Date.now();
   let list;
   try { list = await loadNows(); } catch (e) { return; }
@@ -1444,8 +1446,8 @@ export async function checkHandoff() {
   for (const x of list) if (x.t > mine + 5000 && x.t > seen && (!o || x.t > o.t)) o = x;
   const q = o ? o.q.map((k) => trackByKey(k)).filter(Boolean) : [];
   const was = handoff;
-  handoff = q.length && audio.paused ? { o, q, from: o.ph === (onPhone ? 1 : 0) ? (onPhone ? 'другого телефона' : 'другого компьютера') : o.ph ? 'телефона' : 'компьютера' } : null;
-  if (handoff && (!was || was.o.t !== o.t)) log('с другого устройства (' + handoff.from + ', ' + Math.round((Date.now() - o.t) / 60000) + ' мин назад): «' + q[0].t + '» ' + mmss(o.pos) + ', в очереди ' + q.length);
+  handoff = q.length && audio.paused ? { o, q, from: fromName(o) } : null;
+  if (handoff && (!was || was.o.t !== o.t)) log('можно продолжить ' + handoff.from + ' (' + (o.pl ? 'играло' : 'пауза') + ', ' + Math.round((Date.now() - o.t) / 60000) + ' мин назад): «' + q[0].t + '» ' + mmss(o.pos) + ', в очереди ' + q.length);
   if (handoff || was) hoffEmit();
 }
 export function dropHandoff() {
@@ -1468,7 +1470,7 @@ export function resumeHandoff() {
   P.qi = 0;
   if (P.shuffle && MIX_TYPES.includes(P.ctx.type)) ensureAhead();
   const first = trackByKey(o.q[0]) === q[0];
-  log('продолжаю с ' + hf.from + ': «' + q[0].t + '»' + (first && o.pos ? ' с ' + mmss(o.pos) : ''));
+  log('продолжаю ' + hf.from + ': «' + q[0].t + '»' + (first && o.pos ? ' с ' + mmss(o.pos) : ''));
   playAt(0, { seek: first ? o.pos || 0 : 0 });
 }
 const mmss = (x) => (isFinite(x) ? Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0') : '?');

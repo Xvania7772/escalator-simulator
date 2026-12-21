@@ -376,7 +376,7 @@ const APP_LINK_AGE = 20 * 3600000; // код живёт сутки, потом �
 function applyApp(f) {
   const [h, own] = f.app;
   if (!h) return;
-  for (const k of ['fam_via', 'fam_link', 'fam_pending', 'fam_new', 'vlib_id', 'app_name']) store.del(k);
+  for (const k of ['fam_via', 'fam_link', 'fam_pending', 'fam_new', 'vlib_id', 'vnow_id', 'app_name']) store.del(k);
   store.set('api_id', String(f.apiId)); store.set('api_hash', f.apiHash); store.set('tg_session', f.session);
   store.set('tg_dm', APP_DM); store.set('app_uid', 'a' + h);
   if (own === '1') store.set('owner@a' + h, '1'); else { store.set('fam_via', '1'); store.del('owner@a' + h); }
@@ -461,6 +461,41 @@ export async function libPush(h, text, name) {
   // лишние копии (два устройства записали впервые одновременно)
   if (had.length) client.invoke(new Api.messages.DeleteMessages({ id: had.map((x) => x.id), revoke: true })).catch(() => {});
   return vlVer(m);
+}
+
+// «Что играет» для «Продолжить»: одно короткое сообщение `#vnow_<метка>` на человека в «Избранном» твинка, правится на месте.
+// Возвращает текст или null
+const VN = '#vnow_';
+const vnOk = (m, h) => m && m.className === 'Message' && (m.message || '').startsWith(VN + h);
+async function vnFind(h) {
+  const [h0, id] = (store.get('vnow_id') || '').split(':');
+  if (h0 === h && id) {
+    const r = await withTimeout(client.invoke(new Api.messages.GetMessages({ id: [new Api.InputMessageID({ id: +id })] })), 15000, 'что играет');
+    if (vnOk(r.messages[0], h)) return r.messages[0];
+  }
+  const r = await withTimeout(client.invoke(new Api.messages.Search({ peer: self(), q: VN + h, filter: new Api.InputMessagesFilterEmpty(),
+    minDate: 0, maxDate: 0, offsetId: 0, addOffset: 0, limit: 5, maxId: 0, minId: 0, hash: BigInt(0) })), 15000, 'что играет');
+  const m = (r.messages || []).filter((x) => vnOk(x, h)).sort((a, b) => (b.editDate || b.date) - (a.editDate || a.date))[0];
+  if (m) store.set('vnow_id', h + ':' + m.id);
+  return m || null;
+}
+export async function nowPull(h) {
+  const m = await vnFind(h);
+  return m ? m.message.slice((VN + h).length) : null;
+}
+export async function nowPush(h, text) {
+  const message = VN + h + '\n' + text;
+  const [h0, id0] = (store.get('vnow_id') || '').split(':');
+  let id = h0 === h ? +id0 : 0;
+  if (!id) { const m = await vnFind(h); id = m ? m.id : 0; }
+  if (id) {
+    try { await withTimeout(client.invoke(new Api.messages.EditMessage({ peer: self(), id, message, noWebpage: true })), 15000, 'что играет'); return true; }
+    catch (e) { const x = e.errorMessage || ''; if (/NOT_MODIFIED/.test(x)) return true; if (!/MESSAGE_|EDIT/.test(x)) throw e; store.del('vnow_id'); }
+  }
+  const r = await withTimeout(client.invoke(new Api.messages.SendMessage({ peer: self(), message, randomId: rid(), noWebpage: true, silent: true })), 15000, 'что играет');
+  const nid = r.id || ((r.updates || []).find((u) => u.message && u.message.id) || {}).message?.id;
+  if (nid) store.set('vnow_id', h + ':' + nid);
+  return true;
 }
 
 let lastLoginsLine = '';
@@ -1334,6 +1369,6 @@ export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'))
 export function logout() {
   store.del('dc_keys'); store.del('dc_files');
   store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_l'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
-  store.del('app_uid'); store.del('app_name'); store.del('app_link'); store.del('vlib_id');
+  store.del('app_uid'); store.del('app_name'); store.del('app_link'); store.del('vlib_id'); store.del('vnow_id');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }

@@ -59,6 +59,8 @@ export async function appLink(h, own) { await sleep(300); window.__mockAppLink =
 const docGet = () => { try { return JSON.parse(localStorage.getItem('mock_doc') || 'null'); } catch (e) { return null; } };
 export async function libPull(h, ver) { await sleep(50); const d = docGet(); return !d || d.h !== h ? null : d.ver === ver ? { ver, same: true } : { ver: d.ver, text: d.text }; }
 export async function libPush(h, text) { await sleep(50); const ver = String(Date.now()); localStorage.setItem('mock_doc', JSON.stringify({ h, ver, text })); return ver; }
+export async function nowPull() { await sleep(30); return localStorage.getItem('mock_now'); }
+export async function nowPush(h, text) { await sleep(30); localStorage.setItem('mock_now', '\n' + text); localStorage.setItem('mock_now_n', String(1 + +(localStorage.getItem('mock_now_n') || 0))); return true; }
 export async function resolve() { return { g: true, c: true }; }
 export function connected() { return true; }
 export async function topics() {

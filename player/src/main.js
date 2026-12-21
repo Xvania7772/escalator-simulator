@@ -1,4 +1,4 @@
-import { bootFrom, refreshLater, offlineShell } from './boot.js';
+import { bootFrom, refreshLater, offlineShell, updateOnReturn } from './boot.js';
 import { $, tg, log, sleep, store, UID, fsOn, ukey, APP, isIOS, isStandalone } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
@@ -7,11 +7,11 @@ import { setPlayerBackend, restore, warmRestored, recent, audio, checkHandoff } 
 import { startRemoteLog } from './rlog.js';
 import { levelAfter } from './level.js';
 import { loadLib } from './cloud.js';
-import { loadOffline, resumeDownloads } from './offline.js';
+import { loadOffline, resumeDownloads, job } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
 import { lib } from './cloud.js';
 import { startLibSync } from './libsync.js';
-import { urlCode, installScreen } from './install.js';
+import { urlCode, installScreen, hideSplash, startupImage } from './install.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
@@ -59,6 +59,8 @@ const backend = {
   logPrune: async () => { await ready; return impl.logPrune(); },
   speedTest: async (...a) => { await ready; return impl.speedTest(...a); },
   libPull: async (...a) => { await ready; return impl.libPull(...a); },
+  nowPull: async (...a) => { await ready; return impl.nowPull(...a); },
+  nowPush: async (...a) => { await ready; return impl.nowPush(...a); },
   libPush: async (...a) => { await ready; return impl.libPush(...a); },
   appLink: async (...a) => { await ready; return impl.appLink(...a); },
   isOwner: () => ownerNow(),
@@ -87,7 +89,7 @@ refreshLater(log); // свежая версия плеера — в фоне, к
 // библиотека Telegram на непонятный ответ сервера показывает окно alert() — сам ответ она пропускает, работе это не мешает
 window.alert = (m) => log('alert: ' + m);
 (async () => {
-  if (!tg) offlineShell(log);
+  if (!tg) { offlineShell(log); updateOnReturn(log, () => audio.paused && !job.active); if (isIOS) startupImage(); }
   if (!tg && isStandalone()) {
     document.documentElement.classList.add('alone');
     const size = () => innerWidth + '×' + innerHeight, s0 = size();
@@ -98,6 +100,7 @@ window.alert = (m) => log('alert: ' + m);
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
   if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
+  setTimeout(hideSplash, 1500);
   // что положить в снимок для быстрого старта: очередь, недавнее, миксы и артисты главной
   setSnapKeys(() => {
     const keys = [];
@@ -116,8 +119,8 @@ window.alert = (m) => log('alert: ' + m);
   // выравнивание громкости заранее (не для трека, который ждут) — только когда каталог собран
   let localDone; levelAfter(new Promise((r) => { localDone = r; }).then(() => sleep(3000)));
   // очередь — сразу по снимку, не дожидаясь всего каталога; последний трек — сразу готовим к игре
-  const local = Promise.all([lib0, loadLocal(() => { off0.then(() => { restore(); warmRestored(); }); }), off0]);
-  local.then(localDone, localDone);
+  const local = Promise.all([lib0, loadLocal(() => { hideSplash(); off0.then(() => { restore(); warmRestored(); }); }), off0]);
+  local.then(localDone, localDone); local.then(hideSplash, hideSplash);
   // Связь с Telegram не ждёт каталога: на iPhone его сборка — секунды (660 тыс. треков), и раньше подключение
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
@@ -169,7 +172,7 @@ window.alert = (m) => log('alert: ' + m);
   }
   startRemoteLog(backend, () => !audio.paused);
   setTimeout(() => resumeDownloads(trackByKey), 12000);
-  setTimeout(() => startLibSync(backend).catch((e) => log('сверка лайков: ' + e.message)), APP ? 500 : 6000);
+  setTimeout(() => startLibSync(backend, () => checkHandoff(true)).catch((e) => log('сверка лайков: ' + e.message)), APP ? 500 : 6000);
   if (tg && impl.appLinkWipe) setTimeout(() => impl.appLinkWipe().catch(() => {}), 60000);
   await sync();
   // новое у подписок — сказать один раз за запуск (лента — на главной и в «Подписках»)

@@ -9,7 +9,7 @@ import { noNet } from './net.js';
 import { mergeLib } from './libmerge.js';
 import { statSnapshot, replaceStats, statsVer } from './stats.js';
 import { mergeStats, packStats, cleanStats } from './statmerge.js';
-import { devId, libSnapshot, replaceLib, onSaveLib, cloudFlag, setCloudFlag, setExtTaste, ownTaste } from './cloud.js';
+import { devId, setNowRemote, libSnapshot, replaceLib, onSaveLib, cloudFlag, setCloudFlag, setExtTaste, ownTaste } from './cloud.js';
 
 const TASTE_DEV = 6, TASTE_OLD = 6 * 3600; // выжимок вкуса в файле не больше 6; свою обновляем не чаще раза в 6 часов
 const BASE = 'libbase@' + UID, LK = 'libsynced@' + UID;
@@ -92,8 +92,37 @@ export function syncLib(why) {
 }
 function soon(ms) { clearTimeout(timer); timer = setTimeout(() => { timer = null; syncLib('изменения'); }, ms); }
 
+// ---------- «Продолжить»: что играет ----------
+// Пишем редко — это правка сообщения, а Telegram за частые запросы просит подождать: пауза и сворачивание — сразу
+// (не чаще 8 с), новый трек — не чаще 45 с, тот же трек — раз в 3 минуты
+const NOW_URGENT = 8000, NOW_NEXT = 45000, NOW_SAME = 180000;
+let nowAt = 0, nowKey = '', nowWant = null, nowT = null, nowBusy = false;
+function nowSave(o, urgent) {
+  nowWant = o;
+  const wait = nowAt + (urgent ? NOW_URGENT : o.q[0] !== nowKey ? NOW_NEXT : NOW_SAME) - Date.now();
+  if (wait <= 0) nowFlush();
+  else if (urgent && !nowT) nowT = setTimeout(() => { nowT = null; nowFlush(); }, wait);
+}
+async function nowLoad() {
+  if (noNet()) return null;
+  const s = await api.nowPull(await personTag());
+  try { return s ? JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)) : null; } catch (e) { return null; }
+}
+async function nowFlush() {
+  if (!nowWant || nowBusy || noNet()) return;
+  const o = nowWant; nowWant = null; nowBusy = true; nowAt = Date.now(); nowKey = o.q[0];
+  try {
+    // запись залежалась (не было сети): за это время могли слушать на другом устройстве — свежее не затираем
+    const x = Date.now() - o.t > 30000 ? await nowLoad() : null;
+    if (x && x.t > o.t) return;
+    let s = JSON.stringify(o); if (s.length > 3500) s = JSON.stringify({ ...o, ctx: null });
+    if (s.length <= 3500) await api.nowPush(await personTag(), s);
+  } catch (e) { if (!nowWant) nowWant = o; log('что играет: не записал (' + (e.errorMessage || e.message) + ')'); }
+  finally { nowBusy = false; }
+}
+
 // после входа. Плеер в Telegram: флаг мог поставить другой его телефон или компьютер
-export async function startLibSync(backend) {
+export async function startLibSync(backend, onNow) {
   api = backend;
   if (!on) {
     if (UID === 'anon') return;
@@ -101,6 +130,9 @@ export async function startLibSync(backend) {
     if (!on) return;
     store.set(ukey('applink'), '1');
   }
+  setNowRemote({ save: nowSave, load: nowLoad });
+  window.addEventListener('online', () => setTimeout(nowFlush, 5000));
+  if (onNow) onNow();
   onSaveLib(() => soon(document.hidden ? 1000 : 15000));
   window.addEventListener('online', () => soon(4000));
   // послушали — история уходит в общую копию раз в 10 минут и когда сворачивают

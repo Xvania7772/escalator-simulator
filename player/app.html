@@ -29,6 +29,22 @@ html.app { --st: env(safe-area-inset-top, 0px); }
    Корень высотой 100vh (а не 100%) заставляет iOS растянуть окно на весь экран: github.com/LivingSparks10/ios-pwa-status-bar-gap */
 @media (display-mode: standalone), (display-mode: fullscreen) { html.app, html.app body { height: 100vh; } }
 html.app.alone, html.app.alone body { height: 100vh; }
+/* заставка приложения: та же пластинка, что в загрузчике (docs/index.html) и на картинке запуска iPhone (install.js).
+   Убирает её main.js; если код не загрузился — уйдёт сама через 8 с, под ней будет видно, что случилось */
+#spl { position: fixed; left: 0; right: 0; top: 0; height: 100vh; z-index: 60; background: #000; display: none; align-items: center; justify-content: center; pointer-events: none; }
+html.app #spl { display: flex; }
+#spl svg { filter: drop-shadow(0 0 44px rgba(173,73,225,.45)); }
+.spd { transform-origin: 50px 50px; animation: spd 2.4s linear infinite; }
+@keyframes spd { to { transform: rotate(360deg); } }
+#spl { transition: opacity .28s; animation: splx .3s 8s forwards; } #spl.off { opacity: 0; }
+@keyframes splx { to { opacity: 0; visibility: hidden; } }
+/* приложение: экраны въезжают, как в обычной программе; долгое нажатие не открывает меню Safari */
+html.app { -webkit-touch-callout: none; }
+html.app img { -webkit-user-drag: none; }
+#edge { position: absolute; left: 0; top: 0; bottom: 0; width: 16px; z-index: 1; touch-action: none; display: none; } html.deep #edge { display: block; }
+.v-push { animation: vpush .26s cubic-bezier(.2,.8,.2,1); } .v-pop { animation: vpop .24s cubic-bezier(.2,.8,.2,1); } .v-tab { animation: vtab .18s ease-out; }
+@keyframes vpush { from { transform: translateX(22%); opacity: 0; } } @keyframes vpop { from { transform: translateX(-12%); opacity: 0; } } @keyframes vtab { from { opacity: 0; transform: scale(.985); } }
+@media (prefers-reduced-motion: reduce) { .v-push, .v-pop, .v-tab, .spd { animation: none; } }
 html.dark {
   --bg: #000; --bg2: #1c1c1e; --fg: #fff; --mut: #8e8e93;
   --acc: #2ea6ff; --acc-fg: #fff; --sep: rgba(255,255,255,.12); --card: rgba(255,255,255,.1);
@@ -619,6 +635,7 @@ html.pcs .volpop { padding: 3px 12px 3px 4px; border-radius: 14px; }
 </style>
 </head>
 <body>
+<div id="spl"><svg viewBox="0 0 100 100" width="112" height="112"><defs><linearGradient id="spg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fe597b"/><stop offset=".5" stop-color="#ad49e1"/><stop offset="1" stop-color="#3d6ef5"/></linearGradient></defs><g class="spd"><circle cx="50" cy="50" r="49" fill="#17171a"/><path d="M50 50 22 10A49 49 0 0 1 48 1zM50 50 78 90A49 49 0 0 1 52 99z" fill="#fff" opacity=".045"/><g fill="none" stroke="#fff" stroke-opacity=".12" stroke-width=".7"><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="37"/><circle cx="50" cy="50" r="31"/><circle cx="50" cy="50" r="25"/></g></g><circle cx="50" cy="50" r="18" fill="url(#spg)"/><path d="M46 42.5v15L58 50z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
 <div id="amb"></div>
 <div id="app">
   <div id="views"></div>

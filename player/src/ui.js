@@ -202,7 +202,8 @@ function pickCover(p) {
 
 // ---------- роутер ----------
 const stacks = { home: [{ v: 'home' }], search: [{ v: 'search' }], library: [{ v: 'library' }] };
-let tab = 'home';
+let tab = 'home', move = ''; // move — как сменился экран: push, pop, tab
+const ownApp = document.documentElement.classList.contains('app');
 let viewsEl;
 const top = () => stacks[tab][stacks[tab].length - 1];
 if (typeof location !== 'undefined' && location.search.includes('mock=1')) setTimeout(() => { window.__go = go; }, 0); // для проверок
@@ -212,6 +213,7 @@ export function go(v, args) {
   if (ae && ae.blur && ae !== document.body) ae.blur();
   top().scroll = viewsEl.scrollTop;
   stacks[tab].push({ v, args: args || {} });
+  move = 'push';
   closeFull();
   render();
   viewsEl.scrollTop = 0;
@@ -219,18 +221,47 @@ export function go(v, args) {
 function back() {
   if (sheetOpen) return closeSheet();
   if (fullOpen) return closeFull();
-  if (stacks[tab].length > 1) { stacks[tab].pop(); render(true); }
+  if (stacks[tab].length > 1) { stacks[tab].pop(); move = 'pop'; render(true); }
+}
+// Назад — провести пальцем от левого края, как в обычных приложениях (в Telegram для этого его кнопка «Назад»)
+function edgeBack() {
+  let x0 = 0, y0 = 0, t0 = 0, on = 0, el = null; // on: 1 — коснулись края, 2 — тянем
+  const reset = (v) => { if (el) { el.style.transition = v ? 'transform .2s' : ''; el.style.transform = ''; } on = 0; el = null; };
+  // полоска у края: только там жест и живёт — общий обработчик движений на всю страницу тормозил бы прокрутку
+  const strip = h('div', { id: 'edge' });
+  $('app').appendChild(strip);
+  strip.addEventListener('touchstart', (e) => {
+    on = 0;
+    if (e.touches.length !== 1 || stacks[tab].length < 2) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); on = 1; el = viewsEl.firstElementChild;
+  }, { passive: true });
+  strip.addEventListener('touchmove', (e) => {
+    if (!on || !el) return;
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (on === 1) { if (Math.abs(dy) > 10 && Math.abs(dy) > dx) { on = 0; return; } if (dx < 8) return; on = 2; el.style.transition = 'none'; }
+    el.style.transform = 'translateX(' + Math.max(0, dx) + 'px)';
+  }, { passive: true });
+  strip.addEventListener('touchend', (e) => {
+    if (on !== 2) { on = 0; return; }
+    const dx = e.changedTouches[0].clientX - x0;
+    if (dx > window.innerWidth * 0.35 || (dx > 50 && dx / (Date.now() - t0) > 0.5)) {
+      const x = el; on = 0; el = null; haptic('light');
+      x.style.transition = 'transform .15s ease-out'; x.style.transform = 'translateX(100%)';
+      setTimeout(() => { x.style.transition = x.style.transform = ''; if (viewsEl.firstElementChild === x) back(); }, 150);
+    } else reset(true);
+  }, { passive: true });
+  strip.addEventListener('touchcancel', () => reset(true), { passive: true });
 }
 function switchTab(t) {
   haptic('light');
   if (t === tab) {
-    if (stacks[t].length > 1) stacks[t].length = 1;
+    if (stacks[t].length > 1) { stacks[t].length = 1; move = 'pop'; }
     render(); viewsEl.scrollTop = 0;
     if (t === 'search') setTimeout(() => searchInput.focus(), 50);
     return;
   }
   top().scroll = viewsEl.scrollTop;
-  tab = t;
+  tab = t; move = 'tab';
   render(true);
 }
 function render(restore) {
@@ -246,9 +277,16 @@ function render(restore) {
       h('button', { class: 'btn', onclick: () => back() }, 'Назад'));
   }
   viewsEl.replaceChildren(el);
+  // приложение: экран въезжает (в Telegram свои переходы, там не трогаем). Экран поиска живёт между показами — класс снимаем
+  if (move && ownApp && el.classList && !isWide()) {
+    const c = 'v-' + move; el.classList.remove('v-push', 'v-pop', 'v-tab'); el.classList.add(c);
+    el.addEventListener('animationend', (e) => { if (e.target === el) el.classList.remove(c); });
+  }
+  move = '';
   if (restore) viewsEl.scrollTop = s.scroll || 0;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
   updateBack();
+  document.documentElement.classList.toggle('deep', stacks[tab].length > 1);
   markPlaying();
   ambient();
 }
@@ -678,7 +716,7 @@ function handoffCard() {
   const more = hf.q.length - 1;
   return h('div', { class: 'onb hoff' },
     h('div', { class: 'hoff-r' }, cover(t, 'sm'),
-      h('div', { class: 'onb-t' }, h('b', null, 'Продолжить с ' + hf.from),
+      h('div', { class: 'onb-t' }, h('b', null, 'Продолжить ' + hf.from),
         h('span', null, '«' + t.t + '» — ' + artName(t) + (o.pos ? ' · с ' + fmtDur(o.pos) : '')),
         h('span', null, (o.ctx && o.ctx.title ? o.ctx.title + ' · ' : '') + (more > 0 ? 'ещё ' + plural(more, 'трек', 'трека', 'треков') + ' в очереди · ' : '') + when))),
     h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => { haptic('medium'); resumeHandoff(); } }, icon('play', 18), 'Продолжить'),
@@ -2610,6 +2648,7 @@ export function startUI(b) {
   $('tabs').replaceChildren(...[['home', 'home', 'Главная'], ['search', 'search', 'Поиск'], ['library', 'lib', 'Медиатека']].map(([t, ic, n]) =>
     h('button', { 'data-t': t, onclick: () => switchTab(t) }, icon(ic, 24), h('span', null, n))));
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
+  if (ownApp) edgeBack();
   onNotice(toast);
   onInstall(() => { if (top().v === 'home') rerender(false); });
   for (const ev of ['online', 'offline']) window.addEventListener(ev, () => { if (top().v === 'home' && !fullOpen && !sheetOpen) rerender(false); });

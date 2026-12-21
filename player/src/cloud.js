@@ -251,14 +251,25 @@ export async function saveTaste(pairs, m) {
 // (≤ 4000 знаков): время, трек и позиция, до 40 ключей очереди, контекст. Пишется при смене трека, паузе,
 // сворачивании и раз в минуту, пока играет. Чужие читаются при запуске и при возврате из фона.
 // Записи старше NOW_MAX_AGE удаляются при чтении (после переустановки у устройства новый id — старый ключ уйдёт сам).
+// Приложению на экране «Домой» облако не видно, поэтому у тех, кто его поставил, последняя запись лежит ещё и в «Избранном»
+// твинка (libsync.js, nowRemote): одна на человека — нужна только самая свежая.
 const NOW_MAX_AGE = 7 * 86400 * 1000;
-export async function saveNow(o) {
+let nowRemote = null;
+export const setNowRemote = (r) => { nowRemote = r; };
+export async function saveNow(o, urgent) {
+  o.d = devId(); o.ap = APP ? 1 : 0;
+  if (nowRemote) nowRemote.save(o, urgent);
   if (!CS) return false;
   const s = JSON.stringify(o);
   if (s.length > CHUNK) return false;
   return csSet('now-' + devId(), s);
 }
+const nowOk = (j) => j && Array.isArray(j.q) && j.q.every((k) => typeof k === 'string') && typeof j.t === 'number' && Date.now() - j.t < NOW_MAX_AGE;
 export async function loadNows() {
+  const [a, b] = await Promise.all([loadCloudNows().catch(() => []), nowRemote ? nowRemote.load().catch(() => null) : null]);
+  return a.concat(nowOk(b) && b.d !== devId() ? [b] : []);
+}
+async function loadCloudNows() {
   if (!CS) return [];
   const me = 'now-' + devId();
   const names = (await csKeys()).filter((k) => /^now-[a-z0-9]+$/.test(k) && k !== me).slice(0, 20);

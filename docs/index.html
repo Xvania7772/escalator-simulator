@@ -11,8 +11,14 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <!--/app-->
-<style>body{margin:0;padding:16px;background:#17212b;color:#fff;font:16px -apple-system,system-ui,sans-serif}</style></head>
-<body><p id="m">Загрузка…</p>
+<style>body{margin:0;padding:16px;background:#17212b;color:#fff;font:16px -apple-system,system-ui,sans-serif}
+#spl { position: fixed; left: 0; right: 0; top: 0; height: 100vh; z-index: 60; background: #000; display: none; align-items: center; justify-content: center; pointer-events: none; }
+html.app #spl { display: flex; }
+#spl svg { filter: drop-shadow(0 0 44px rgba(173,73,225,.45)); }
+.spd { transform-origin: 50px 50px; animation: spd 2.4s linear infinite; }
+@keyframes spd { to { transform: rotate(360deg); } }
+html.app body{background:#000} html.app #m{position:fixed;left:24px;right:24px;top:calc(50vh + 84px);z-index:61;text-align:center;color:#8e8e93} html.app #m.w{display:none}</style></head>
+<body><p id="m" class="w">Загрузка…</p><div id="spl"><svg viewBox="0 0 100 100" width="112" height="112"><defs><linearGradient id="spg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fe597b"/><stop offset=".5" stop-color="#ad49e1"/><stop offset="1" stop-color="#3d6ef5"/></linearGradient></defs><g class="spd"><circle cx="50" cy="50" r="49" fill="#17171a"/><path d="M50 50 22 10A49 49 0 0 1 48 1zM50 50 78 90A49 49 0 0 1 52 99z" fill="#fff" opacity=".045"/><g fill="none" stroke="#fff" stroke-opacity=".12" stroke-width=".7"><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="37"/><circle cx="50" cy="50" r="31"/><circle cx="50" cy="50" r="25"/></g></g><circle cx="50" cy="50" r="18" fill="url(#spg)"/><path d="M46 42.5v15L58 50z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
 <script>
 // Загрузчик. Страница плеера (app.html) берётся сразу из памяти телефона — без ожидания сети
 // (в машине связь бывает плохая). Свежую версию плеер сам скачивает в фоне (boot.js) — она включится
@@ -26,6 +32,7 @@
     inTg = !!window.TelegramWebviewProxy || !!(window.external && 'notify' in window.external) || window.parent !== window ||
       /tgWebApp/.test(location.hash + location.search) || !!sessionStorage.getItem('__telegram__initParams') && /tgWebAppData/.test(sessionStorage.getItem('__telegram__initParams'));
   } catch (e) {}
+  if (!inTg) document.documentElement.className = 'app';
   let html = null, how = 'net', fresh = false;
   try { fresh = sessionStorage.getItem('fresh') === '1'; sessionStorage.removeItem('fresh'); } catch (e) {}
   // только страница, чей код сам обновляет память (метка boot2); старую из памяти не берём — иначе застряли бы на ней
@@ -40,7 +47,7 @@
       try { html = localStorage.getItem(K); how = 'ls'; } catch (e2) {}
     }
   }
-  if (!html) { document.getElementById('m').textContent = 'Не удалось загрузить плеер. В первый раз нужен интернет.'; return; }
+  if (!html) { document.getElementById('m').className = ''; document.getElementById('m').textContent = 'Не удалось загрузить плеер. В первый раз нужен интернет.'; return; }
   try { sessionStorage.setItem('boot', how); } catch (e) {}
   if (!inTg) {
     html = html.replace(/<script src="https:\/\/telegram\.org[^>]*><\/script>/, '');
