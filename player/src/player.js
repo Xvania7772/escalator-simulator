@@ -371,6 +371,7 @@ function entry(t, isCurrent, noLevel) {
   const pre = new Promise((r) => { preRes = r; });
   // «начало файла» играло бы без выравнивания громкости — с выравниванием ждём файл (или поток)
   const levelling = levelOn() && !noLevel;
+  ctl.skipPic = !levelling; // вшитую в файл обложку качать последней (выравниванию нужен файл подряд)
   if (isCurrent && store.get('quick') !== '0' && !canStream() && !levelling) ctl.onPrefix = (bytes, mime, eta) => { ent.eta = eta; preRes(URL.createObjectURL(new Blob([bytes], { type: blobType(mime) }))); };
   const ent = { ctl, pre, done: false, last: null, sink: null };
   // эту песню ждут прямо сейчас: текущая — или та, на которую переключили с экрана блокировки и ждём (pend, см. go).
@@ -765,7 +766,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
 function steps(c, t0) {
   const f = (x) => (x && x >= t0 ? ((x - t0) / 1000).toFixed(1) : null);
   const a = [['пост', f(c.tMsg)], ['1-й кусок', f(c.tFirst)], ['2 МБ', f(c.tHead)]].filter((x) => x[1] != null);
-  return a.length ? ': ' + a.map((x) => x[0] + ' ' + x[1]).join(', ') : '';
+  const pic = c.audioAt > 1048576 ? ', звук в файле с ' + (c.audioAt / 1048576).toFixed(1) + ' МБ — обложку отложил' : '';
+  return a.length ? ': ' + a.map((x) => x[0] + ' ' + x[1]).join(', ') + pic : '';
 }
 
 // Диагностика запинок: первые 15 с песни следим, не замирает ли интерфейс (тогда это видно в логе с позицией)

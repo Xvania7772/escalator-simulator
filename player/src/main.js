@@ -109,7 +109,8 @@ window.alert = (m) => log('alert: ' + m);
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
     const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
-    await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr }, startParam);
+    await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr,
+      net: (ok) => { setStage(ok ? '' : 'нет связи с Telegram — подключусь, как появится. Скачанное играет'); } }, startParam);
     await impl.resolve();
     readyRes();
   })();

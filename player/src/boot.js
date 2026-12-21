@@ -16,7 +16,13 @@ export const bootFrom = (() => { try { return sessionStorage.getItem('boot') || 
   try { tried = sessionStorage.getItem('fresh_try') === page; } catch (e) {}
   if (tried) return; // уже пробовали — играем как есть, лишь бы не перезапускаться по кругу
   try { sessionStorage.setItem('fresh_try', page); sessionStorage.setItem('fresh', '1'); } catch (e) { return; }
-  location.reload();
+  // Код старее страницы (попал в кеш браузера посреди выкладки, а живёт он там неделю — docs/_headers):
+  // сначала берём его заново из сети мимо кеша. Страница старее кода — достаточно свежей страницы
+  if (BUILD < page) {
+    const go = () => location.reload();
+    fetch('player.js?v=' + page, { cache: 'reload' }).then((x) => x.blob()).then(go, go);
+    setTimeout(go, 10000);
+  } else location.reload();
   throw new Error('перезапуск: страница ' + page + ', код ' + BUILD);
 })();
 
@@ -31,7 +37,12 @@ export function refreshLater(log, ms = 4000) {
       try { localStorage.setItem(K, html); } catch (e) {}
       if (v === String(window.APP_VER || '')) return;
       log('вышла новая версия ' + v + ' — включится при следующем открытии плеера');
-      await fetch('player.js?v=' + v).then((x) => x.blob()).catch(() => {});
+      // выкладка могла ещё не дойти до всех серверов: код должен быть той же версии, иначе в кеш он не годится
+      for (let i = 0; i < 3; i++) {
+        const js = await fetch('player.js?v=' + v, i ? { cache: 'reload' } : {}).then((x) => (x.ok ? x.text() : '')).catch(() => '');
+        if (js.includes('"' + v + '"')) break;
+        await new Promise((r2) => setTimeout(r2, 30000));
+      }
     } catch (e) {}
   }, ms);
 }

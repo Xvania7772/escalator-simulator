@@ -13,6 +13,8 @@ import { computeCheck } from 'telegram/Password';
 import { CTR as TgCTR } from 'telegram/crypto/crypto';
 import { IGE as TgIGE } from 'telegram/crypto/IGE';
 import { patchCtr, patchIge } from './fastctr.js';
+import { attachDc, dropSenders, recentDcs, usedDc, netWait, netOk, backoff } from './dc.js';
+import { flacLead } from './flachead.js';
 import { store, log, sleep, withTimeout, UNAME, isGone, markGone, unGone, tg } from './util.js';
 import * as inv from './invite.js';
 import { db } from './db.js';
@@ -22,6 +24,7 @@ const CHANNEL = 'clubfanlossless';
 const CHANNEL_M = 'musicbox161'; // второй канал: его треки приходят только из каталога индексатора
 patchCtr(TgCTR); patchIge(TgIGE);
 let client = null;
+let dcs = null; // ключи дата-центров с файлами (dc.js)
 const peers = {};
 
 // musicbox161 (m) и чат обсуждений clubfanlossless (h) нужны, только когда играет их трек или видна обложка.
@@ -397,7 +400,36 @@ async function famFrom(v) {
   if (inv.isShortCode(v)) { try { return parseFamily(await inv.resolve(v)); } catch (e) { log('код: ' + e.message); return null; } }
   return parseFamily(v);
 }
-// ui: { ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
+// Первое подключение. Раньше без сети (открыли плеер в тоннеле) вход просто зависал навсегда: сеть появлялась,
+// а музыка — только после перезапуска. А сбой связи на проверке входа показывал окно «войдите заново».
+// Теперь пробуем, пока не выйдет; вернулась сеть — сразу. Вернёт аккаунт или null, если входа нет (нужен вход)
+async function connectFirst(mk, ui) {
+  for (let a = 0; ; a++) {
+    const c = client = mk();
+    try {
+      await netWait(5000);
+      if (!(await withTimeout(c.connect(), 20000, 'подключение'))) throw new Error('таймаут: не подключается');
+      if (!store.get('tg_session')) return null;
+      const me = await withTimeout(c.getMe(), 15000, 'проверка входа');
+      if (me) { if (a && ui.net) ui.net(true); return me; }
+      return null;
+    } catch (e) {
+      const m = e.errorMessage || e.message || String(e);
+      if (/AUTH_KEY|SESSION_|USER_DEACTIVATED|UNAUTHORIZED/.test(m) || e.code === 401) { log('вход не действует: ' + m); return null; }
+      const wait = e.seconds ? Math.min(60, Number(e.seconds)) + 1 : Math.min(15, 2 + 2 * a);
+      log('нет связи с Telegram (' + m + ') — повтор через ' + wait + ' с');
+      if (ui.net) ui.net(false);
+      quit(c);
+      await backoff(wait * 1000);
+    }
+  }
+}
+// клиент больше не нужен: останавливаем и его попытки подключиться
+function quit(c) {
+  try { c._destroyed = true; if (c._sender) c._sender._retries = 0; dropSenders(c); } catch (e) {}
+  Promise.resolve().then(() => c.disconnect()).catch(() => {});
+}
+// ui: { net(ok), ask(title, hint, secret), choose(title, hint, options) -> value, showQr(url, hint), hideQr() }
 export async function init(ui, startParam) {
   // короткий код вместо длинной ссылки: достаём длинный с telegra.ph
   if (startParam && inv.isShortCode(startParam)) {
@@ -423,15 +455,19 @@ export async function init(ui, startParam) {
   store.set('api_id', String(apiId));
   store.set('api_hash', apiHash);
   const dm = myDeviceName();
-  client = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
-    connectionRetries: 10, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
-    deviceModel: dm, systemVersion: 'Telegram Mini App', appVersion: '1.0',
-  });
+  const mk = () => {
+    const c = new TelegramClient(new StringSession(store.get('tg_session') || ''), apiId, apiHash, {
+      connectionRetries: 10, useWSS: true, floodSleepThreshold: 3, autoReconnect: true,
+      deviceModel: dm, systemVersion: 'Telegram Mini App', appVersion: '1.0',
+    });
+    c.setLogLevel('error');
+    return c;
+  };
   log('вход называется «' + dm + '»');
-  client.setLogLevel('error');
   log('подключаюсь к Telegram…');
+  let me = await connectFirst(mk, ui);
   let method = null;
-  await client.start({
+  if (!me) await client.start({
     phoneNumber: async () => {
       while (!method) {
         method = await ui.choose('Вход', (store.get('fam_pending') ? 'Эта ссылка уже использована или отключена — попросите у владельца код (⚙ → Семья).' : 'Музыка берётся через общий аккаунт. Если вы из семьи — попросите у владельца код (⚙ → Семья).'), [
@@ -466,8 +502,11 @@ export async function init(ui, startParam) {
   // владельца — тогда родственник и владелец сидят на одном входе: не отключить по отдельности, имя скачет.
   // Заводим ему свой вход; старый не закрываем — на нём может работать владелец.
   else if (viaFamily() && !store.get('tg_dm')) await ownLoginFromKey();
-  const me = await client.getMe();
+  if (!me) me = await client.getMe();
+  dcs = attachDc(client, log);
+  watchNet = true;
   seedDc();
+  warmDcs(recentDcs());
   log('вошли как ' + (me.firstName || '') + ' (id ' + me.id + ')');
 }
 
@@ -664,8 +703,14 @@ export async function historyPage(src, { offsetId = 0, minId = 0, limit = 100 } 
 const pend = { g: new Map(), c: new Map(), m: new Map(), h: new Map(), a: new Map(), b: new Map(), k: new Map() };
 let flushT = null;
 const goneErr = (id) => { const e = new Error('сообщение ' + id + ' не найдено'); e.gone = true; return e; };
+// Недавние сообщения с треками (их же запрашивают обложки на экране): нажали на такой — файл качается сразу,
+// без запроса к Telegram (0,2–0,3 с, а при FLOOD — и 7 с). Только в памяти, MSG_MAX штук, не дольше MSG_TTL
+const msgMem = new Map(), MSG_MAX = 300, MSG_TTL = 20 * 60000;
+const msgKeep = (k, m) => { msgMem.delete(k); msgMem.set(k, { m, t: Date.now() }); if (msgMem.size > MSG_MAX) msgMem.delete(msgMem.keys().next().value); };
 function getMsg(src, id) {
   if (src !== 'k' && isGone(src + id)) return Promise.reject(goneErr(id));
+  const have = msgMem.get(src + id);
+  if (have && Date.now() - have.t < MSG_TTL) return Promise.resolve(have.m);
   return new Promise((res, rej) => {
     const m = pend[src];
     (m.get(id) || m.set(id, []).get(id)).push({ res, rej });
@@ -702,6 +747,7 @@ async function flush() {
         for (const [i, arr] of ws) {
           const x = by.get(i);
           if (!x && trust && src !== 'k') markGone(src + i);
+          if (x && x.media && x.media.document && src !== 'k') msgKeep(src + i, x);
           arr.forEach((w) => (x && x.media ? w.res(x) : w.rej(goneErr(i))));
         }
       } catch (e) { if (isTimeout(e)) revive('сообщения'); ws.forEach(([, arr]) => arr.forEach((w) => w.rej(e))); }
@@ -726,25 +772,59 @@ export function revive(why) {
   reviving = (async () => {
     const t0 = performance.now();
     log('связь с Telegram зависла (' + why + ') — переподключаюсь');
+    const used = [...lastUse].filter(([, t]) => Date.now() - t < 600000).map(([k]) => k);
+    dropSenders(client);
     try { await withTimeout(client.disconnect(), 5000, 'отключение'); } catch (e) {}
-    try { await withTimeout(client.connect(), 20000, 'подключение'); seedDc(); log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с'); }
-    catch (e) { log('переподключение: ' + (e.errorMessage || e.message)); }
+    try {
+      // connect() не бросает ошибку, а отвечает false, когда попытки кончились
+      if (!(await withTimeout(client.connect(), 20000, 'подключение'))) throw new Error('не подключается');
+      seedDc(); down = 0; log('переподключился за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
+      warmDcs(used);
+    } catch (e) {
+      down++;
+      log('переподключение: ' + (e.errorMessage || e.message) + ' — попробую ещё');
+      // раньше после неудачи связь поднимал только следующий запрос; теперь — сами, пока плеер открыт
+      backoff(Math.min(60, 8 + 6 * down) * 1000).then(() => { if (down && !document.hidden) revive('повтор'); });
+    }
   })().finally(() => { reviving = null; lastRevive = Date.now(); });
   return reviving;
+}
+let down = 0; // сколько раз подряд не вышло переподключиться
+let watchNet = false; // вход выполнен — следим за сетью
+// сеть вернулась (вышли из тоннеля, переключились с Wi-Fi): проверяем связь сразу, не дожидаясь нажатия
+window.addEventListener('online', () => {
+  if (!watchNet) return;
+  log('сеть появилась');
+  setTimeout(() => {
+    if (down || !client.connected) { lastRevive = 0; revive('сеть появилась'); return; }
+    checkMain(3000, 'после обрыва сети');
+  }, 300);
+});
+const checkMain = (ms, why) => withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), ms, 'пинг').catch(() => revive(why));
+// Подключиться к дата-центрам с музыкой заранее: иначе это ждёт первая нажатая песня (лог 20–21.12: 4–5 с)
+function warmDcs(list) {
+  for (const dc of new Set(list)) {
+    if (!dc) continue;
+    const t0 = performance.now(), had = dcs && dcs.hasKey(dc), c = client;
+    lastUse.set(dc, Date.now());
+    withTimeout(c.invoke(new Api.Ping({ pingId: BigInt(Date.now()) }), dc), 20000, 'дата-центр')
+      .then(() => { lastOk.set(dc, Date.now()); log('связь с файлами (ДЦ ' + dc + ') готова за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' + (had ? '' : ', ключ новый')); }, (e) => log('ДЦ ' + dc + ' заранее не подключился: ' + (e.errorMessage || e.message)));
+  }
 }
 // вернулись в приложение после паузы — проверяем связь коротким пингом
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   const away = hiddenAt ? Date.now() - hiddenAt : 0;
-  if (!client || away < 20000) return;
+  if (down) { lastRevive = 0; revive('вернулись в приложение'); return; }
+  if (!client || !watchNet || away < 20000) return; // ещё входим — там свои повторы
   // после долгого фона iOS почти всегда уже убил сокеты: пинг с ожиданием 5 с только оттягивал
   // переподключение (лог: вернулись в 220 с, переподключились в 227 с). Долго не было — сразу заново,
   // иначе короткий пинг: обычный ответ Telegram — доли секунды
   // но если в фоне музыка качалась (ответы были только что) — связь живая, её не рвём
   const quiet = Date.now() - Math.max(0, ...lastOk.values()) > 60000;
   if (away > 120000 && quiet) { revive('после ' + Math.round(away / 60000) + ' мин в фоне'); return; }
-  withTimeout(client.invoke(new Api.Ping({ pingId: BigInt(Date.now()) })), 2500, 'пинг').catch(() => revive('после возврата в приложение'));
+  checkMain(2500, 'после возврата в приложение');
 });
 // Связь может умереть молча и при открытом приложении: тогда нажатие ▶ ждало 15 с таймаута на каждом куске.
 // Поэтому: перед загрузкой, если с дата-центром файла давно не было ответа, — короткий пинг (4 с);
@@ -763,22 +843,26 @@ function probe(dcId, why) {
 setInterval(() => {
   if (document.hidden) return;
   for (const [k, t] of lastUse) if (Date.now() - t < 600000) probe(k || undefined, 'фоновая проверка');
-}, 25000);
+}, 12000); // чаще, чем GramJS закрывает файловое соединение без дела (30 с): следующая песня не ждёт нового
 const isTimeout = (e) => /таймаут|timeout|TIMEOUT|disconnect|Not connected/i.test((e && (e.errorMessage || e.message)) || String(e));
 
 const CHUNK = 512 * 1024;
 const fstat = { n: 0, prem: 0, sec: 0 }; // сколько раз Telegram просил подождать (для проверки скорости)
 const HEAD = 2 * 1048576, HEAD_THREADS = 4;
-async function getPart(loc, dcId, offset, limit) {
+async function getPart(loc, dcId, offset, limit, alive = () => true) {
   let attempt = 0, floods = 0;
+  const began = Date.now();
   lastUse.set(dcId || 0, Date.now());
   if (offset === 0) probe(dcId, 'перед загрузкой');
   for (;;) {
     try {
       await floodGate();
+      // нет сети — ждём её, а не тратим попытки (но не дольше 5 минут на кусок)
+      if (await netWait(8000, alive) && Date.now() - began < 300000) attempt = 0;
       if (reviving) await reviving;
       const r = await Promise.race([withTimeout(client.invoke(new Api.upload.GetFile({ location: loc, offset: BigInt(offset), limit, precise: false, cdnSupported: false }), dcId), 15000, 'кусок файла'), killP]);
       lastOk.set(dcId || 0, Date.now());
+      netOk();
       if (!r.bytes) throw new Error('CDN-редирект не поддерживается');
       return r.bytes;
     } catch (e) {
@@ -794,7 +878,17 @@ async function getPart(loc, dcId, offset, limit) {
       if (++attempt > 6) throw e;
       const wait = 600 * attempt;
       if (attempt <= 2 || offset === 0) log('повтор куска @' + offset + ': ' + m);
-      if (isTimeout(e)) { await revive('кусок файла'); continue; }
+      if (!alive() || /FILE_REFERENCE/.test(m)) throw e; // ссылка на файл устарела — повторять бесполезно, нужно сообщение заново
+      // вход на дата-центре с файлами устарел — новый ключ (основной вход тут ни при чём)
+      if (/AUTH_KEY|SESSION_(REVOKED|EXPIRED)/.test(m) && dcs) { await dcs.forget(dcId); continue; }
+      if (isTimeout(e)) {
+        const t = Date.now();
+        await revive('кусок файла');
+        // переподключались только что — второй раз подряд не будем, но и попытки не сжигаем: все шесть
+        // уходили за доли секунды, и песня падала с ошибкой
+        if (Date.now() - t < 300) await sleep(wait);
+        continue;
+      }
       await sleep(wait);
     }
   }
@@ -869,6 +963,15 @@ async function getMsgOrCopy(src, id) {
 }
 
 export async function download(src, id, onProgress, ctl, threads = 8) {
+  try { return await downloadOnce(src, id, onProgress, ctl, threads); }
+  catch (e) {
+    if (ctl.cancelled || !/FILE_REFERENCE/.test(e.errorMessage || e.message || '')) throw e;
+    log('ссылка на файл устарела — беру сообщение заново');
+    msgMem.clear();
+    return downloadOnce(src, id, onProgress, ctl, threads);
+  }
+}
+async function downloadOnce(src, id, onProgress, ctl, threads) {
   const t0 = performance.now();
   let m = await copyFirst(src, id);
   for (let a = 1; !m; a++) {
@@ -892,38 +995,59 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
   const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   const out = new Uint8Array(size);
   const parts = Math.ceil(size / CHUNK);
+  usedDc(doc.dcId);
   let next = 0, bytes = 0, contig = 0, prefixSent = false;
-  const got = new Uint8Array(parts);
+  const got = new Uint8Array(parts), taken = new Uint8Array(parts), later = [];
+  // поток: вшитую обложку качаем последней (flachead.js). lead — сколько скачано подряд, считая её пропущенной
+  const fl = ctl.skipPic && ctl.onContig && !ctl.onPrefix ? flacLead(CHUNK, parts) : null;
+  const has = (a, z) => { for (let i = Math.floor(a / CHUNK); i * CHUNK < z; i++) if (!got[i]) return false; return true; };
+  let lead = 0, skipped = 0;
+  const pick = () => {
+    for (; next < parts; next++) {
+      if (taken[next]) continue;
+      if (fl && fl.skip[next]) { later.push(next); continue; }
+      taken[next] = 1;
+      return next++;
+    }
+    if (!later.length) return -1;
+    const i = later.shift(); taken[i] = 1;
+    return i;
+  };
   const tw = performance.now();
   let tFirst = 0, bFirst = 0, paceLogged = false;
   // экономно: втрое быстрее, чем трек играет (не меньше PACE_MIN). ctl.pace(скачано подряд, размер) — решает плеер
   // замер 11.12: 384 КБ/с три минуты подряд — ни одной просьбы подождать. Быстрее берём только для тяжёлых
   // (hi-res) треков — чуть быстрее, чем они играют, а не в 2,5 раза: иначе сами упрёмся в лимит
   const rate = Math.max(PACE_MIN, ctl.dur ? (1.3 * size) / ctl.dur : 0);
-  const pacing = () => !ctl.cancelled && !!ctl.pace && ctl.pace(contig * CHUNK, size);
+  const pacing = () => !ctl.cancelled && !!ctl.pace && ctl.pace(lead * CHUNK, size);
   async function worker() {
     while (!ctl.cancelled) {
       // на паузе (с экрана блокировки переключили на другой трек — весь канал ему): ждём, не отменяя
       while (ctl.paused && !ctl.cancelled) await sleep(250);
       // песню ждут прямо сейчас — остальные загрузки (предзагрузка, трек с прошлого раза) стоят, пока она не скачается
       await waitTurn(ctl);
-      const i = next++;
-      if (i >= parts) return;
+      const i = pick();
+      if (i < 0) return;
       if (pacing()) {
-        if (!paceLogged) { paceLogged = true; if (ctl.paceLog) ctl.paceLog(Math.round(rate / 1024), Math.round((contig * CHUNK) / 1048576)); }
+        if (!paceLogged) { paceLogged = true; if (ctl.paceLog) ctl.paceLog(Math.round(rate / 1024), Math.round(bytes / 1048576)); }
         await paceSlot(CHUNK, rate, pacing);
       }
-      const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK);
+      const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK, () => !ctl.cancelled);
       if (ctl.cancelled) return;
       out.set(b, i * CHUNK);
       got[i] = 1;
-      const c0 = contig;
+      const c0 = contig, l0 = lead;
       while (contig < parts && got[contig]) contig++;
+      if (fl) {
+        fl.walk(out, has);
+        while (lead < parts && (got[lead] || fl.skip[lead])) { if (fl.skip[lead]) skipped++; lead++; }
+        if (ctl.audioAt == null && fl.at >= 0) ctl.audioAt = fl.at;
+      } else lead = contig;
       bytes += b.length;
       // потоковое воспроизведение: отдаём плееру всё, что скачано подряд от начала
-      if (ctl.onContig && contig > c0) ctl.onContig(out, Math.min(size, contig * CHUNK), contig >= parts, doc.mimeType || '');
+      if (ctl.onContig && (lead > l0 || (contig > c0 && contig >= parts))) ctl.onContig(out, Math.min(size, lead * CHUNK), contig >= parts, doc.mimeType || '');
       if (!tFirst) { tFirst = ctl.tFirst = performance.now(); bFirst = bytes; }
-      if (!ctl.tHead && (contig >= parts || contig * CHUNK >= HEAD)) { ctl.tHead = performance.now(); ramp(); }
+      if (!ctl.tHead && (lead >= parts || (lead - skipped) * CHUNK >= HEAD)) { ctl.tHead = performance.now(); ramp(); }
       onProgress(bytes, size);
       // начало файла скачано подряд — можно начинать играть, не дожидаясь конца
       if (ctl.onPrefix && !prefixSent && contig < parts && contig * CHUNK >= (ctl.prefixBytes || 2097152)) {
@@ -1065,6 +1189,10 @@ function pickSize(sizes, big) {
 export async function cover(src, id, kind, big) {
   if (big && kind !== 'photo') return null;
   await yieldToNow();
+  try { return await coverOnce(src, id, kind, big); }
+  catch (e) { if (!/FILE_REFERENCE/.test(e.errorMessage || e.message || '')) throw e; msgMem.clear(); return coverOnce(src, id, kind, big); }
+}
+async function coverOnce(src, id, kind, big) {
   const m = await getMsgOrCopy(src, id);
   let loc, dc, sz;
   if (kind === 'photo') {
@@ -1089,6 +1217,7 @@ export async function cover(src, id, kind, big) {
 // вошёл в твинк сам (QR/номер), а не по ссылке-приглашению — значит, это владелец
 export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'));
 export function logout() {
+  store.del('dc_keys'); store.del('dc_files');
   store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_l'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
