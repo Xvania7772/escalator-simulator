@@ -538,6 +538,9 @@ async function syncHist(src, onPage) {
       A.push(...r.audio); Ph.push(...r.photo);
       maxId = Math.max(maxId, ...r.ids);
       off = Math.min(...r.ids);
+      // без паузы десяток страниц подряд (архивы: 895 новых треков) — и Telegram ответил FLOOD на запрос
+      // трека, нажатого через несколько секунд (лог 21.12). Новое не срочное
+      await sleep(600);
     }
     M.top = maxId;
     await save(A, Ph);

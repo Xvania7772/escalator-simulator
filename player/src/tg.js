@@ -877,7 +877,11 @@ export async function download(src, id, onProgress, ctl, threads = 8) {
       if (ctl.cancelled) throw e;
       // пропал пост или весь канал (или канал не отвечает уже трижды) — пробуем копию
       if (e.gone || badPeer(e) || a >= 3) { m = await fromCopy(src, id, e); break; }
-      log('трек: ' + (e.errorMessage || e.message) + ', повтор'); await sleep(1000 * a);
+      // FLOOD: Telegram сам говорит, сколько ждать (больше floodSleepThreshold). Раньше ждали 1 и 2 с наугад —
+      // повтор раньше срока снова получал FLOOD (лог 21.12: два лишних запроса, трек стартовал через 12.9 с)
+      const fs = e.seconds ? Math.min(30, Number(e.seconds)) : 0;
+      log('трек: ' + (e.errorMessage || e.message) + (fs ? ' ' + fs + ' с' : '') + ', повтор');
+      await sleep(fs ? fs * 1000 + 300 : 1000 * a);
     }
   }
   const tm = performance.now() - t0;
