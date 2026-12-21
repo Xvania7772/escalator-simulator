@@ -448,7 +448,21 @@ function discog(a) {
   return sec.map((l, i) => [SEC_NAME[i], l]).filter(([, l]) => l.length);
 }
 const isComp = (al) => COMP.test(norm(al.artist || ''));
-function hscroll(items) { return h('div', { class: 'hs' }, items); }
+// Горизонтальный ряд. С мышью (компьютер) колесом и пальцем его не прокрутить — по краям стрелки ‹ ›,
+// видны при наведении и только в ту сторону, куда ещё есть что листать
+const MOUSE = (() => { try { return matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) { return false; } })();
+function hscroll(items) {
+  const row = h('div', { class: 'hs' }, items);
+  if (!MOUSE) return row;
+  const arrow = (d) => h('button', { class: 'hsa ' + (d < 0 ? 'l' : 'r'), 'aria-label': d < 0 ? 'Назад' : 'Дальше',
+    onclick: (e) => { e.stopPropagation(); row.scrollBy({ left: d * Math.max(200, row.clientWidth * 0.8), behavior: 'smooth' }); } }, icon('chevron', 26));
+  const l = arrow(-1), r = arrow(1);
+  const upd = () => { l.classList.toggle('on', row.scrollLeft > 4); r.classList.toggle('on', row.scrollLeft + row.clientWidth < row.scrollWidth - 4); };
+  row.addEventListener('scroll', upd, { passive: true });
+  const w = h('div', { class: 'hsw', onmouseenter: upd }, row, l, r);
+  requestAnimationFrame(upd);
+  return w;
+}
 function card(title, sub, onclick, cls, x, glyph) {
   return h('div', { class: 'card ' + (cls || ''), onclick }, glyph ? h('div', { class: 'cov card-c glyph' }, glyph) : cover(x || null, 'card-c', title), h('div', { class: 'card-t' }, h('b', null, title), sub ? h('span', null, sub) : null));
 }

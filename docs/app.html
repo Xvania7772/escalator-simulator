@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script data-boot2>window.APP_VER = '202612210901';
+<script data-boot2>window.APP_VER = '202612210904';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -107,6 +107,13 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 
 .hs { display: flex; gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
 .hs::-webkit-scrollbar { display: none; }
+.hsw { position: relative; }
+.hsa { position: absolute; top: 0; bottom: 46px; margin: auto 0; width: 44px; height: 44px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2;
+  background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--fg); box-shadow: 0 4px 16px rgba(0,0,0,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
+.hsa.l { left: -8px; } .hsa.l svg { transform: rotate(180deg); } .hsa.r { right: -8px; }
+.hsw:hover .hsa.on { opacity: 1; pointer-events: auto; }
+.hsa:hover { transform: scale(1.08); background: color-mix(in srgb, var(--bg) 92%, transparent); }
 .tile { width: 140px; flex: none; scroll-snap-align: start; }
 .tile:active { opacity: .7; }
 .tile .tt { margin-top: 7px; font-size: 14px; } .tile .ts { font-size: 12.5px; }
@@ -498,6 +505,6 @@ html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); 
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612210901"></script>
+<script src="player.js?v=202612210904"></script>
 </body>
 </html>

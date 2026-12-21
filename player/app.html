@@ -107,6 +107,13 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 
 .hs { display: flex; gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
 .hs::-webkit-scrollbar { display: none; }
+.hsw { position: relative; }
+.hsa { position: absolute; top: 0; bottom: 46px; margin: auto 0; width: 44px; height: 44px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2;
+  background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--fg); box-shadow: 0 4px 16px rgba(0,0,0,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
+.hsa.l { left: -8px; } .hsa.l svg { transform: rotate(180deg); } .hsa.r { right: -8px; }
+.hsw:hover .hsa.on { opacity: 1; pointer-events: auto; }
+.hsa:hover { transform: scale(1.08); background: color-mix(in srgb, var(--bg) 92%, transparent); }
 .tile { width: 140px; flex: none; scroll-snap-align: start; }
 .tile:active { opacity: .7; }
 .tile .tt { margin-top: 7px; font-size: 14px; } .tile .ts { font-size: 12.5px; }
