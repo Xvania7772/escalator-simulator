@@ -13,6 +13,8 @@ await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'bro
   sourcemap: false, logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"', __BUILD_VER__: process.argv[2] ? '""' : JSON.stringify(ver) } });
 // фоновый поток выравнивания громкости — отдельный файл
+if (!process.argv[2]) await build({ entryPoints: ['src/catw.js'], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
+  outfile: '../docs/catw.js', minify: true, logLevel: 'warning' });
 if (!process.argv[2]) await build({ entryPoints: ['src/flacw.js'], bundle: true, format: 'iife', platform: 'browser', target: 'es2020',
   outfile: '../docs/flacw.js', minify: true, logLevel: 'warning' });
 // страница: подставляем версию

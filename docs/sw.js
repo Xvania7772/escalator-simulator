@@ -2,7 +2,7 @@
 // Хранит оболочку: загрузчик, страницу, код (не больше двух последних версий, ~1,3 МБ каждая), фоновый поток, значки.
 // Музыка, обложки и каталог — не здесь, а в IndexedDB (player/CACHE.md).
 const NAME = 'vinyl-shell-1', KEEP = 2;
-const FIXED = ['flacw.js', 'icon-180.png', 'icon-192.png', 'manifest.webmanifest'];
+const FIXED = ['flacw.js', 'catw.js', 'icon-180.png', 'icon-192.png', 'manifest.webmanifest'];
 const root = new URL('./', self.location).href;
 // Cloudflare отвечает на /index.html переадресацией, а такой ответ браузер не примет вместо страницы — перекладываем
 const clean = async (r) => (r.redirected ? new Response(await r.blob(), { status: 200, headers: { 'Content-Type': r.headers.get('Content-Type') || 'text/html; charset=utf-8' } }) : r);

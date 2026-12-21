@@ -130,7 +130,7 @@ export async function loadLocal(onQuick) {
   if (cidx) try { ready = await bcLoad(pgSig); } catch (e) { log('готовая сборка: не прочиталась (' + e.message + ')'); }
   if (!ready) await rebuild();
   C.full = true; emit();
-  bcSaveLater();
+  heavyLater();
   log('индекс из памяти: группа ' + raw.g.audio.size + ', канал ' + raw.c.audio.size + ', MusicBox ' + raw.m.audio.size + ', чат ' + raw.h.audio.size + ', архивы ' + raw.a.audio.size + ' треков');
 }
 
@@ -204,13 +204,11 @@ const srcTop = (pre) => Math.max((cidx && cidx[pre + 'base'] && cidx[pre + 'base
 const idxTop = () => Math.max((cidx && cidx.base && cidx.base.top) || 0, (cidx && cidx.delta && cidx.delta.top) || 0);
 async function parseIndex(blob, src, name) {
   const t0 = performance.now();
-  const cols = name ? colsNew() : null; // заодно собираем файл в быстрый формат (fmt 3) — запишется, когда плеер без дела
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
   const A = raw[src].audio, P = raw[src].photo;
   const row = (line) => { if (line) rec(JSON.parse(line)); };
   const rec = (r) => {
-    if (cols) colsAdd(cols, r, !head);
     if (!head) {
       head = r;
       // посты, удалённые из канала (индексатор их проверяет) — выкидываем из уже прочитанного
@@ -247,7 +245,7 @@ async function parseIndex(blob, src, name) {
   }
   row(rest);
   log(IDX_NAME[src] + ': прочитано ' + nA + ' треков, ' + nP + ' фото' + (nG ? ', убрано удалённых ' + nG : '') + ' за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
-  if (cols && head && cidx && cidx[name]) { fastQ.push({ name, id: cidx[name].id, cols, head }); fastLater(); }
+  if (name && head && cidx && cidx[name] && nA > 2000) { fastQ.push({ name, id: cidx[name].id }); heavyLater(); }
   return head;
 }
 // ---------- быстрый формат файла каталога (fmt 3) ----------
@@ -257,49 +255,65 @@ async function parseIndex(blob, src, name) {
 // Хранится в той же записи kv `cidx:<имя>`: {fmt: 3, head, lens, nA, nP, blob}. На компьютере читается в ~2 раза быстрее, на iPhone 1,9–2,3 → 1,7 с.
 const FAST_V = 3;
 const fastQ = [];
-let fastT = null;
-function colsNew() { return { ids: [], ai: [], arts: [], aix: new Map(), titles: [], d: [], s: [], th: [], dt: [], tnI: [], tnS: [], pIds: [], pCaps: [], ok: true }; }
-function colsAdd(c, r, isHead) {
-  if (isHead || !c.ok) return;
-  if (r.length === 2) { c.pIds.push(r[0]); c.pCaps.push(r[1]); return; }
-  const i = c.ids.length;
-  let k = c.aix.get(r[1]);
-  if (k === undefined) { k = c.arts.length; c.arts.push(r[1]); c.aix.set(r[1], k); }
-  c.ids.push(r[0]); c.ai.push(k); c.titles.push(r[2]); c.d.push(r[3]); c.s.push(r[4]); c.th.push(r[5] ? 1 : 0); c.dt.push(r[6]);
-  if (r[7] !== 0 && r[7] !== undefined) { c.tnI.push(i); c.tnS.push(r[7]); }
-  // что не ляжет в столбцы без потерь — файл остаётся как есть
-  if ((r[0] | 0) !== r[0] || (r[3] | 0) !== r[3] || (r[6] | 0) !== r[6] || typeof r[4] !== 'number' || typeof r[1] !== 'string' || typeof r[2] !== 'string' || (r[7] !== 0 && r[7] !== undefined && typeof r[7] !== 'string') || (r[5] !== 0 && r[5] !== 1)) c.ok = false;
+// Тяжёлые записи (быстрый формат, готовая сборка) — строго по одной и только в покое: плеер на виду, 8 с без касаний и
+// 20 с после возврата в приложение. Раньше обе стартовали разом через 5 с после возврата из фона, поверх потока новой
+// песни, — на iPhone плеер в этот момент закрылся (лог 22.12, 01:26). На время записи в localStorage `heavy` лежит
+// пометка; осталась после запуска — телефон закрыл плеер во время неё: второй раз подряд — до новой версии не пишем.
+const HV = 'heavy';
+let heavyT = null, heavyBusy = false, shownAt = 0;
+const heavyOf = () => { try { return JSON.parse(localStorage.getItem(HV)) || {}; } catch (e) { return {}; } };
+const heavySet = (o) => { try { if (Object.keys(o).length) localStorage.setItem(HV, JSON.stringify(o)); else localStorage.removeItem(HV); } catch (e) {} };
+{
+  const o = heavyOf(), v = String((typeof window !== 'undefined' && window.APP_VER) || '');
+  if (o.v !== v) heavySet({});
+  else if (o.now) { log('⚠ прошлый запуск оборвался во время записи: ' + o.now + ' (раз: ' + (((o.bad || {})[o.now] || 0) + 1) + ')'); heavySet({ v, bad: { ...o.bad, [o.now]: ((o.bad || {})[o.now] || 0) + 1 } }); }
 }
-function fastLater(ms = 10000) {
-  clearTimeout(fastT);
-  if (typeof CompressionStream === 'undefined' || !fastQ.length) return;
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) shownAt = Date.now(); });
+async function heavyRun(what, f) {
+  const o = heavyOf(), v = String(window.APP_VER || '');
+  if (((o.bad || {})[what] || 0) >= 2) return;
+  heavySet({ ...o, v, now: what });
+  try { await f(); } catch (e) { log(what + ': не записалось (' + e.message + ')'); }
+  const o2 = heavyOf(), bad = { ...o2.bad }; delete bad[what];
+  heavySet(Object.keys(bad).length ? { v, bad } : {});
+}
+function heavyLater(ms = 8000) {
+  if (heavyBusy || typeof CompressionStream === 'undefined' || (!fastQ.length && !bstash)) return;
+  clearTimeout(heavyT);
   const due = Date.now() + ms;
-  fastT = setTimeout(async () => {
-    fastT = null;
+  heavyT = setTimeout(async () => {
+    heavyT = null;
     lateWake(due);
-    if (!C.full || building || document.hidden || Date.now() - touchedAt < 5000) { fastLater(5000); return; }
-    const x = fastQ.shift();
-    try { await fastSave(x); } catch (e) { log('быстрый формат каталога: не записался (' + e.message + ')'); }
-    fastLater(3000);
+    const now = Date.now();
+    if (!C.full || building || stubKeys.size || document.hidden || busy.loading || now - touchedAt < 8000 || now - shownAt < 20000) { heavyLater(4000); return; }
+    heavyBusy = true;
+    try {
+      if (bstash && bstash.tracks !== C.tracks) bstash = null;
+      if (bstash) { const S = bstash; await heavyRun('готовая сборка', bcSave); if (bstash === S && !building) bstash = null; }
+      else if (fastQ.length) { const x = fastQ.shift(); await heavyRun('быстрый формат ' + x.name, () => fastSave(x)); }
+    } finally { heavyBusy = false; }
+    heavyLater(4000);
   }, ms);
 }
-async function fastSave({ name, id, cols: c, head }) {
-  if (!c.ok || !cidx || !cidx[name] || cidx[name].id !== id) return;
-  const n = c.ids.length, SEP = '\u0001';
-  const parts = [c.arts.join('\0'), c.titles.join('\0'), c.tnS.join('\0'), c.pCaps.join('\0')];
-  // разделители внутри строк сломали бы разбор — проверяем числом кусков
-  const want = [c.arts.length, n, c.tnS.length, c.pCaps.length];
-  if (parts.some((p, i) => p.includes(SEP) || (want[i] ? p.split('\0').length !== want[i] : p !== ''))) { log('быстрый формат каталога: ' + name + ' — оставляю как есть'); return; }
-  await yieldNow();
-  const arrs = [Float64Array.from(c.s), Int32Array.from(c.ids), Int32Array.from(c.ai), Int32Array.from(c.d), Int32Array.from(c.dt), Int32Array.from(c.tnI), Int32Array.from(c.pIds), Uint8Array.from(c.th)];
-  const str = new TextEncoder().encode(parts.join(SEP));
-  const lens = arrs.map((a) => a.byteLength);
-  const blob = await new Response(new Blob([...arrs, str]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-  if (!cidx || !cidx[name] || cidx[name].id !== id) return; // пока писали, пришёл новый файл
-  let was = 0; try { const o = await db.get('kv', 'cidx:' + name); was = (o && o.blob && o.blob.size) || 0; } catch (e) {}
-  await db.put('kv', 'cidx:' + name, { fmt: FAST_V, head: JSON.stringify(head), lens, nA: n, nP: c.pIds.length, blob });
+function packInWorker(blob) {
+  return new Promise((res, rej) => {
+    const W = new Worker('catw.js?v=' + (window.APP_VER || '')), end = (f, v) => { clearTimeout(tm); W.terminate(); f(v); };
+    const tm = setTimeout(() => end(rej, new Error('дольше минуты')), 60000);
+    W.onmessage = (e) => (e.data.ok ? end(res, e.data.ok) : end(rej, new Error(e.data.err)));
+    W.onerror = (e) => end(rej, new Error(e.message || 'поток не запустился'));
+    W.postMessage(blob);
+  });
+}
+async function fastSave({ name, id }) {
+  const mine = () => cidx && cidx[name] && cidx[name].id === id;
+  if (!mine()) return;
+  const was = await db.get('kv', 'cidx:' + name);
+  if (!was || was.fmt) return;
+  const t0 = performance.now(), r = await packInWorker(was);
+  if (!mine()) return; // пока писали, пришёл новый файл
+  await db.put('kv', 'cidx:' + name, { fmt: FAST_V, ...r });
   const mb = (v) => (v / 1048576).toFixed(1);
-  log('каталог: ' + name + ' переложен в быстрый формат (' + mb(blob.size) + ' МБ' + (was ? ', было ' + mb(was) : '') + ')');
+  log('каталог: ' + name + ' переложен в быстрый формат (' + mb(r.blob.size) + ' МБ, было ' + mb(was.size || 0) + ') за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с');
 }
 async function parseFast(x, src) {
   const t0 = performance.now();
@@ -1145,7 +1159,7 @@ async function rebuildOnce(background) {
   mark('артисты и альбомы');
   publish({ tracks, byKey, artists, albums, genres, alias, owns: owns.map((x) => x[0]), background });
   bstash = { tracks, AC, combos, owns };
-  bcSaveLater();
+  heavyLater();
   const ms = Date.now() - lastRebuild;
   mark('прочее');
   if (ms > 300) log('каталог собран за ' + (ms / 1000).toFixed(1) + ' с: ' + tracks.length + ' треков, ' + artists.size + ' исполнителей, ' + albums.size + ' альбомов' +
@@ -1187,7 +1201,6 @@ function publish({ tracks, byKey, artists, albums, genres, alias, owns, backgrou
 const BC_V = 1;
 let bstash = null;     // что нужно для записи от последней сборки (живёт до записи)
 let bcSig = '';        // подпись того, что сейчас лежит на диске
-let bcT = null;
 function hash2(str) {
   let h1 = 0x811c9dc5, h2 = 0x2545f491;
   for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2 ^ c, 2246822519) + 1) | 0; }
@@ -1216,19 +1229,6 @@ async function gunzip(blob) { return new Response(blob.stream().pipeThrough(new 
 const ALB_F = ['artist', 'title', 'year', 'rt', 'genres', 'an', 'tn', 'max', 'taken', 'nt', 'mine', 'alt', 'loose'];
 // что обязано совпасть, иначе готовая сборка не годится (код сборки мог поменяться)
 const bcVer = () => String(window.APP_VER || '') + '|' + BC_V + '|' + MAX_TRACK_BYTES;
-function bcSaveLater(ms = 8000) {
-  clearTimeout(bcT);
-  if (typeof CompressionStream === 'undefined' || !bstash) return;
-  const due = Date.now() + ms;
-  bcT = setTimeout(async () => {
-    bcT = null;
-    lateWake(due);
-    if (!bstash || bstash.tracks !== C.tracks) return;
-    // только полный каталог в покое: не во время сборки, касаний и в фоне
-    if (!C.full || building || stubKeys.size || document.hidden || Date.now() - touchedAt < 5000) { bcSaveLater(5000); return; }
-    try { await bcSave(); } catch (e) { log('готовая сборка: не записалась (' + e.message + ')'); }
-  }, ms);
-}
 async function bcSave() {
   const S = bstash;
   // пришли данные, которых в этой сборке нет, — запись всё равно годится для быстрого старта,
@@ -1242,12 +1242,18 @@ async function bcSave() {
   const tracks = S.tracks, n = tracks.length;
   const albList = [...C.albums.values()], aIdx = new Map(albList.map((a, i) => [a, i]));
   const arList = [...C.artists.values()], arIdx = new Map(arList.map((a, i) => [a.an, i]));
-  const T = new Int32Array(n), AL = new Int32Array(n), ti = new Map(), tps = [];
+  const T = new Int32Array(n), AL = new Int32Array(n), tps = [];
+  // номер трека по его посту: массив на источник вместо Map на сотни тысяч записей (~50 МБ)
+  const top = {}; for (const src of SRCS) top[src] = 0;
+  for (let i = 0; i < n; i++) if (tracks[i].id > top[tracks[i].src]) top[tracks[i].src] = tracks[i].id;
+  const ix = {}; for (const src of SRCS) ix[src] = top[src] < 3e7 ? new Int32Array(top[src] + 1) : new Map();
+  const tiSet = (t, i) => { const m = ix[t.src]; if (m instanceof Map) m.set(t.id, i + 1); else m[t.id] = i + 1; };
+  const tiGet = (t) => { const m = ix[t.src], i = ((m instanceof Map ? m.get(t.id) : m[t.id]) || 0) - 1; return i >= 0 && tracks[i] === t ? i : undefined; };
   let bad = 0;
   for (let i = 0; i < n; i++) {
     const t = tracks[i];
     if (!(t.id < 268435456)) bad++;
-    T[i] = codeOf(t); ti.set(t, i);
+    T[i] = codeOf(t); tiSet(t, i);
     const a = t.al ? aIdx.get(t.al) : -1;
     AL[i] = a === undefined ? -1 : a;
     if (t.tps) tps.push([i, ...t.tps]);
@@ -1260,7 +1266,8 @@ async function bcSave() {
     own.push([codeOf(c), pi, a === undefined ? -1 : a, c.tps ? [...c.tps] : 0]);
   }
   // альбомы: что отличается от подписи; треки — номер основного трека или −(номер своего файла + 1)
-  const rows = [], ALN = new Int32Array(albList.length), ALT = [];
+  const rows = [], ALN = new Int32Array(albList.length), ALT = new Int32Array(albList.reduce((x, al) => x + al.tracks.length, 0));
+  let nT = 0;
   for (let j = 0; j < albList.length; j++) {
     const al = albList[j], p = raw[al.src].photo.get(al.pid);
     if (!p) { bad++; continue; }
@@ -1276,8 +1283,8 @@ async function bcSave() {
     rows.push([SI[al.src], al.pid, ark, nd ? d : 0]);
     ALN[j] = al.tracks.length;
     for (const t of al.tracks) {
-      const i = ti.get(t);
-      if (i !== undefined) ALT.push(i); else { const o = oi.get(t); if (o === undefined) bad++; else ALT.push(-(o + 1)); }
+      const i = tiGet(t);
+      if (i !== undefined) ALT[nT++] = i; else { const o = oi.get(t); if (o === undefined) bad++; else ALT[nT++] = -(o + 1); }
     }
     if ((j & 1023) === 0) await pause();
   }
@@ -1292,16 +1299,19 @@ async function bcSave() {
   arList.forEach((a, i) => { if (first.get(a.an) !== a.name) names.push([i, a.name]); });
   if (first.size !== arList.length) bad++;
   // все ключи каталога (по порядку) и куда ведут те, что не к самим себе
-  const K = [], OV = [];
+  const K = new Int32Array(SRCS.reduce((x, src) => x + C.byKey.m[src].size, 0)), OV = [];
+  let nK = 0;
   for (const src of SRCS) {
     for (const [id, v] of C.byKey.m[src]) {
-      K.push(SI[src] * 268435456 + id);
-      if (v.src !== src || v.id !== id) OV.push(K.length - 1, codeOf(v));
+      if (nK < K.length) K[nK] = SI[src] * 268435456 + id;
+      if (v.src !== src || v.id !== id) OV.push(nK, codeOf(v));
+      nK++;
     }
     await pause();
   }
+  if (nK !== K.length) return; // каталог менялся по ходу
   if (bad) { log('готовая сборка: не сходится (' + bad + ') — не записываю'); bstash = null; return; }
-  const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(Int32Array.from(ALT)), delta(Int32Array.from(K)), Int32Array.from(OV)];
+  const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(ALT), delta(K), Int32Array.from(OV)];
   const lens = parts.map((x) => x.length);
   const bin = new Int32Array(lens.reduce((x, y) => x + y, 0));
   let o = 0; for (const x of parts) { bin.set(x, o); o += x.length; }

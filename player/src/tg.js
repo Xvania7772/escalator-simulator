@@ -1167,7 +1167,9 @@ async function downloadOnce(src, id, onProgress, ctl, threads) {
   // экономно: втрое быстрее, чем трек играет (не меньше PACE_MIN). ctl.pace(скачано подряд, размер) — решает плеер
   // замер 11.12: 384 КБ/с три минуты подряд — ни одной просьбы подождать. Быстрее берём только для тяжёлых
   // (hi-res) треков — чуть быстрее, чем они играют, а не в 2,5 раза: иначе сами упрёмся в лимит
-  const rate = Math.max(PACE_MIN, ctl.dur ? (1.3 * size) / ctl.dur : 0);
+  // ctl.boost() — следующий по очереди, а экран заблокирован или песни листают: вчетверо быстрее (22 МБ за ~15 с, это
+  // укладывается в порцию ~40 МБ) — на заблокированном экране переключиться можно только на целиком скачанный
+  const rate0 = Math.max(PACE_MIN, ctl.dur ? (1.3 * size) / ctl.dur : 0), rate = () => (ctl.boost && ctl.boost() ? Math.max(rate0, 4 * PACE_MIN) : rate0);
   const pacing = () => !ctl.cancelled && !!ctl.pace && ctl.pace(lead * CHUNK, size);
   async function worker() {
     while (!ctl.cancelled) {
@@ -1178,8 +1180,8 @@ async function downloadOnce(src, id, onProgress, ctl, threads) {
       const i = pick();
       if (i < 0) return;
       if (pacing()) {
-        if (!paceLogged) { paceLogged = true; if (ctl.paceLog) ctl.paceLog(Math.round(rate / 1024), Math.round(bytes / 1048576)); }
-        await paceSlot(CHUNK, rate, pacing);
+        if (!paceLogged) { paceLogged = true; if (ctl.paceLog) ctl.paceLog(Math.round(rate() / 1024), Math.round(bytes / 1048576)); }
+        await paceSlot(CHUNK, rate(), pacing);
       }
       const b = await getPart(loc, doc.dcId, i * CHUNK, CHUNK, () => !ctl.cancelled);
       if (ctl.cancelled) return;

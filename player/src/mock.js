@@ -99,7 +99,7 @@ async function download0(src, id, onProgress, ctl) {
     if (i === 3 && window.__mockBreak > 0) { window.__mockBreak--; throw new Error('mock: связь пропала'); }
     onProgress((b.length * i) / 4, b.length);
     // тест экономной загрузки: что решил плеер про темп на каждой четверти файла
-    if (ctl.pace) (window.__paceLog = window.__paceLog || []).push([id, i, ctl.pace((b.length * i) / 4, b.length)]);
+    if (ctl.pace) (window.__paceLog = window.__paceLog || []).push([id, i, ctl.pace((b.length * i) / 4, b.length), !!(ctl.boost && ctl.boost())]);
     if (ctl.onContig) ctl.onContig(b, Math.floor((b.length * i) / 4), i === 4, 'audio/flac');
     if (i === 2 && ctl.onPrefix) ctl.onPrefix(b.slice(0, b.length / 2), 'audio/flac', window.__mockEta);
   }

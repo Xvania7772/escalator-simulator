@@ -22,13 +22,35 @@ function jsonp(path) {
   });
 }
 let mode = null; // 'fetch' — если вдруг пропускает обычный запрос (ПК), иначе 'jsonp'
-async function dz(path) {
+// Deezer разрешает 50 запросов за 5 с, дальше отвечает «Quota limit exceeded» (лог 22.12: 45 за 2 с + ещё — и 17 артистов
+// без хитов). Держимся 40 за 5 с на все запросы плеера; если предел всё же превышен — ждём и повторяем, до двух раз.
+const WIN = 5000, PER_WIN = 40;
+let sentAt = [], gate = Promise.resolve();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function turn() {
+  const p = gate.then(async () => {
+    for (;;) {
+      const t = Date.now(); sentAt = sentAt.filter((x) => t - x < WIN);
+      if (sentAt.length < PER_WIN) { sentAt.push(t); return; }
+      await sleep(sentAt[0] + WIN - t + 20);
+    }
+  });
+  gate = p; return p;
+}
+async function ask(path) {
+  await turn();
   if (mode !== 'jsonp') {
     try { const r = await fetch(API + path); const v = await r.json(); mode = 'fetch'; return v; } catch (e) { if (mode === 'fetch') throw e; mode = 'jsonp'; }
   }
-  const v = await jsonp(path);
-  if (v && v.error) throw new Error('Deezer: ' + (v.error.message || v.error.type || 'ошибка'));
-  return v;
+  return jsonp(path);
+}
+async function dz(path) {
+  for (let i = 0; ; i++) {
+    const v = await ask(path);
+    if (!v || !v.error) return v;
+    if ((v.error.code === 4 || /quota/i.test(v.error.message || '')) && i < 2) { await sleep(WIN); continue; }
+    throw new Error('Deezer: ' + (v.error.message || v.error.type || 'ошибка'));
+  }
 }
 
 const now = () => Math.floor(Date.now() / 1000);

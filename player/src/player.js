@@ -521,6 +521,7 @@ function entry(t, isCurrent, noLevel) {
       if (!d || !size || !isFinite(d)) return false;
       return (have / size) * d - posNow() > PACE_AHEAD;
     };
+    ctl.boost = () => { const x = P.queue[P.qi + 1], c = current(), e = c && cache.get(c.key); return !!(x && x.t === t && e && e.done && (document.hidden || Date.now() - skipAt < 60000)); };
     ctl.paceLog = (kbs, mb) => log('«' + t.t + '»: дальше качаю экономно, ~' + kbs + ' КБ/с (скачано ' + mb + ' МБ' + (wanted() ? ', запас больше ' + PACE_AHEAD + ' с' : ', его ещё не ждут') + ')');
     ent.dl = true; // пока качается — полоса показывает загрузку, потом — выравнивание громкости
     const r = await B.download(t.src, t.id, (done, total) => {
@@ -688,6 +689,13 @@ function keepAlive() {
 function endSilence() { if (silent) { silent = false; audio.loop = false; } }
 
 // ---------- воспроизведение ----------
+let skipAt = 0; // когда последний раз пропустили песню
+const chores = []; // отложенное до начала звука (см. playAt)
+function doChores() {
+  const q = new Set([repickAhead, ensureAhead]), all = chores.splice(0), l = all.filter((f) => !q.has(f)); // сначала учёт, потом один подбор
+  for (const f of q) if (all.includes(f)) l.push(f);
+  for (const f of l) { try { f(); } catch (e) { log('очередь: ' + e.message); } }
+}
 let pend = null; // переключение, ждущее скачивания (см. go): { x: элемент очереди, t: трек, cur: загрузка текущего на паузе }
 let req = 0, playStartedAt = 0, fails = 0, curCountedPlay = false, goneSkips = 0;
 export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
@@ -696,13 +704,17 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   const prev = current();
   let skipped = false;
   if (prev && i !== P.qi && audio.currentTime < 30 && audio.currentTime > 0 && !curCountedPlay && P.qi >= 0) {
-    markSkipped(prev.key);
-    if (P.queue[P.qi] && P.queue[P.qi].t === prev) markPart(P.queue[P.qi].part, false);
-    nudge(prev, -2); skipped = i > P.qi;
+    const part = P.queue[P.qi] && P.queue[P.qi].t === prev ? P.queue[P.qi].part : undefined;
+    skipped = i > P.qi; skipAt = Date.now();
+    chores.push(() => { markSkipped(prev.key); markPart(part, false); nudge(prev, -2); });
   }
   P.qi = i;
-  if (skipped) repickAhead();
-  ensureAhead();
+  // Учёт пропуска и подбор следующих проходят всю волну: на заблокированном iPhone это 0,4–1,1 с, и раньше они шли ДО смены
+  // звука (лог 22.12: кнопка 287,4 → смена 288,5, хотя трек был готов). Теперь — после того, как новая песня зазвучала;
+  // сразу — только если впереди в очереди почти пусто
+  if (skipped) chores.push(repickAhead);
+  chores.push(ensureAhead);
+  if (P.queue.length - P.qi - 1 < 2 || !P.queue[i]) doChores();
   swapGone(P.queue[i]);
   const t = current();
   // пост удалён (уже знаем) и другой копии нет — пропускаем сразу, без запросов
@@ -732,7 +744,8 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   else { endSilence(); pausedAt = Date.now(); audio.pause(); }
   if (autoplay && !holdPlay) setPlaying(true);
   setMeta(t);
-  emit();
+  // песня готова — сначала звук, перерисовка сразу после него (setTimeout сработает уже после audio.play)
+  if (ready0 && ready0.done) setTimeout(emit, 0); else emit();
   cleanup();
   const t0 = performance.now();
   // Выравнивание громкости никогда не задерживает старт: если трек пойдёт не потоком (перемотка, фон,
@@ -832,8 +845,10 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   if (partial) {
     ent.p.then((full) => { if (my === req && current() === t) swapToFull(full, url); }).catch(() => resumeAfterBreak(t, my, url));
   } else if (st) ent.p.catch(() => resumeAfterBreak(t, my, null));
+  if (my !== req) return; // уже переключили дальше — остальное сделает новая песня
   playStartedAt = Date.now();
   quietUntil = Date.now() + QUIET_MS;
+  doChores();
   watchStart();
   prefetch();
   emit();
@@ -1240,7 +1255,7 @@ export const posNow = () => (audio.readyState >= 1 ? audio.currentTime : pending
 audio.addEventListener('ended', () => {
   if (P.partial) { waitingFull = true; P.loading = true; log('начало сыграно, жду докачку'); emit(); return; }
   const t = current();
-  if (t) { if (!curCountedPlay) countPlay(t); markFinished(t.key); nudge(t, 1); }
+  if (t) { if (!curCountedPlay) countPlay(t); markFinished(t.key); chores.push(() => nudge(t, 1)); }
   if (sleepTrack) { sleepTrack = false; log('таймер сна: трек закончился — пауза'); dropPend(); setPlaying(false); sleepEmit(); emit(); return; }
   log('трек закончился → следующий');
   next(true);
