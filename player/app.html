@@ -25,6 +25,10 @@ try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.class
 }
 /* отдельное приложение, без Telegram: сверху только «чёлка» и часы */
 html.app { --st: env(safe-area-inset-top, 0px); }
+/* iPhone открывает приложение со значка короче экрана на высоту строки с часами — внизу чёрная полоса.
+   Корень высотой 100vh (а не 100%) заставляет iOS растянуть окно на весь экран: github.com/LivingSparks10/ios-pwa-status-bar-gap */
+@media (display-mode: standalone), (display-mode: fullscreen) { html.app, html.app body { height: 100vh; } }
+html.app.alone, html.app.alone body { height: 100vh; }
 html.dark {
   --bg: #000; --bg2: #1c1c1e; --fg: #fff; --mut: #8e8e93;
   --acc: #2ea6ff; --acc-fg: #fff; --sep: rgba(255,255,255,.12); --card: rgba(255,255,255,.1);

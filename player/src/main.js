@@ -1,5 +1,5 @@
 import { bootFrom, refreshLater, offlineShell } from './boot.js';
-import { tg, log, sleep, store, UID, fsOn, ukey, APP, isIOS, isStandalone } from './util.js';
+import { $, tg, log, sleep, store, UID, fsOn, ukey, APP, isIOS, isStandalone } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
 import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, trackByKey, C } from './catalog.js';
@@ -88,6 +88,11 @@ refreshLater(log); // свежая версия плеера — в фоне, к
 window.alert = (m) => log('alert: ' + m);
 (async () => {
   if (!tg) offlineShell(log);
+  if (!tg && isStandalone()) {
+    document.documentElement.classList.add('alone');
+    const size = () => innerWidth + '×' + innerHeight, s0 = size();
+    setTimeout(() => log('экран ' + screen.width + '×' + screen.height + ', окно ' + s0 + (size() === s0 ? '' : ' → ' + size()) + ', сверху ' + getComputedStyle($('app')).paddingTop), 3000);
+  }
   // iPhone: сайт во вкладке и значок на «Домой» — разная память. Вход по коду — один раз, поэтому не здесь, а в приложении
   if (!tg && isIOS && !isStandalone() && !isMock && !store.get('tg_session') && urlCode()) await installScreen();
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
