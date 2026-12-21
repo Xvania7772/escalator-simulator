@@ -30,21 +30,21 @@ export function hideSplash() {
 }
 // Картинка, которую iPhone показывает в самый первый миг, пока страница ещё не открыта. Без неё там чёрный экран.
 // Нужна точно под экран телефона, поэтому рисуем на месте (нигде не хранится). iOS берёт её, когда добавляют значок
-export function startupImage() {
+export async function startupImage() {
   try {
     const W = Math.min(screen.width, screen.height), H = Math.max(screen.width, screen.height), k = window.devicePixelRatio || 1;
     const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
-    const svg = $('spl') && $('spl').querySelector('svg'); if (!svg) return;
-    const x = c.getContext('2d'), im = new Image();
-    im.onload = () => {
-      const s = 112 * k; x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
-      const g = x.createRadialGradient(c.width / 2, c.height / 2, s * 0.3, c.width / 2, c.height / 2, s * 1.1);
-      g.addColorStop(0, 'rgba(173,73,225,.24)'); g.addColorStop(1, 'rgba(173,73,225,0)'); x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
-      x.drawImage(im, (c.width - s) / 2, (c.height - s) / 2, s, s);
-      document.head.appendChild(h('link', { rel: 'apple-touch-startup-image', media: 'screen and (orientation: portrait)', href: c.toDataURL('image/png') }));
-    };
-    const el = svg.cloneNode(true); el.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); el.setAttribute('width', 112 * k); el.setAttribute('height', 112 * k);
-    im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(el));
+    const spl = $('spl'), disc = spl && spl.querySelector('.sp-d'), svg = spl && spl.querySelector('.sp-l svg'); if (!svg) return;
+    const x = c.getContext('2d'), lab = new Image(), s = 128 * k, cx = c.width / 2, cy = c.height / 2;
+    lab.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg).replace('<svg ', '<svg width="' + s * 0.4 + '" height="' + s * 0.4 + '" '));
+    await Promise.all([disc.decode(), lab.decode()]);
+    x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+    const R = 154 * k, g = x.createRadialGradient(cx, cy, 0, cx, cy, R);
+    [[0, '255,61,139,.24'], [0.45, '154,69,245,.16'], [0.72, '63,107,255,.055'], [1, '63,107,255,0']].forEach(([p, v]) => g.addColorStop(p, 'rgba(' + v + ')'));
+    x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(disc, cx - s / 2, cy - s / 2, s, s);
+    x.drawImage(lab, cx - s * 0.2, cy - s * 0.2, s * 0.4, s * 0.4);
+    document.head.appendChild(h('link', { rel: 'apple-touch-startup-image', media: 'screen and (orientation: portrait)', href: c.toDataURL('image/png') }));
   } catch (e) { log('заставка: ' + e.message); }
 }
 // iPhone, вкладка Safari: как поставить. Закончится, только если человек решил слушать прямо здесь

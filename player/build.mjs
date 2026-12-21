@@ -18,6 +18,11 @@ if (!process.argv[2]) await build({ entryPoints: ['src/flacw.js'], bundle: true,
 // страница: подставляем версию
 import { readFileSync, writeFileSync } from 'fs';
 if (!process.argv[2]) {
-  writeFileSync('../docs/app.html', readFileSync('app.html', 'utf8').replaceAll('__VER__', ver));
+  // заставка (logo/) — одна и та же в загрузчике и на странице
+  const rd = (f) => readFileSync('logo/' + f, 'utf8').trim();
+  const spl = rd('splash.html').replace('__DISC__', () => 'data:image/webp;base64,' + readFileSync('logo/disc.webp').toString('base64')).replace('__LABEL__', () => rd('label.svg'));
+  const withSpl = (s) => s.replace(/\/\*spl\*\/[\s\S]*?\/\*\/spl\*\//, () => '/*spl*/\n' + rd('splash.css') + '\n/*/spl*/').replace(/<!--spl-->[\s\S]*?<!--\/spl-->/, () => '<!--spl-->' + spl + '<!--/spl-->');
+  writeFileSync('../docs/app.html', withSpl(readFileSync('app.html', 'utf8')).replaceAll('__VER__', ver));
+  writeFileSync('../docs/index.html', withSpl(readFileSync('../docs/index.html', 'utf8')));
   console.log('app.html версия', ver);
 }

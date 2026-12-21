@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><style>
+/* Пластинка: винил с канавками и радужным бликом. Размер — переменная --s */
+html,body{margin:0;background:transparent}
+.d{position:relative;width:var(--s);height:var(--s);border-radius:50%;overflow:hidden;background:#0b0b0e}
+.d>*{position:absolute;inset:0;border-radius:50%}
+.gr{background:repeating-radial-gradient(circle,rgba(255,255,255,.075) 0 calc(var(--s)*.0022),rgba(0,0,0,.35) calc(var(--s)*.0034) calc(var(--s)*.0072),rgba(255,255,255,.02) calc(var(--s)*.0105))}
+.sh{mix-blend-mode:screen;background:conic-gradient(from 18deg,transparent 0 3%,rgba(255,96,140,.16) 7%,rgba(255,235,245,.62) 11%,rgba(140,110,255,.3) 15%,transparent 22% 47%,rgba(80,130,255,.18) 53%,rgba(228,236,255,.5) 58.5%,rgba(255,90,170,.26) 63%,transparent 71% 100%);filter:blur(calc(var(--s)*.008))}
+.sh2{mix-blend-mode:screen;background:conic-gradient(from 18deg,transparent 0 30%,rgba(120,90,255,.1) 35%,transparent 41% 80%,rgba(255,90,150,.1) 86%,transparent 92%)}
+.gap{background:radial-gradient(circle,transparent 0 27.6%,rgba(0,0,0,.6) 28% 28.5%,transparent 28.9% 34.4%,rgba(0,0,0,.6) 34.8% 35.3%,transparent 35.7% 41.4%,rgba(0,0,0,.6) 41.8% 42.3%,transparent 42.7%)}
+.rim{box-shadow:inset 0 calc(var(--s)*.006) calc(var(--s)*.008) rgba(255,255,255,.4),inset 0 calc(var(--s)*-.006) calc(var(--s)*.012) rgba(150,110,255,.35),inset 0 0 0 calc(var(--s)*.003) rgba(255,255,255,.13)}
+.run{inset:26.5%!important;background:#0a0a0d;box-shadow:0 0 calc(var(--s)*.012) rgba(0,0,0,.8),inset 0 0 0 calc(var(--s)*.002) rgba(255,255,255,.08)}
+</style><div class="d"><div class="gr"></div><div class="gap"></div><div class="sh"></div><div class="sh2"></div><div class="run"></div><div class="rim"></div></div>
