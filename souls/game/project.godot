@@ -1,0 +1,47 @@
+config_version=5
+[application]
+config/name="Безмолвный колокол"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8")
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.012,0.012,0.016,1)
+config/icon="res://icon.png"
+[autoload]
+G="*res://src/g.gd"
+[debug]
+gdscript/warnings/inference_on_variant=0
+gdscript/warnings/integer_division=0
+[display]
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=3
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+[layer_names]
+3d_physics/layer_1="мир"
+3d_physics/layer_2="персонажи"
+3d_physics/layer_3="камера"
+[physics]
+common/physics_ticks_per_second=60
+3d/physics_engine="Jolt Physics"
+common/physics_interpolation=false
+[rendering]
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/use_debanding=true
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=2
+lights_and_shadows/positional_shadow/atlas_size=4096
+environment/volumetric_fog/volume_size=96
+environment/volumetric_fog/volume_depth=80
+textures/default_filters/anisotropic_filtering_level=3
+textures/vram_compression/import_etc2_astc=false
+occlusion_culling/use_occlusion_culling=false
+mesh_lod/lod_change/threshold_pixels=1.0
+[shader_globals]
+wind={ "type": "vec4", "value": Vector4(1, 0.3, 0.6, 0) }
+snow={ "type": "float", "value": 0.0 }
+wetness={ "type": "float", "value": 0.0 }
+hero_pos={ "type": "vec3", "value": Vector3(0, 0, 0) }
