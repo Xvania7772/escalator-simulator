@@ -43,3 +43,58 @@ export function coverColor(url) {
   if (cache.size > MAX) cache.delete(cache.keys().next().value);
   return p;
 }
+
+// Заранее размытая обложка для фонов: 32×32 размывается числами один раз, растягивает её уже сам экран.
+// Живой CSS-фильтр blur() на весь экран телефон пересчитывал бы на каждый кадр любой анимации — отсюда нагрев.
+// → { f: во весь экран (полный плеер, темнее), a: с растворением книзу (фон приложения) } или null
+const BN = 32, BR = 3, blurCache = new Map(), BLUR_MAX = 24;
+function boxBlur(src, dst, dx, dy) {
+  for (let y = 0; y < BN; y++) for (let x = 0; x < BN; x++) for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (let k = -BR; k <= BR; k++) {
+      const X = Math.min(BN - 1, Math.max(0, x + dx * k)), Y = Math.min(BN - 1, Math.max(0, y + dy * k));
+      sum += src[(Y * BN + X) * 4 + c];
+    }
+    dst[(y * BN + x) * 4 + c] = sum / (2 * BR + 1);
+  }
+}
+const canvas = (n) => { const c = document.createElement('canvas'); c.width = c.height = n; return c; };
+export function coverBlur(url) {
+  if (!url) return Promise.resolve(null);
+  if (blurCache.has(url)) return blurCache.get(url);
+  const p = new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const s = canvas(BN), x = s.getContext('2d', { willReadFrequently: true });
+        x.drawImage(img, 0, 0, BN, BN);
+        const id = x.getImageData(0, 0, BN, BN);
+        let a = Float32Array.from(id.data), b = new Float32Array(a.length);
+        for (let i = 0; i < 3; i++) { boxBlur(a, b, 1, 0); boxBlur(b, a, 0, 1); }
+        const out = (light) => {
+          for (let i = 0; i < a.length; i += 4) {
+            const g = 0.213 * a[i] + 0.715 * a[i + 1] + 0.072 * a[i + 2];
+            for (let c = 0; c < 3; c++) id.data[i + c] = (g + (a[i + c] - g) * 1.55) * light; // насыщенность, яркость
+            id.data[i + 3] = 255;
+          }
+          x.putImageData(id, 0, 0);
+          const o = canvas(128), y = o.getContext('2d');
+          y.imageSmoothingEnabled = true; y.imageSmoothingQuality = 'high';
+          y.drawImage(s, 0, 0, 128, 128);
+          return [o, y];
+        };
+        const f = out(0.6)[0].toDataURL('image/jpeg', 0.9);
+        const [o, y] = out(1);
+        const gr = y.createLinearGradient(0, 0, 0, 128);
+        gr.addColorStop(0.35, '#000'); gr.addColorStop(0.95, 'transparent');
+        y.globalCompositeOperation = 'destination-in'; y.fillStyle = gr; y.fillRect(0, 0, 128, 128);
+        res({ f, a: o.toDataURL('image/png') });
+      } catch (e) { res(null); }
+    };
+    img.onerror = () => res(null);
+    img.src = url;
+  });
+  blurCache.set(url, p);
+  if (blurCache.size > BLUR_MAX) blurCache.delete(blurCache.keys().next().value);
+  return p;
+}

@@ -34,7 +34,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 input { font: inherit; color: inherit; -webkit-user-select: text; user-select: text; }
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; padding-top: var(--st); }
-#views { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+#views { flex: 1; min-height: 0; padding-bottom: var(--dk, 0px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .view { padding: 8px 16px 24px; max-width: 720px; margin: 0 auto; }
 h1 { font-size: 26px; margin: 0; letter-spacing: -.3px; }
 h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
@@ -63,7 +63,7 @@ h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -.2px; }
 .inp.small { width: 70px; display: inline-block; }
 .sticky { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 10px 16px 4px; transition: background-color .2s; }
 /* полоса поиска прозрачная, пока под ней ничего не проехало — иначе на фоне видна тёмная плашка */
-#views.scr .sticky, #views.scr .flt-bar { background: color-mix(in srgb, var(--bg) 60%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+#views.scr .sticky, #views.scr .flt-bar { background: color-mix(in srgb, var(--bg) 60%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); }
 
 .cov { position: relative; flex: none; border-radius: 6px; background-size: cover !important; background-position: center !important; display: flex; align-items: center; justify-content: center; overflow: hidden; color: rgba(255,255,255,.9); font-weight: 700; }
 .cov.has span { display: none; }
@@ -130,7 +130,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .card.hero { grid-column: 1 / -1; min-height: 84px; background: linear-gradient(120deg, var(--acc), color-mix(in srgb, var(--acc) 40%, #000)); color: #fff; min-height: 72px; }
 .card.hero .card-c { background: rgba(0,0,0,.18); color: #fff; width: 72px; }
 .card.hero b { font-size: 18px; } .card.hero span { color: rgba(255,255,255,.85); font-size: 13px; }
-.wave { position: relative; isolation: isolate; height: clamp(250px, calc(100vh - var(--st) - var(--sb) - 440px), 400px); margin: 6px 0 12px; border-radius: 22px; overflow: hidden; cursor: pointer; color: #fff; transition: transform .15s, --w1 .9s, --w2 .9s, --w3 .9s;
+.wave { position: relative; isolation: isolate; height: clamp(250px, calc(100vh - var(--st) - var(--sb) - 458px), 400px); margin: 6px 0 12px; border-radius: 22px; overflow: hidden; cursor: pointer; color: #fff; transition: transform .15s, --w1 .9s, --w2 .9s, --w3 .9s;
   background: radial-gradient(110% 90% at 18% 0%, var(--w1) 0%, transparent 65%), radial-gradient(100% 90% at 100% 25%, var(--w2) 0%, transparent 70%), var(--w3); box-shadow: 0 16px 44px color-mix(in srgb, var(--w2) 55%, transparent), inset 0 0 0 .5px rgba(255,255,255,.14); }
 .wave:active { transform: scale(.985); }
 .wave::after { content: ''; position: absolute; inset: 45% 0 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, transparent, rgba(0,0,0,.34)); }
@@ -153,7 +153,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .wave-w { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 58%; pointer-events: none; }
 .ww { position: absolute; left: 0; bottom: 0; width: 200%; height: 100%; fill: rgba(255,255,255,.09); animation: wwx 16s linear infinite paused; will-change: transform; }
 .ww.w1 { animation-duration: 11s; animation-direction: reverse; fill: rgba(255,255,255,.07); } .ww.w2 { animation-duration: 8s; fill: rgba(255,255,255,.08); }
-.wave.on .ww { animation-play-state: running; } body:has(#full.open) .ww { animation-play-state: paused; } .wmode .chip { padding: 7px 11px; }
+.wave.on .ww { animation-play-state: running; } .wmode .chip { padding: 7px 11px; }
 @keyframes wwx { to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .ww { animation: none; } }
 /* «Любимое» и «Моя музыка» под волной */
@@ -179,7 +179,7 @@ details.more { margin: 18px 0 4px; } details.more > summary { font-size: 17px; f
 .hero-a { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 2px; gap: 6px; }
 .pl-hero { padding-top: 4px; }
 .pl-cv { position: relative; cursor: pointer; }
-.pl-cvb { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); white-space: nowrap; }
+.pl-cvb { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .hero-a h1 { margin-top: 10px; font-size: 24px; }
 .seg { display: flex; background: var(--card); border-radius: 10px; padding: 2px; margin: 4px 0 10px; }
 .seg button { flex: 1; padding: 7px; border-radius: 8px; font-weight: 600; font-size: 14px; color: var(--mut); }
@@ -243,7 +243,7 @@ textarea.imp { width: 100%; color: inherit; min-height: 180px; resize: vertical;
 /* цвет песни: размытая обложка во весь экран + её цвет; текст и кнопки — белые */
 #full { overflow: hidden; }
 #full.cc { --fg: #fff; --mut: rgba(255,255,255,.68); --bg: #111; --card: rgba(255,255,255,.14); color: #fff; background: linear-gradient(180deg, var(--cc) 0%, color-mix(in srgb, var(--cc) 30%, #000) 100%); }
-#full.cc::before { content: ''; position: absolute; inset: -25%; z-index: -1; pointer-events: none; background: var(--cov) center / cover no-repeat; filter: blur(56px) saturate(1.5) brightness(.6); opacity: .85; transform: translateZ(0); }
+#full.cc::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--cov) center / cover no-repeat; opacity: .85; }
 #full.cc::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.05) 0%, rgba(0,0,0,.2) 45%, rgba(0,0,0,.62) 100%); }
 #full.cc .ib.dim { color: rgba(255,255,255,.55); }
 /* Фон всего приложения: размытая обложка того, что в фокусе, и свечение её цвета (ставит ambient() в ui.js) */
@@ -259,9 +259,8 @@ textarea.imp { width: 100%; color: inherit; min-height: 180px; resize: vertical;
   background: radial-gradient(130% 55% at 10% -5%, var(--a1) 0%, transparent 70%),
     radial-gradient(90% 45% at 105% 18%, var(--a2) 0%, transparent 70%),
     radial-gradient(120% 45% at 50% 108%, var(--a3) 0%, transparent 70%); }
-#amb i { position: absolute; left: -25%; right: -25%; top: -20%; height: 80%; background: center / cover no-repeat;
-  filter: blur(64px) saturate(1.6); opacity: 0; transition: opacity .6s; transform: translateZ(0);
-  -webkit-mask-image: linear-gradient(#000 35%, transparent 95%); mask-image: linear-gradient(#000 35%, transparent 95%); }
+#amb i { position: absolute; left: -25%; right: -25%; top: -20%; height: 80%; background: center / 100% 100% no-repeat;
+  opacity: 0; transition: opacity .6s; } /* картинка уже размыта и растворяется книзу — color.js, coverBlur */
 #amb i.on { opacity: var(--ao, .5); }
 #app { z-index: 1; }
 #mini.ct { background: var(--ct); transition: background-color .4s; }
@@ -407,14 +406,36 @@ html.playing .eq b { animation: eqb .9s ease-in-out infinite alternate; }
 html.dark .chip.on, html.dark .btn.pri, html.dark .pplay { background: #fff; color: #111; }
 html.dark .pplay { box-shadow: 0 8px 22px rgba(0,0,0,.4); }
 
+/* ---------- стекло ----------
+   Настоящее размытие — у нижней панели (один слой на мини-плеер и вкладки), строки поиска и меню ⋯.
+   Карточкам и кнопкам — только блик и тонкая грань: выглядят стеклом, а телефону ничего не стоят */
+html:not(.wide) #dock { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: max(8px, calc(var(--sb) - 10px)); border-radius: 26px;
+  background: color-mix(in srgb, var(--bg2) 58%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7);
+  box-shadow: 0 10px 30px rgba(0,0,0,.32), inset 0 0 0 .5px color-mix(in srgb, var(--fg) 16%, transparent), inset 0 1px 0 rgba(255,255,255,.16); }
+html:not(.wide) #mini { margin: 6px 6px 0; border-radius: 20px; } html:not(.wide) #mini.ct { background: color-mix(in srgb, var(--ct) 70%, transparent); }
+html:not(.wide) .mini-bar { margin: 0 20px; }
+html:not(.wide) #tabs { margin: 0; padding: 5px 0 6px; border: 0; background: none; }
+#sheet .sh { background: color-mix(in srgb, var(--bg2) 72%, transparent); -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); }
+#sheet .sh, #sheet .sh-x, .volpop { box-shadow: 0 10px 40px rgba(0,0,0,.4), inset 0 0 0 .5px color-mix(in srgb, var(--fg) 16%, transparent), inset 0 1px 0 rgba(255,255,255,.14); }
+.qc, .expl, .onb, .chip:not(.on), .btn:not(.pri), .gcard { box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--fg) 13%, transparent), inset 0 1px 0 rgba(255,255,255,.13); }
+.expl, .onb { background: linear-gradient(160deg, color-mix(in srgb, var(--fg) 15%, transparent), color-mix(in srgb, var(--fg) 6%, transparent)); }
+.qc::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(165deg, rgba(255,255,255,.2), transparent 42%); }
+html.noglass #dock, html.noglass #mini, html.noglass #sheet .sh, html.noglass #views.scr .sticky, html.noglass #views.scr .flt-bar { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.noglass:not(.wide) #dock, html.noglass #sheet .sh { background: color-mix(in srgb, var(--bg2) 96%, var(--fg) 4%); }
+html.noglass.wide #mini.ct { background: color-mix(in srgb, var(--ct) 40%, var(--bg)); } html.noglass #views.scr .sticky, html.noglass #views.scr .flt-bar { background: var(--bg); }
+/* полный плеер открыт — всё под ним не рисуется совсем (после того как он доехал) */
+html.fullon #app, html.fullon #amb { visibility: hidden; transition: visibility 0s .35s; }
+html.fullon .ww, html.idle .ww, html.fullon #views .eq b, html.idle .eq b { animation-play-state: paused !important; }
+
 /* ---------- широкое окно (компьютер): меню слева, панель плеера снизу, полный плеер в две колонки ---------- */
 html.wide #app { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-html.wide #views { grid-column: 2; grid-row: 1; }
+html.wide #dock { display: contents; } html.wide #views { grid-column: 2; grid-row: 1 / -1; }
 html.wide #tabs { grid-column: 1; grid-row: 1; flex-direction: column; gap: 4px; padding: 18px 12px; margin: 0; border-top: 0; border-right: .5px solid var(--sep); background: color-mix(in srgb, var(--bg) 55%, transparent); }
 html.wide #tabs button { flex: none; flex-direction: row; justify-content: flex-start; gap: 14px; padding: 10px 14px; border-radius: 10px; font-size: 15px; font-weight: 600; }
 html.wide #tabs button.on { background: var(--card); }
 html.wide #mini { grid-column: 1 / -1; grid-row: 2; margin: 0; border-radius: 0; border-top: .5px solid var(--sep); background: color-mix(in srgb, var(--bg) 92%, var(--fg) 8%); }
-html.wide #mini.ct { background: color-mix(in srgb, var(--ct) 40%, var(--bg)); }
+html.wide #mini.ct { background: color-mix(in srgb, color-mix(in srgb, var(--ct) 45%, var(--bg)) 62%, transparent); }
+html.wide #mini { position: relative; z-index: 3; -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); }
 html.wide .view { max-width: 1040px; padding: 8px 32px 40px; }
 html.wide .hs, html.wide .sticky, html.wide .flt-bar, html.wide .chips.wmode { margin-left: -32px; margin-right: -32px; padding-left: 32px; padding-right: 32px; }
 html.wide .wave { height: clamp(240px, 34vh, 330px); } html.wide .wave-l { left: 36px; right: 50%; bottom: 0; top: 0; flex-direction: row; gap: 24px; }
@@ -476,7 +497,6 @@ html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); 
 #sheet.open { pointer-events: auto; }
 .sh-bg { position: absolute; inset: 0; background: rgba(0,0,0,.45); opacity: 0; transition: opacity .2s; }
 #sheet.open .sh-bg { opacity: 1; }
-.sh-bg { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 .sh-wrap { position: absolute; left: 8px; right: 8px; bottom: calc(var(--sb) + 8px); max-width: 480px; margin: 0 auto; transform: translateY(120%); transition: transform .28s cubic-bezier(.3,.7,.2,1); }
 #sheet.open .sh-wrap { transform: none; }
 .sh { background: color-mix(in srgb, var(--bg2) 94%, var(--fg) 6%); border-radius: 18px; padding: 0 0 6px; max-height: 68vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
@@ -515,8 +535,10 @@ html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); 
 <div id="amb"></div>
 <div id="app">
   <div id="views"></div>
-  <div id="mini"></div>
-  <nav id="tabs"></nav>
+  <div id="dock">
+    <div id="mini"></div>
+    <nav id="tabs"></nav>
+  </div>
 </div>
 <div id="full"></div>
 <div id="sheet"></div>

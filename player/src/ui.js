@@ -8,7 +8,7 @@ import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtis
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
-import { coverColor, hsl } from './color.js';
+import { coverColor, coverBlur, hsl } from './color.js';
 import { PC_MAX, shrink, saveCover, dropCover, coverOf, coverNow } from './plcover.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { wrapped, weekly } from './mixes.js';
@@ -106,8 +106,8 @@ function dragRows(box, onMove) {
       rows.forEach((r, i) => { if (r === row) return; const sh = from < to && i > from && i <= to ? -hgt[from] : from > to && i >= to && i < from ? hgt[from] : 0; r.style.transform = sh ? 'translateY(' + sh + 'px)' : ''; });
     };
     const edge = () => {
-      const r = sc.getBoundingClientRect(), z = 56;
-      const v = cy < r.top + z ? -Math.ceil((r.top + z - cy) / 6) : cy > r.bottom - z ? Math.ceil((cy - r.bottom + z) / 6) : 0;
+      const r = sc.getBoundingClientRect(), z = 56, bot = r.bottom - (sc === viewsEl ? dockH : 0); // снизу лежит стеклянная панель
+      const v = cy < r.top + z ? -Math.ceil((r.top + z - cy) / 6) : cy > bot - z ? Math.ceil((cy - bot + z) / 6) : 0;
       if (v) { sc.scrollTop += v; place(); }
       raf = requestAnimationFrame(edge);
     };
@@ -1281,7 +1281,8 @@ const VIEWS = {
       offlineSection(),
       section('Экран',
         tg && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') ? h('label', { class: 'kv' }, fsBox, ' На весь экран') : null,
-        h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)')),
+        h('label', { class: 'kv' }, themeBox(), ' Цвета как в Telegram (иначе — чёрная тема)'),
+        glassBox()),
       section('Моя волна', h('div', { class: 'kv lk', onclick: () => go('onboard') }, (lib.follows.length ? 'Ваши исполнители: ' + lib.follows.length : 'Исполнители не выбраны') + ' — выбрать заново ›')),
       section('Не нравится', h('div', { class: 'kv lk', onclick: () => go('banned') }, lib.ban.t.length || lib.ban.a.length
         ? plural(lib.ban.t.length, 'трек', 'трека', 'треков') + ', ' + plural(lib.ban.a.length, 'артист', 'артиста', 'артистов') + ' — посмотреть и вернуть ›'
@@ -2116,15 +2117,16 @@ function renderMini(force) {
 // мини-плеер — тем же цветом (в светлой теме — светлым оттенком). Без обложки — цвет по имени артиста.
 const darkUI = () => { const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(document.body).backgroundColor); return !m || (+m[1] + +m[2] + +m[3]) / 3 < 128; };
 function applyTint(t) {
+  wake();
   const key = t.key;
   (async () => {
     const u = hasCover(t) ? coverNowUrl(t) || await coverUrl(t) : null;
-    const c = u ? await coverColor(u) : null;
+    const [c, bl] = u ? await Promise.all([coverColor(u), coverBlur(u)]) : [null, null];
     const cur = current();
     if (!cur || cur.key !== key) return;
     const hu = c ? c[0] : hash(norm(t.a || '?')) % 360, sa = c ? Math.min(0.75, c[1] * 1.15) : 0.45;
     const f = $('full');
-    f.style.setProperty('--cov', u ? 'url("' + u + '")' : 'none');
+    f.style.setProperty('--cov', bl ? 'url("' + bl.f + '")' : 'none');
     f.style.setProperty('--cc', hsl(hu, sa, 0.3));
     f.classList.add('cc');
     const m = $('mini');
@@ -2151,7 +2153,7 @@ function ambient() {
   ambKey = key;
   (async () => {
     const u = x && hasCover(x) ? coverNowUrl(x) || await coverUrl(x) : null;
-    const c = u ? await coverColor(u) : null;
+    const [c, bl] = u ? await Promise.all([coverColor(u), coverBlur(u)]) : [null, null];
     if (ambKey !== key) return;
     const el = $('amb');
     if (!el) return;
@@ -2164,13 +2166,13 @@ function ambient() {
     el.style.setProperty('--ao', dk ? '.55' : '.35');
     if (el.children.length < 2) el.replaceChildren(h('i'), h('i'));
     const [a, b] = ambLayer ? [el.children[1], el.children[0]] : [el.children[0], el.children[1]];
-    b.style.backgroundImage = u ? 'url("' + u + '")' : 'none';
-    b.classList.toggle('on', !!u); a.classList.remove('on');
+    b.style.backgroundImage = bl ? 'url("' + bl.a + '")' : 'none';
+    b.classList.toggle('on', !!bl); a.classList.remove('on');
     ambLayer ^= 1;
   })().catch(() => {});
 }
-function openFull() { if (fullOpen) return; fullOpen = true; const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); }
+function openFull() { if (fullOpen) return; fullOpen = true; document.documentElement.classList.add('fullon'); const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
+function closeFull() { if (!fullOpen) return; fullOpen = false; document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); }
 // Жесты полного плеера (палец): вниз — свернуть, обложку влево/вправо — следующий/предыдущий.
 // Текст песни и очередь листаются как обычно — жесты там не ловим.
 function fullGestures(el) {
@@ -2185,7 +2187,7 @@ function fullGestures(el) {
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     if (!st.ax && Math.hypot(dx, dy) > 8) st.ax = Math.abs(dx) > Math.abs(dy) ? (st.cw ? 'x' : '-') : dy > 0 ? 'y' : '-';
     if (st.ax === 'x') { st.cw.style.transition = 'none'; st.cw.style.transform = 'translateX(' + dx + 'px) rotate(' + dx / 40 + 'deg)'; st.cw.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / 600)); }
-    else if (st.ax === 'y') { el.style.transition = 'none'; el.style.transform = 'translateY(' + Math.max(0, dy) + 'px)'; }
+    else if (st.ax === 'y') { document.documentElement.classList.remove('fullon'); el.style.transition = 'none'; el.style.transform = 'translateY(' + Math.max(0, dy) + 'px)'; }
   });
   const end = (e) => {
     if (!st || e.pointerId !== st.id) return;
@@ -2204,7 +2206,7 @@ function fullGestures(el) {
     } else if (s.ax === 'y') {
       el.style.transition = '';
       if (e.type === 'pointerup' && (dy > 140 || (dy / dt > 0.6 && dy > 50))) { haptic('light'); closeFull(); }
-      else el.style.transform = '';
+      else { el.style.transform = ''; document.documentElement.classList.add('fullon'); }
     }
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
@@ -2409,12 +2411,67 @@ function markPlaying() {
   if (t) document.querySelectorAll('#views .row[data-k="' + t.key + '"]').forEach((r) => { r.classList.add('on'); const c = r.firstElementChild; if (c && (c.classList.contains('num') || c.classList.contains('cov'))) c.append(eqEl()); });
 }
 
+// ---------- стекло и нагрев ----------
+// Настоящее размытие (backdrop-filter) — только у неподвижных небольших панелей: нижняя, строка поиска, меню ⋯.
+// Содержимое проезжает под нижней панелью, поэтому списку нужен отступ снизу на её высоту (--dk).
+let dockH = 0;
+const glassOn = () => store.get('glass') !== '0';
+function glassApply(slow) { document.documentElement.classList.toggle('noglass', !glassOn() || !!slow); }
+function watchDock() {
+  const d = $('dock');
+  if (!d) return;
+  const upd = () => {
+    const bar = wideNow ? $('mini') : d;
+    dockH = bar.offsetHeight ? Math.ceil(viewsEl.getBoundingClientRect().bottom - bar.getBoundingClientRect().top) : 0;
+    viewsEl.style.setProperty('--dk', dockH + 'px');
+  };
+  const ro = new ResizeObserver(upd);
+  ro.observe(d); ro.observe($('mini')); ro.observe(viewsEl);
+  upd();
+}
+// Экран не трогают 25 с — бегущие волны и «эквалайзеры» замирают: музыка играет, а экрану рисовать нечего.
+// Касание или новая песня — снова движутся
+let idleT = 0;
+function wake() {
+  const c = document.documentElement.classList;
+  if (c.contains('idle')) c.remove('idle');
+  clearTimeout(idleT); idleT = setTimeout(() => c.add('idle'), 25000);
+}
+// Режим энергосбережения iPhone ограничивает страницу 30 кадрами в секунду. Меряем во время прокрутки (не чаще раза
+// в минуту): два раза подряд медленно — размытие выключаем до следующего быстрого замера
+let fpsAt = 0, slowN = 0;
+function fpsProbe() {
+  if (!glassOn() || Date.now() - fpsAt < (slowN === 1 ? 5000 : 60000)) return;
+  fpsAt = Date.now();
+  const d = []; let p = 0;
+  const f = (t) => {
+    if (p) d.push(t - p);
+    p = t;
+    if (d.length < 40) { requestAnimationFrame(f); return; }
+    const m = d.sort((a, b) => a - b)[20];
+    if (m > 1000) return; // свернули посреди замера
+    const was = slowN;
+    slowN = m > 28 ? Math.min(2, slowN + 1) : 0;
+    if (slowN === 2 && was < 2) log('стекло: экран рисуется ' + Math.round(1000 / m) + ' к/с (энергосбережение?) — размытие выключено');
+    else if (was === 2 && !slowN) log('стекло: снова ' + Math.round(1000 / m) + ' к/с — размытие включено');
+    glassApply(slowN === 2);
+  };
+  requestAnimationFrame(f);
+}
+function glassBox() {
+  const b = h('input', { type: 'checkbox', onchange: (e) => { store.set('glass', e.target.checked ? '1' : '0'); slowN = 0; glassApply(false); } });
+  b.checked = glassOn();
+  return h('label', { class: 'kv' }, b, ' Стеклянные панели (размытие)');
+}
+
 // ---------- запуск ----------
 let backend = null, wideT = null;
 export function startUI(b) {
   backend = b;
   viewsEl = $('views');
-  viewsEl.addEventListener('scroll', () => { const on = viewsEl.scrollTop > 4; if (on !== viewsEl.classList.contains('scr')) viewsEl.classList.toggle('scr', on); }, { passive: true });
+  viewsEl.addEventListener('scroll', () => { const on = viewsEl.scrollTop > 4; if (on !== viewsEl.classList.contains('scr')) viewsEl.classList.toggle('scr', on); fpsProbe(); }, { passive: true });
+  glassApply(false); watchDock(); wake();
+  for (const ev of ['pointerdown', 'pointermove', 'touchmove', 'wheel', 'keydown']) window.addEventListener(ev, wake, { capture: true, passive: true });
   $('tabs').replaceChildren(...[['home', 'home', 'Главная'], ['search', 'search', 'Поиск'], ['library', 'lib', 'Медиатека']].map(([t, ic, n]) =>
     h('button', { 'data-t': t, onclick: () => switchTab(t) }, icon(ic, 24), h('span', null, n))));
   if (tg && tg.BackButton) tg.BackButton.onClick(back);
