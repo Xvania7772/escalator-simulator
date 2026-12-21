@@ -14,6 +14,12 @@ function rgb2hsl(r, g, b) {
 }
 export const hsl = (h, s, l) => 'hsl(' + Math.round(h) + ',' + Math.round(s * 100) + '%,' + Math.round(l * 100) + '%)';
 
+// то же — «#rrggbb»: Telegram для шапки окна понимает только такую запись
+export function hslHex(h, s, l) {
+  const k = (n) => (n + (((h % 360) + 360) % 360) / 30) % 12, a = s * Math.min(l, 1 - l);
+  return '#' + [0, 8, 4].map((n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))).toString(16).padStart(2, '0')).join('');
+}
+
 // → [оттенок 0–360, насыщенность 0–1] или null
 export function coverColor(url) {
   if (!url) return Promise.resolve(null);

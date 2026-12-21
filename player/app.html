@@ -529,6 +529,85 @@ html.wide .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); 
 .qr svg { display: block; width: 100%; height: auto; }
 #toast { position: fixed; left: 50%; bottom: calc(var(--sb) + 130px); transform: translate(-50%, 20px); background: var(--fg); color: var(--bg); padding: 9px 16px; border-radius: 20px; font-size: 14px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; }
 #toast.open { opacity: 1; transform: translate(-50%, 0); }
+/* ---------- компьютер: края страницы — в цвет шапки и низа окна Telegram (paintBars в ui.js) ---------- */
+html.pc #amb::before { content: ''; position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, var(--h1, transparent), transparent 96px), linear-gradient(0deg, var(--h2, transparent), transparent 70px); }
+html.pc #full.cc::after { background: linear-gradient(180deg, var(--f1, transparent), transparent 96px), linear-gradient(0deg, var(--f2, transparent), transparent 110px), linear-gradient(180deg, rgba(0,0,0,.05) 0%, rgba(0,0,0,.2) 45%, rgba(0,0,0,.62) 100%); }
+/* компьютер: меню ⋯ — у курсора */
+#sheet.pop .sh-bg { background: none; }
+#sheet.pop .sh-wrap { right: auto; bottom: auto; margin: 0; width: max-content; min-width: 200px; max-width: min(300px, calc(100vw - 16px)); transform: scale(.96); opacity: 0; transform-origin: top left; transition: transform .12s, opacity .12s; }
+#sheet.pop.open .sh-wrap { transform: none; opacity: 1; }
+#sheet.pop .sh { border-radius: 12px; padding: 5px; max-height: calc(100vh - 16px); background: color-mix(in srgb, var(--bg2) 82%, transparent); }
+#sheet.pop .sh-grab, #sheet.pop .sh-x { display: none; }
+#sheet.pop .sh-h { padding: 6px 9px 8px; margin: 0 0 4px; text-align: left; } #sheet.pop .sh-cov { width: 36px; height: 36px; border-radius: 5px; } #sheet.pop .sh-sub { display: none; }
+#sheet.pop .sh-tt { font-size: 13.5px; } #sheet.pop .sh-ta { font-size: 12px; margin: 0; }
+#sheet.pop .sh-i { padding: 0 10px; min-height: 33px; font-size: 13.5px; gap: 11px; border-radius: 7px; } #sheet.pop .sh-i:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+#sheet.pop .sh-ic, #sheet.pop .sh-ic svg { width: 17px; height: 17px; }
+
+/* ---------- компьютер, маленькое окно (стартовое, примерно 381×590): не телефон, а плотный настольный вид ---------- */
+html.pcs body { font-size: 14px; }
+html.pcs .view { padding: 4px 16px 18px; }
+html.pcs h1 { font-size: 21px; } html.pcs h2 { font-size: 16px; margin: 18px 0 8px; } html.pcs .hdr { min-height: 40px; padding: 6px 0 4px; }
+html.pcs .ib { width: 34px; height: 34px; } html.pcs .btn { padding: 7px 13px; font-size: 13.5px; border-radius: 18px; } html.pcs .chip { font-size: 13px; padding: 5px 11px; border-radius: 14px; }
+html.pcs .sub { font-size: 12.5px; }
+/* строки */
+html.pcs .row { min-height: 48px; padding-top: 4px; padding-bottom: 4px; gap: 11px; } html.pcs .row.one { min-height: 38px; }
+html.pcs .row .cov.sm { width: 38px; height: 38px; font-size: 15px; } html.pcs .row .tt { font-size: 13.5px; } html.pcs .row .ts { font-size: 12px; margin-top: 0; }
+html.pcs .row .num { width: 22px; font-size: 13px; } html.pcs .row .dur { font-size: 12px; } html.pcs .row .more { width: 28px; height: 28px; }
+/* ⋯ появляется под мышью на месте длительности */
+html.pcs #views .list > .row .more { margin-left: -39px; opacity: 0; transition: opacity .12s; } html.pcs #views .list > .row:hover .more, html.pcs #views .list > .row .more:focus-visible { opacity: 1; }
+html.pcs #views .list > .row .dur { min-width: 28px; text-align: right; transition: opacity .12s; } html.pcs #views .list > .row:hover .dur { opacity: 0; } html.pcs #views .list > .row > .mid + .more { margin-left: 0; }
+html.pcs .grip { height: 34px; }
+/* плитки: по три в ряд */
+html.pcs .tile, html.pcs .tile .cov.big { width: 112px; } html.pcs .tile .cov.big { height: 112px; font-size: 34px; } html.pcs .hs { gap: 11px; }
+html.pcs .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 14px 11px; } html.pcs .grid .tile { width: auto; } html.pcs .grid .cov.big { width: 100%; height: auto; }
+html.pcs .tile .tt { font-size: 13px; margin-top: 6px; } html.pcs .tile .ts { font-size: 11.5px; }
+html.pcs .tplay { width: 32px; height: 32px; right: 6px; bottom: 6px; opacity: 0; transform: translateY(5px); transition: opacity .15s, transform .15s; } html.pcs .tile:hover .tplay { opacity: 1; transform: none; } html.pcs .tplay svg { width: 18px; }
+html.pcs .gcard { height: 70px; padding: 10px 12px; } html.pcs .gcard b { font-size: 14.5px; } html.pcs .gcard .gc { width: 56px; height: 56px; }
+html.pcs .inp.big { padding: 9px 12px; font-size: 14px; } html.pcs .inp.srch { padding-left: 38px; background-size: 18px; } html.pcs .seg button { font-size: 13px; padding: 5px; }
+/* главная помещается целиком: волна занимает то, что осталось */
+html.pcs .wave { height: clamp(168px, calc(100vh - 396px), 340px); margin: 4px 0 10px; border-radius: 18px; }
+html.pcs .wave-l { left: 20px; right: 53%; top: 0; bottom: 0; flex-direction: column-reverse; align-items: flex-start; justify-content: center; gap: 14px; }
+html.pcs .wave-tx { flex: none; width: 100%; } html.pcs .wave-l b { font-size: 25px; } html.pcs .wave-l .wave-s { font-size: 12.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+html.pcs .wave-p { width: 46px; height: 46px; transition: transform .12s; } html.pcs .wave-p svg { width: 22px; } html.pcs .wave:hover .wave-p { transform: scale(1.06); }
+html.pcs .wave-f { left: 47%; right: 4px; top: 18px; bottom: 18px; }
+html.pcs .wave-f .cov { width: min(100cqh, 70cqw, 280px); height: min(100cqh, 70cqw, 280px); margin: calc(min(100cqh, 70cqw, 280px) / -2) 0 0 calc(min(100cqh, 70cqw, 280px) / -2); font-size: 36px; }
+html.pcs .wave-f .wf0 { transform: translateX(-27%) scale(.8) rotate(-7deg); } html.pcs .wave-f .wf1 { transform: translateX(27%) scale(.8) rotate(7deg); }
+html.pcs .chips.wmode { margin-bottom: 10px; }
+html.pcs .qc { height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 9px; padding: 0 11px; border-radius: 14px; } html.pcs .qc-i { width: 30px; height: 30px; flex: none; } html.pcs .qc-i svg { width: 18px; } html.pcs .qc-t { padding: 0; } html.pcs .qc-t b { font-size: 14px; } html.pcs .qc-t span { font-size: 11.5px; }
+html.pcs .qc .qcv { width: 44px; height: 44px; right: -15px; bottom: -13px; }
+html.pcs .expl { margin: 10px 0 4px; padding: 9px 12px 9px 14px; } html.pcs .expl b { font-size: 14px; } html.pcs .expl small { font-size: 12px; margin-top: 0; }
+/* альбом и артист: обложка слева, песни видны сразу */
+html.pcs .hero-a:has(h1) { position: relative; align-items: flex-start; justify-content: center; text-align: left; min-height: 124px; margin: 12px 0 0; padding: 0 0 0 140px; gap: 3px; }
+html.pcs .hero-a:has(h1) > :first-child { position: absolute; left: 0; top: 0; width: 124px; height: 124px; font-size: 44px; border-radius: 10px; } html.pcs .hero-a:has(h1) > .round:first-child { border-radius: 50%; }
+html.pcs .hero-a h1 { margin: 0; font-size: 21px; line-height: 1.15; letter-spacing: -.4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+html.pcs .hero-a .sub.link { font-size: 13.5px; } html.pcs .hero-a .sub.link:hover { text-decoration: underline; } html.pcs .hero-a .fbtns { justify-content: flex-start; gap: 6px; margin-top: 6px; } html.pcs .hero-a .fbtns .btn { padding: 5px 11px; font-size: 12.5px; }
+html.pcs .cov.xl { width: 150px; height: 150px; font-size: 50px; }
+html.pcs .pbar { margin: 8px 0 4px; } html.pcs .pbar-l .ib { width: 36px; height: 36px; } html.pcs .pbar-l svg { width: 22px; } html.pcs .pshuf { width: 36px; height: 36px; } html.pcs .pplay { width: 44px; height: 44px; } html.pcs .pplay svg { width: 22px; }
+/* нижняя панель: перемотка по верхнему краю, вкладки — в одну строку с подписью */
+html.pcs #dock { border-radius: 18px; } html.pcs #mini { margin: 5px 5px 0; border-radius: 13px; position: relative; }
+html.pcs .mini-in { gap: 9px; padding: 8px 5px 6px 7px; cursor: pointer; } html.pcs .mini-in .mid { margin-right: 2px; } html.pcs .mini-in .tt { font-size: 13.5px; } html.pcs .mini-in .ts { font-size: 12px; margin: 0; } html.pcs .mini-in .ts .a:hover { text-decoration: underline; color: var(--fg); }
+html.pcs .mini-in .ib { width: 30px; height: 30px; margin: 0; } html.pcs .mini-in .mbp { width: 34px; height: 34px; background: var(--fg); color: var(--bg); } html.pcs .mini-in { column-gap: 7px; }
+html.pcs #mini .sk { position: absolute; z-index: 2; left: 10px; right: 10px; top: 0; height: 8px; align-items: flex-start; } html.pcs #mini .sk-tr { height: 2.5px; } html.pcs #mini .sk:hover .sk-tr, html.pcs #mini .sk.on .sk-tr { height: 5px; } html.pcs #mini .sk-th { top: 2.5px; width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+html.pcs #tabs { padding: 4px 5px 5px; gap: 3px; } html.pcs #tabs button { flex-direction: row; justify-content: center; gap: 7px; font-size: 12.5px; font-weight: 600; padding: 0; height: 32px; border-radius: 12px; } html.pcs #tabs svg { width: 18px; height: 18px; }
+html.pcs #tabs button.on { background: color-mix(in srgb, var(--fg) 12%, transparent); } html.pcs #tabs button:not(.on):hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+html.pcs #toast { bottom: 112px; font-size: 13px; }
+/* полный плеер: обложка во всё свободное место; с очередью или текстом — низ сжимается */
+html.pcs #full { padding: 6px 20px 8px; } html.pcs #full > * { width: 100%; max-width: 480px; margin-left: auto; margin-right: auto; } html.pcs #full > .fp-top { max-width: none; margin-bottom: 4px; }
+html.pcs .fp-top .ib { width: 36px; height: 36px; margin: 0 -8px; } html.pcs .fp-top svg { width: 24px; } html.pcs .fp-ctx .ts { font-size: 9.5px; } html.pcs .fp-ctx b { font-size: 12.5px; }
+html.pcs .fp-cov { width: min(100%, calc(100vh - 274px)); min-width: 120px; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.5); } html.pcs #full.paused .fp-cov { transform: scale(.93); }
+html.pcs .fp-meta { margin-top: 12px; } html.pcs .fp-t { font-size: 19px; } html.pcs .fp-a { font-size: 13.5px; margin-top: 1px; } html.pcs #full .ib.like { width: 38px; height: 38px; margin-right: -7px; } html.pcs #full .ib.like svg { width: 24px; }
+html.pcs .fp-seek { margin-top: 4px; } html.pcs .fp-seek .sk { height: 20px; } html.pcs .fp-times { font-size: 11.5px; }
+html.pcs .fp-ctl { margin-top: 2px; } html.pcs .fp-ctl .ib { width: 42px; height: 42px; } html.pcs .fp-ctl .ib svg { width: 21px; } html.pcs .fp-ctl .ib:nth-child(2) svg, html.pcs .fp-ctl .ib:nth-child(4) svg { width: 32px; } html.pcs .fp-ctl .ib.big { width: 56px; height: 56px; } html.pcs .fp-ctl .ib.big svg { width: 34px; }
+html.pcs .fp-bot { margin-top: 2px; } html.pcs .fp-bot .ib { width: 34px; height: 34px; } html.pcs .fp-bot svg { width: 20px; }
+html.pcs #full > .queue { width: auto; max-width: none; margin: 2px calc((100% - min(100%, 480px)) / 2 - 10px); } html.pcs #full .queue > h2:first-child, html.pcs #full .queue > h2:first-child + .row { display: none; } html.pcs .queue h2 { font-size: 13px; margin: 8px 0 4px; color: var(--mut); }
+html.pcs #full .queue .row .more, html.pcs #full .queue .row .grip { opacity: 0; transition: opacity .12s; } html.pcs #full .queue .row:hover .more, html.pcs #full .queue .row:hover .grip { opacity: 1; }
+html.pcs #full.pn .fp-meta { margin-top: 6px; } html.pcs #full.pn .fp-t { font-size: 15.5px; } html.pcs #full.pn .fp-a { font-size: 12.5px; margin: 0; } html.pcs #full.pn .fp-ctl { margin-top: -6px; } html.pcs #full.pn .fp-ctl .ib.big { width: 44px; height: 44px; } html.pcs #full.pn .fp-ctl .ib.big svg { width: 26px; } html.pcs #full.pn .fp-ctl .ib { height: 36px; }
+html.pcs .lyr .ln { font-size: 19px; padding: 5px 0; } html.pcs .lyr-plain { font-size: 15.5px; }
+html.pcs .volpop { padding: 3px 12px 3px 4px; border-radius: 14px; }
+@media (min-width: 560px) {
+  html.pcs .hero-a:has(h1) { min-height: 176px; padding-left: 196px; } html.pcs .hero-a:has(h1) > :first-child { width: 176px; height: 176px; } html.pcs .hero-a h1 { font-size: 30px; }
+  html.pcs .wave-l { left: 30px; } html.pcs .wave-l b { font-size: 34px; } html.pcs .wave-l .wave-s { font-size: 14px; } html.pcs .wave-p { width: 56px; height: 56px; }
+}
 </style>
 </head>
 <body>

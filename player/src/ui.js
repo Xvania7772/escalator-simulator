@@ -8,7 +8,7 @@ import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtis
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
 import { getLyrics, lineAt } from './lyrics.js';
-import { coverColor, coverBlur, hsl } from './color.js';
+import { coverColor, coverBlur, hsl, hslHex } from './color.js';
 import { PC_MAX, shrink, saveCover, dropCover, coverOf, coverNow } from './plcover.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
 import { wrapped, weekly } from './mixes.js';
@@ -19,6 +19,9 @@ import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
+
+// компьютер: мышь и не телефон. Маленькое окно (Telegram открывает 384×694) — свой плотный вид, html.pcs
+const pcNow = canVolume() && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 // ---------- иконки ----------
 const I = {
@@ -1658,8 +1661,26 @@ function sheet(title, items, sub) {
         rows.map(([[ic, label], fn, cls]) => h('button', { class: 'sh-i ' + (cls || ''), onclick: () => { closeSheet(); fn && fn(); } },
           anyIc ? h('span', { class: 'sh-ic' }, ic ? icon(ic, 22) : null) : null, h('span', { class: 'sh-l' }, label)))),
       h('button', { class: 'sh-x', onclick: closeSheet }, 'Отмена')));
+  el.classList.toggle('pop', pcNow);
+  if (pcNow) { // компьютер: меню — у курсора, а не шторкой снизу
+    const w = el.querySelector('.sh-wrap'), W = w.offsetWidth, H = w.offsetHeight, iw = window.innerWidth, ih = window.innerHeight;
+    w.style.left = Math.max(8, Math.min(ptX + 2, iw - W - 8)) + 'px';
+    w.style.top = Math.max(8, Math.min(ptY + 4, ih - H - 8)) + 'px';
+  }
   el.classList.add('open');
   sheetOpen = true; updateBack();
+}
+let ptX = window.innerWidth / 2, ptY = window.innerHeight / 3;
+if (pcNow) {
+  document.addEventListener('pointerdown', (e) => { ptX = e.clientX; ptY = e.clientY; }, true);
+  // правая кнопка на треке — его меню; мимо открытого меню — закрыть
+  document.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('#sheet')) { e.preventDefault(); if (e.target.closest('.sh-bg')) closeSheet(); return; }
+    if (e.target.closest('input, textarea, .log')) return;
+    const b = e.target.closest('.row[data-k]') && e.target.closest('.row[data-k]').querySelector('.more');
+    if (b) { e.preventDefault(); b.click(); return; }
+    if (current() && (e.target.closest('#mini') || e.target.closest('#full .fp-cov, #full .fp-meta'))) { e.preventDefault(); fullMenu(current()); }
+  });
 }
 function closeSheet() { $('sheet').classList.remove('open'); sheetOpen = false; updateBack(); }
 
@@ -1910,9 +1931,10 @@ function volBox(cls) {
 // мешала). Плашка закрывается кликом мимо, Esc, сворачиванием плеера и сама — через 3 с без движения.
 // Колёсико над плашкой меняет громкость (над мини-плеером — нет: там оно прокручивало страницу).
 let vpop = null, vpopT = null, vpopBtn = null;
-function volPop() {
-  const b = h('button', { class: 'ib', id: 'fpVol', 'aria-label': 'Громкость', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); if (vpop && vpop.classList.contains('open')) closeVolPop(); else openVolPop(b); } });
-  const show = (v) => b.replaceChildren(icon(v > 0 ? 'vol' : 'mute', 26));
+function volPop(id = 'fpVol', sz = 26) {
+  const b = h('button', { class: 'ib', id, 'aria-label': 'Громкость', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); if (vpop && vpop.classList.contains('open')) closeVolPop(); else openVolPop(b); } });
+  const show = (v) => b.replaceChildren(icon(v > 0 ? 'vol' : 'mute', sz));
+  b.addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); setVolume(getVolumeNow() + (e.deltaY < 0 ? 0.05 : -0.05)); openVolPop(b, true); }, { passive: false });
   show(getVolumeNow());
   const un = onVolume((v) => { if (!b.isConnected) { un(); return; } show(v); });
   return b;
@@ -1955,11 +1977,12 @@ document.addEventListener('keydown', (e) => {
   if (e.shiftKey && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) { e.preventDefault(); if (e.code === 'ArrowRight') { swipeDir = 'l'; next(); } else { swipeDir = 'r'; if (!prevTrack()) seek(0); } return; }
   if (e.code === 'KeyL') { e.preventDefault(); toggleLike(current()); return; }
   if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); return; }
+  if (e.code === 'Escape' && sheetOpen) { closeSheet(); return; }
   if (e.code === 'Escape' && fullOpen && !sheetOpen && !(vpop && vpop.classList.contains('open'))) { closeFull(); return; }
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
     e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
-    const fb = fullOpen && $('fpVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
+    const fb = $(fullOpen ? 'fpVol' : 'mnVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
   }
   else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() + 10); }
   else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() - 10); }
@@ -1972,13 +1995,17 @@ let shownPane = ''; // что сейчас на экране полного пл
 let swipeDir = ''; // откуда въедет следующая обложка: 'l' — следующий (уехала влево), 'r' — предыдущий
 // широкое окно (компьютер): боковое меню, нижняя панель плеера, полный плеер в две колонки
 const isWide = () => window.innerWidth >= 900 && window.innerHeight >= 520;
-let wideNow = false;
+let wideNow = false, winMode = null; // winMode: 'w' — широкое, 's' — маленькое окно компьютера, '' — телефон
 function wideCheck() {
-  const w = isWide();
-  if (w === wideNow) return;
-  wideNow = w;
-  document.documentElement.classList.toggle('wide', w);
-  renderMini(true); renderFull(true);
+  const w = isWide(), m = w ? 'w' : pcNow ? 's' : '';
+  if (m === winMode) return;
+  const first = winMode === null;
+  winMode = m; wideNow = w;
+  const c = document.documentElement.classList;
+  c.toggle('wide', w); c.toggle('pcs', m === 's'); c.toggle('pc', pcNow);
+  if (first) return;
+  closeVolPop(); renderMini(true); renderFull(true);
+  if (top().v === 'home') rerender(false); // на широкой главной блоков больше
 }
 const likeIcon = (t, size) => icon(isLiked(t) ? 'heart' : 'heartO', size);
 function likeBtn(t, size, cls = '') {
@@ -2073,9 +2100,9 @@ function renderMini(force) {
   if (!t) { el.classList.remove('show'); return; }
   el.classList.add('show');
   const wide = wideNow;
-  if (force || el.dataset.k !== t.key || el.dataset.w !== (wide ? '1' : '')) {
+  if (force || el.dataset.k !== t.key || el.dataset.w !== winMode) {
     const changed = el.dataset.k !== t.key;
-    el.dataset.k = t.key; el.dataset.w = wide ? '1' : '';
+    el.dataset.k = t.key; el.dataset.w = winMode;
     if (changed) applyTint(t);
     const ar = artistByKey(t.pa || t.an);
     if (wide) {
@@ -2098,6 +2125,15 @@ function renderMini(force) {
           ibtn('list', () => { wpane = 'q'; store.set('wpane', 'q'); openFull(); }, 'dim', 22, 'Очередь'),
           canVolume() ? volBox('mini-vol') : null,
           ibtn('up', openFull, 'dim', 22, 'Открыть плеер'))));
+    } else if (winMode === 's') {
+      // маленькое окно компьютера: место — названию, громкость — кнопкой (плашка, колёсико), полоса сверху — перемотка
+      fill(el, seekBar(), h('div', { class: 'mini-in', onclick: openFull, title: 'Открыть плеер' }, cover(t, 'sm'),
+        h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t),
+          h('div', { class: 'ts' }, h('span', { class: ar ? 'a' : '', onclick: ar ? (e) => { e.stopPropagation(); go('artist', { an: ar.an }); } : null }, artName(t)))),
+        likeBtn(t, 20, 'mlike'),
+        h('button', { class: 'ib mbp', id: 'miniPlay', 'aria-label': 'Играть/пауза', onclick: (e) => { e.stopPropagation(); toggle(); } }),
+        ibtn('next', (e) => { e.stopPropagation(); swipeDir = 'l'; next(); }, '', 24, 'Следующий'),
+        volPop('mnVol', 20)));
     } else {
       const inner = h('div', { class: 'mini-in', onclick: openFull }, cover(t, 'sm'),
         h('div', { class: 'mid' }, h('div', { class: 'tt' }, t.t), h('div', { class: 'ts' }, artName(t))),
@@ -2111,7 +2147,7 @@ function renderMini(force) {
     }
     tick();
   }
-  $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', wide ? 22 : 28));
+  $('miniPlay').replaceChildren(P.loading ? h('div', { class: 'spin' }) : icon(audio.paused ? 'play' : 'pause', wide ? 22 : winMode === 's' ? 20 : 28));
 }
 // Цвет песни: фон полноэкранного плеера — её обложка, размытая во весь экран и подкрашенная её цветом;
 // мини-плеер — тем же цветом (в светлой теме — светлым оттенком). Без обложки — цвет по имени артиста.
@@ -2129,11 +2165,28 @@ function applyTint(t) {
     f.style.setProperty('--cov', bl ? 'url("' + bl.f + '")' : 'none');
     f.style.setProperty('--cc', hsl(hu, sa, 0.3));
     f.classList.add('cc');
+    barsFull = [hslHex(hu, sa * 0.8, 0.2), hslHex(hu, sa * 0.6, 0.06)]; paintBars();
     const m = $('mini');
     m.style.setProperty('--ct', hsl(hu, sa * 0.7, darkUI() ? 0.2 : 0.88));
     m.classList.add('ct');
   })().catch(() => {});
   ambient();
+}
+// Компьютер: шапка и низ окна Telegram — в цвет того, что под ними, иначе сверху и снизу торчат чёрные полосы.
+// Край страницы плавно переходит в тот же цвет (--h1/--h2, --f1/--f2 в app.html), поэтому шва не видно.
+let barsApp = null, barsFull = null, barsT = null, barsWas = '';
+function paintBars() {
+  if (!pcNow) return;
+  const r = document.documentElement.style;
+  if (barsApp) { r.setProperty('--h1', barsApp[0]); r.setProperty('--h2', barsApp[1]); }
+  if (barsFull) { r.setProperty('--f1', barsFull[0]); r.setProperty('--f2', barsFull[1]); }
+  clearTimeout(barsT);
+  barsT = setTimeout(() => {
+    const b = (fullOpen && barsFull) || barsApp;
+    if (!b || !tg || !tg.initData || b.join() === barsWas) return;
+    barsWas = b.join();
+    try { if (tg.isVersionAtLeast('6.9')) tg.setHeaderColor(b[0]); if (tg.isVersionAtLeast('7.10')) tg.setBottomBarColor(b[1]); } catch (e) { log('цвет шапки: ' + e.message); }
+  }, 60);
 }
 // Фон всего приложения: на странице артиста или альбома — его обложка, иначе — текущая песня.
 // Обложка размыта во весь верх экрана, под ней свечение её оттенка. Без обложки оттенок по имени,
@@ -2164,6 +2217,7 @@ function ambient() {
     el.style.setProperty('--a2', hsl(hu + 35, sa * 0.9, dk ? 0.24 : 0.88));
     el.style.setProperty('--a3', hsl(hu - 20, sa * 0.8, dk ? 0.13 : 0.92));
     el.style.setProperty('--ao', dk ? '.55' : '.35');
+    barsApp = [hslHex(hu + 8, sa * 0.75, dk ? 0.19 : 0.88), hslHex(hu - 20, sa * 0.8, dk ? 0.08 : 0.93)]; paintBars();
     if (el.children.length < 2) el.replaceChildren(h('i'), h('i'));
     const [a, b] = ambLayer ? [el.children[1], el.children[0]] : [el.children[0], el.children[1]];
     b.style.backgroundImage = bl ? 'url("' + bl.a + '")' : 'none';
@@ -2171,8 +2225,8 @@ function ambient() {
     ambLayer ^= 1;
   })().catch(() => {});
 }
-function openFull() { if (fullOpen) return; fullOpen = true; document.documentElement.classList.add('fullon'); const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); }
+function openFull() { if (fullOpen) return; fullOpen = true; document.documentElement.classList.add('fullon'); const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); paintBars(); }
+function closeFull() { if (!fullOpen) return; fullOpen = false; document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); paintBars(); }
 // Жесты полного плеера (палец): вниз — свернуть, обложку влево/вправо — следующий/предыдущий.
 // Текст песни и очередь листаются как обычно — жесты там не ловим.
 function fullGestures(el) {
@@ -2250,13 +2304,13 @@ function renderFull(force) {
   const el = $('full');
   const wide = wideNow;
   const pn = wide ? wpane : pane;
-  if (force || el.dataset.k !== t.key || el.dataset.q !== pn || el.dataset.w !== (wide ? '1' : '')) {
+  if (force || el.dataset.k !== t.key || el.dataset.q !== pn || el.dataset.w !== winMode) {
     const changed = !!el.dataset.k && el.dataset.k !== t.key;
     // очередь перерисовывается целиком (перетащили, убрали трек) — прокрутку сохраняем, иначе список прыгает наверх
     const oq = pn === 'q' && el.dataset.q === 'q' ? el.querySelector('.queue') : null, qTop = oq ? oq.scrollTop : 0;
-    el.dataset.k = t.key; el.dataset.q = pn; el.dataset.w = wide ? '1' : '';
+    el.dataset.k = t.key; el.dataset.q = pn; el.dataset.w = winMode;
     shownPane = pn;
-    el.classList.toggle('wide', wide);
+    el.classList.toggle('wide', wide); el.classList.toggle('pn', !wide && !!pn);
     const ci = ctxInfo();
     const ar = artistByKey(t.pa || t.an);
     const setPane = (p) => () => {
@@ -2392,7 +2446,7 @@ function tick() {
   const d = audio.duration || (t ? t.d : 0);
   const f = $('miniFill');
   if (f) f.style.width = (d ? (posNow() / d) * 100 : 0) + '%';
-  if (!seeking && (fullOpen || wideNow)) {
+  if (!seeking && (fullOpen || winMode)) {
     setSeekP(d ? posNow() / d : 0);
     const cur = fmtDur(posNow()), dd = fmtDur(d);
     document.querySelectorAll('.skc').forEach((x) => { if (x.textContent !== cur) x.textContent = cur; });
