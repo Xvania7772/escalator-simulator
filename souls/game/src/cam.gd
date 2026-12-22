@@ -8,7 +8,7 @@ func shake(v:float)->void: trauma=minf(1.0,trauma+v*G.cfg.shake)
 func snap()->void: first=true
 func tick(dt:float)->void:
 	if who==null or cine: mouse=Vector2.ZERO; _shake(dt); return
-	var m:=mouse*.0024*G.cfg.sens; mouse=Vector2.ZERO; var st:=Vector2(Input.get_action_strength("lright")-Input.get_action_strength("lleft"),Input.get_action_strength("ldown")-Input.get_action_strength("lup")); m+=st*st.length()*3.0*dt*G.cfg.pads
+	var m=mouse*.0024*G.cfg.sens; mouse=Vector2.ZERO; var st:=Vector2(Input.get_action_strength("lright")-Input.get_action_strength("lleft"),Input.get_action_strength("ldown")-Input.get_action_strength("lup")); m+=st*st.length()*3.0*dt*G.cfg.pads
 	if G.cfg.inv: m.y=-m.y
 	var goal:=who.global_position+Vector3(0,1.42,0); var t:Fighter=who.lock; lockw=move_toward(lockw,1.0 if t else 0.0,dt*4.0); want=3.7
 	if t and is_instance_valid(t):

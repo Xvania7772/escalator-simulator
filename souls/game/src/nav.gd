@@ -15,7 +15,7 @@ static func build(w:World)->void:
 			if in_: g.set_point_solid(Vector2i(x,y),true)
 static func cell(p:Vector3)->Vector2i: return Vector2i(floori(p.x)-ox,floori(-p.z)-oz)
 static func pos(c:Vector2i)->Vector3: var x:=ox+c.x+.5; var z:=-(oz+c.y+.5); return Vector3(x,World.me.h(x,z),z)
-static func free(c:Vector2i)->Vector2i: # ближайшая свободная клетка
+static func near(c:Vector2i)->Vector2i: # ближайшая свободная клетка
 	if g.is_in_boundsv(c) and not g.is_point_solid(c): return c
 	for r in range(1,8): for y in range(-r,r+1): for x in range(-r,r+1): if maxi(absi(x),absi(y))==r: var q:=c+Vector2i(x,y); if g.is_in_boundsv(q) and not g.is_point_solid(q): return q
 	return c
@@ -25,7 +25,7 @@ static func line(a:Vector3,b:Vector3)->bool:
 	return true
 static func path(a:Vector3,b:Vector3)->PackedVector3Array:
 	var o:=PackedVector3Array(); if g==null: return o
-	for c in g.get_id_path(free(cell(a)),free(cell(b)),true): o.append(pos(c))
+	for c in g.get_id_path(near(cell(a)),near(cell(b)),true): o.append(pos(c))
 	return o
 static func solid(p:Vector3,r:float,v:bool)->void:
 	if g==null: return

@@ -10,7 +10,7 @@ for k in range(n):
     for i,(a,l) in enumerate(LB):
         if i: P.append(tr((a+LB[i-1][0])/2,.32))
         for da,q in((-10,.52),(-5,.78),(0,1),(5,.78),(10,.52)): P.append(tr(a+da,l*q))
-    t=r.random(); c=np.array([.62,.045,.02]) if t<.62 else np.array([.78,.22,.03]) if t<.80 else np.array([.34,.05,.03]) if t<.92 else np.array([.36,.20,.09]); c=c*r.uniform(.55,1.15); col=tuple(int(255*min(1,v)**(1/2.2)) for v in c); vein=tuple(int(min(255,v*1.22+10)) for v in col); h=int(70+185*r.random())
+    t=r.random(); c=np.array([.50,.028,.018]) if t<.50 else np.array([.62,.13,.025]) if t<.60 else np.array([.24,.030,.022]) if t<.80 else np.array([.20,.115,.06]); c=c*r.uniform(.55,1.15); col=tuple(int(255*min(1,v)**(1/2.2)) for v in c); vein=tuple(int(min(255,v*1.22+10)) for v in col); h=int(70+185*r.random())
     for ox in(-N,0,N):
         for oy in(-N,0,N):
             if not(-90<x+ox<N+90 and -90<y+oy<N+90): continue

@@ -1,5 +1,6 @@
 extends Node
 ## Общее: запуск, ввод и его переназначение, настройки, сохранение.
+signal changed
 var args:={}; var game:Node; var frozen:=false; var pad:=false; var slot:="save"
 # действие: [подпись, клавиша/мышь, геймпад]. Мышь: "m1"; ось: "a5+"; кнопка: "b0"
 const ACT:={"fwd":["Вперёд","kW","a1-"],"back":["Назад","kS","a1+"],"left":["Влево","kA","a0-"],"right":["Вправо","kD","a0+"],"light":["Лёгкий удар","m1","b10"],"heavy":["Тяжёлый удар (держать — заряд)","kF","a5+"],"block":["Блок, вовремя — отражение","m2","b9"],"dodge":["Уклонение","kSpace","b1"],"sprint":["Бег","kShift","b7"],"lock":["Захват цели","kQ","b8"],"heal":["Выпить из тыквы","kR","b2"],"use":["Взаимодействие","kE","b0"],"weapon":["Сменить оружие","kTab","b14"],"bag":["Котомка","kI","b4"],"pause":["Пауза","kEscape","b6"],"lup":["Камера вверх","","a3-"],"ldown":["Камера вниз","","a3+"],"lleft":["Камера влево","","a2-"],"lright":["Камера вправо","","a2+"]}
@@ -13,6 +14,8 @@ func _enter_tree()->void:
 	if args.has("slot"): slot=args.slot
 	process_mode=Node.PROCESS_MODE_ALWAYS; load_cfg(); for k in ACT: if not binds.has(k): binds[k]=[ACT[k][1],ACT[k][2]]
 	apply_binds()
+func _ready()->void:
+	if args.has("bot") and ResourceLoader.exists("res://dev/bot.gd"): add_child((load("res://dev/bot.gd") as GDScript).new())
 func _input(e:InputEvent)->void:
 	if e is InputEventKey or e is InputEventMouseButton or (e is InputEventMouseMotion and e.relative.length()>2): pad=false
 	elif e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value)>.5): pad=true
@@ -54,8 +57,10 @@ func load_cfg()->void:
 		var j=JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
 		if j is Dictionary: cfg.merge(j.get("cfg",{}),true); binds=j.get("binds",{})
 func save_cfg()->void: var f:=FileAccess.open("user://settings.json",FileAccess.WRITE); f.store_string(JSON.stringify({"cfg":cfg,"binds":binds}))
-func apply_cfg()->void:
+func apply_audio()->void:
 	for q in [["Master","vol"],["Music","mus"],["Sfx","sfx"]]: var i:=AudioServer.get_bus_index(q[0]); if i>=0: AudioServer.set_bus_volume_db(i,linear_to_db(maxf(.0001,cfg[q[1]]))); AudioServer.set_bus_mute(i,cfg[q[1]]<.01)
+func apply_cfg()->void:
+	apply_audio()
 	if DisplayServer.get_name()!="headless" and not args.has("win"): DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if cfg.full else DisplayServer.WINDOW_MODE_WINDOWED); DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if cfg.vsync else DisplayServer.VSYNC_DISABLED)
 # ---------- сохранение
 func path()->String: return "user://%s.json"%slot

@@ -1,15 +1,21 @@
 class_name Boss extends Foe
 ## Боссы: выход, вторая фаза, особые приёмы.
 var guarding:=false; var healed:=false; var hid:=false; var strikes:=0; var fire:=false; var arena:=Vector3.ZERO; var arena_r:=14.0; var started:=false; var dodge_cd:=0.0; var mark:=Vector3.ZERO; var spin_a:=0.0; var flameL:OmniLight3D; var fmesh:GPUParticles3D
+var dying_stop:=false; var press:=0.0
 signal phase2
 func setup(k:String,o:={})->Foe:
 	super(k,o); backstab=false; arena=o.get("arena",Vector3.ZERO); arena_r=o.get("r",14.0); rig.two=false
 	if k!="bride": rig.st_idle=0.0; rig.idle="Sit_Floor_Idle"; rest="sit"
 	return self
+func renew(stay_dead:=false)->void:
+	super(stay_dead); started=false; guarding=false; healed=false; strikes=0; fire=false; dying_stop=false; rig.st_act=.22; if flameL: flameL.queue_free(); flameL=null; fmesh.queue_free(); fmesh=null
+	rig.set_param("blaze",0.0); if kind=="bride" and not stay_dead: hid=true; rig.set_param("dissolve",1.0); collision_layer=0
+	else: hid=false
+	if kind=="last" and stay_dead: gone=true; dead=true; rig.visible=true; dying_stop=true; rig.idle="Sit_Floor_Idle"; rig.st_idle=0.0; for i in 3: rig.tick(.05)
 func start()->void: # сразу в бой (после выхода)
 	started=true; active=true; tgt=hero(); rig.idle=d.idle; rig.st_idle=.40; rig.ground=1.0; rig.two=d.get("two",false); rest="stand"; cd=.9; to("chase"); if G.args.get("ph","")=="2": hp=hpmax*.5; phase_up()
 func think(dt:float,h:Player,D:float)->void:
-	dodge_cd-=dt
+	dodge_cd-=dt; press=maxf(0,press-dt*.55); if h.st=="heal" and st in ["chase","circle"] and cd>.15: cd=.15
 	if hid and st=="dark": dark(dt,h); return
 	if st=="sidestep": mv=mv.move_toward(Vector3.ZERO,dt*13); face(h.global_position,8,dt); if t>.55: to("chase"); cd=minf(cd,.15)
 	elif st=="heal": mv=Vector3.ZERO; if t>1.05 and not healed: healed=true; hp=minf(hpmax,hp+hpmax*.16); Snd.at("drink",global_position); Fx.embers(chest(),30)
@@ -40,8 +46,14 @@ func hurt(h:Dictionary)->String:
 	if hid or st=="turn2": return "inv"
 	if guarding and h.from is Player and ang(h.from.global_position)<1.3 and h.kind!="crit": # зеркальное отражение
 		guarding=false; Snd.at("parry",h.pos,2); Fx.sparks(h.pos,-h.dir,40); h.from.stop=.08; h.from.stam=maxf(0,h.from.stam-20); h.from.push=h.dir*-3.5; h.from.to("hit"); h.from.rig.play("Hit_A",PackedVector2Array([Vector2(0,.05),Vector2(.12,.35),Vector2(.42,1)]),.04); rig.stop_up(); cur={"n":"answer","min":0,"max":4,"s":[Foes.A("2H_Melee_Attack_Slice",.50,.12,.95,27,{"lunge":[.32,.6,6.0]})]}; part=0; begin(tune(cur.s[0])); return "deflect"
-	var r:=super(h); if not dead and phase==1 and hp<=hpmax*.52 and kind!="guard" and not st in ["gripped","downed"]: phase_up()
+	var r:=super(h); if r=="hit" and h.kind!="crit": press+=1.0
+	if press>=2.6 and not dead and (st in ["chase","circle"] or st=="atk" and t>atk.end-atk.wind*0.0-.75 and t>atk.on[-1][1] if atk.has("on") and atk.on.size() else st in ["chase","circle"]): press=0.0; answer()
+	if not dead and phase==1 and hp<=hpmax*.52 and kind!="guard" and not st in ["gripped","downed"]: phase_up()
 	return r
+## Ответ на натиск: короткий широкий удар или отскок с выпадом
+func answer()->void:
+	var n:Array={"guard":["shove","sweep","spin"],"bride":["cross","whirl"],"last":["triple","stab"]}[kind]; var w:String=n[randi()%n.size()]; if kind=="last" and randf()<.5: sidestep(hero()); cd=.05; return
+	for a in d.atks: if a.n==w: finish(); go(a); return
 func _physics_process(d0:float)->void:
 	super(d0); if not dead and active and phase==1 and hp<=hpmax*.52 and kind!="guard" and st in ["chase","circle"]: phase_up()
 	if flameL: flameL.global_position=blade_tip().lerp(global_position+Vector3.UP*1.2,.35); fmesh.global_transform=blades[0].n.global_transform*Transform3D(Basis(),Vector3(0,.5,0))
@@ -90,13 +102,14 @@ func vanish()->void: rig.stop(.2); to("dark"); hid=true; fade(true); strikes=3 i
 func dark(dt:float,h:Player)->void:
 	mv=Vector3.ZERO; cd-=dt
 	if evi==0 and cd<=0: # место удара
-		if strikes<=0: strikes=0; evi=9; hid=false; fade(false); global_position=keep(h.global_position+h.fwd()*-4.0) if Nav.g==null else keep(Nav.pos(Nav.free(Nav.cell(h.global_position-h.fwd()*5.0)))); face(h.global_position,99,1); to("chase"); cd=1.3; return
+		if strikes<=0: strikes=0; evi=9; hid=false; fade(false); global_position=keep(h.global_position+h.fwd()*-4.0) if Nav.g==null else keep(Nav.pos(Nav.near(Nav.cell(h.global_position-h.fwd()*5.0)))); face(h.global_position,99,1); to("chase"); cd=1.3; return
 		evi=1; strikes-=1; var a:=randf()*TAU; var p:=keep(h.global_position+Vector3(sin(a),0,cos(a))*7.5); global_position=Vector3(p.x,World.me.h(p.x,p.z)+.05,p.z); face(h.global_position,99,1); t=0; Snd.at("bride_bell",global_position+Vector3.UP,5); 
 	elif evi==1:
 		face(h.global_position,6,dt); if t>.28 and t-dt<=.28: Fx.glint(chest()+fwd()*.6,Color(.65,.9,1),2.0,.5); Snd.at("glint",global_position,2)
 		if t>.62: hid=false; fade(false); hid=false; cur={"n":"dash","min":0,"max":99,"s":[Foes.A("Dualwield_Melee_Attack_Stab",.42,.20,.55,27,{"w":"both","lunge":[.30,.62,19.0],"push":4.2,"turn":.30})]}; part=0; tgt=null; begin(tune(cur.s[0])); evi=0; atk["then"]="dark" if strikes>0 else "chase"
 func striking(dt:float)->void:
 	super(dt); if st=="dark": hid=true; fade(true); evi=0; cd=.45
+func dying()->void: if not dying_stop: super()
 func die()->void:
 	if dead: return
 	super(); if kind=="bride": Game.me.douse(false)

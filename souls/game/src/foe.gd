@@ -1,9 +1,9 @@
 class_name Foe extends Fighter
 ## Враг: замечает, подходит, кружит, бьёт по очереди с соседями. Боссы — в boss.gd.
-var d:={}; var kind:=""; var id:=""; var home:=Vector3.ZERO; var hyaw:=0.0; var active:=false; var boss:=false; var backstab:=true; var cd:=1.0; var cur:={}; var part:=0; var path:PackedVector3Array; var path_t:=0.0; var side:=1.0; var side_t:=0.0; var rest:="stand"; var phase:=1; var ally_t:=-1.0; var bow:=false; var see_t:=0.0; var gone:=false; var behind:=false; var skip:=0; var hat:=0.0; var patrol:=[]; var pi_:=0; var pwait:=0.0; var used:={}; var lost_t:=0.0; var dorm:=false; var acc:=0.0
+var d:={}; var kind:=""; var id:=""; var home:=Vector3.ZERO; var hyaw:=0.0; var active:=false; var boss:=false; var backstab:=true; var cd:=1.0; var cur:={}; var part:=0; var path:PackedVector3Array; var path_t:=0.0; var side:=1.0; var side_t:=0.0; var rest:="stand"; var phase:=1; var ally_t:=-1.0; var bow:=false; var see_t:=0.0; var gone:=false; var behind:=false; var skip:=0; var hat:=0.0; var patrol:=[]; var pi_:=0; var pwait:=0.0; var used:={}; var lost_t:=0.0; var dorm:=false; var acc:=0.0; var peace:=false; var o_:={}
 static var tokens:=0
 func setup(k:String,o:={})->Foe:
-	kind=k; d=Foes.D()[k]; id=o.get("id",""); rad=d.get("rad",.36); tall=d.get("tall",1.75); team=1; boss=d.get("boss",false); title=d.name; hpmax=d.hp*o.get("hpk",1.0); hp=hpmax; poisemax=d.poise; poise=poisemax; bow=o.get("bow",false); rest=o.get("rest","stand"); patrol=o.get("patrol",[])
+	o_=o; kind=k; d=Foes.D()[k]; id=o.get("id",""); rad=d.get("rad",.36); tall=d.get("tall",1.75); team=1; boss=d.get("boss",false); title=d.name; hpmax=d.hp*o.get("hpk",1.0); hp=hpmax; poisemax=d.poise; poise=poisemax; bow=o.get("bow",false); rest=o.get("rest","stand"); patrol=o.get("patrol",[])
 	body(d.model,d.get("scale",1.0))
 	if d.get("left",false): rig.attach(Cast.weapon(d.weapon),true); blades.clear()
 	else: arm(d.weapon,d.get("weapon2",""))
@@ -13,6 +13,11 @@ func setup(k:String,o:={})->Foe:
 		"lie": rig.idle="Skeletons_Inactive_Floor_Pose"; rig.st_idle=0.0; rig.ground=0.0
 		"still": rig.idle="Skeleton_Inactive_Standing_Pose"
 	return self
+## Встать заново на своё место (отдых у жаровни, смерть героя)
+func renew(stay_dead:=false)->void:
+	finish(); rig.set_param("dissolve",0.0); rig.set_param("blood",0.0); rig.act={}; rig.stop_up(); rig.add={}; hp=hpmax; poise=poisemax; stop=0; inv=0; phase=1; used.clear(); active=false; see_t=0; ally_t=-1; path.clear(); evi=0; mv=Vector3.ZERO; push=Vector3.ZERO; vy=0; air_t=0; rest=o_.get("rest","stand"); rig.two=false; rig.idle={"sit":"Sit_Floor_Idle","lie":"Skeletons_Inactive_Floor_Pose","still":"Skeleton_Inactive_Standing_Pose"}.get(rest,d.rest); rig.st_idle=.45 if rest=="stand" else 0.0; rig.ground=0.0 if rest=="lie" else 1.0; rig.position=Vector3.ZERO
+	if stay_dead: dead=true; gone=true; rig.visible=false; collision_layer=0; set_physics_process(false); return
+	dead=false; gone=false; collision_layer=2; set_physics_process(true); rig.visible=true; global_position=home; yaw=hyaw; rig.rotation.y=yaw; fall_y=home.y; to("rest"); rig.start_fade(.01)
 func place(p:Vector3,y:float)->void: position=p; home=p; yaw=y; hyaw=y; rig.rotation.y=y; to("rest"); fall_y=p.y
 func hero()->Player: return Game.me.hero if Game.me else null
 func tcol()->Color: return Color(.70,.62,.55)
@@ -72,6 +77,9 @@ func resting(dt:float,h:Player,D:float)->void:
 	elif flat(home)<.5: yaw=rotate_toward(yaw,hyaw,dt*2)
 	if h.dead or D>40: see_t=0; return
 	if boss: return
+	if peace and hp>=hpmax: 
+		if bow and D<6 and st=="rest" and rig.idle!="Sit_Floor_Idle": var k:=clampf((6.0-D)/2.0,0,1); rig.add={"spine":[Vector3.RIGHT,30*k],"chest":[Vector3.RIGHT,16*k],"head":[Vector3.RIGHT,12*k]}; face(h.global_position,3,dt)
+		return
 	if can_see(h): see_t+=dt*(2.5 if D<6 else 1.0); 
 	else: see_t=maxf(0,see_t-dt)
 	if see_t>.35 or (rest!="stand" and D<(4.0 if rest!="sit" else 5.0) and h.seen(self)): alert()
@@ -97,9 +105,9 @@ func retreat(dt:float,h:Player,_D:float)->void:
 func circle(dt:float,h:Player,D:float)->void:
 	if h.dead: to("back"); return
 	face(h.global_position,6.5,dt); side_t-=dt; if side_t<=0: side_t=randf_range(1.0,2.6); side=-side if randf()<.6 else side
-	var to_:=(h.global_position-global_position); to_.y=0; var f:=to_.normalized(); var r:=Vector3(-f.z,0,f.x)*side; var v:=r*d.walk*.8; if D>d.pref+.4: v+=f*d.walk*1.2
+	var to_:=(h.global_position-global_position); to_.y=0; var f:=to_.normalized(); var r:=Vector3(-f.z,0,f.x)*side; var v=r*d.walk*.8; if D>d.pref+.4: v+=f*d.walk*1.2
 	elif D<d.pref-.7: v-=f*d.walk
-	var q:=global_position+v.normalized()*.9; if World.me.sdf(q.x,q.z)<.5: side=-side; v=f*.2
+	var q=global_position+v.normalized()*.9; if World.me.sdf(q.x,q.z)<.5: side=-side; v=f*.2
 	mv=mv.move_toward(v,dt*9); if D>d.pref+2.4 or not Nav.line(global_position,h.global_position): to("chase"); return
 	if cd<=0: pick(h,D)
 func pick(h:Player,D:float)->void:
@@ -129,7 +137,7 @@ func finish()->void: if hold: hold=false; tokens=maxi(0,tokens-1)
 func to(s:String)->void:
 	if st=="atk" and s!="atk": finish()
 	super(s); if s in ["chase","circle"]: rig.two=d.get("two",false)
-func power()->float: return 1.0+.10*G.s.get("ng",0)
+func power()->float: return d.get("dk",1.0)+.10*G.s.get("ng",0)
 func event(n:String)->void:
 	match n:
 		"slam": Snd.at("slam",blade_tip(),0,scale_k); var p:=blade_tip(); p.y=World.me.h(p.x,p.z)+.05; Fx.puff(p,Color(.5,.45,.4),1.3,9); if surface()=="water": Fx.splash(p,2.0)

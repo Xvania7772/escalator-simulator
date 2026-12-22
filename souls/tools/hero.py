@@ -22,6 +22,6 @@ def hero(out,fast=False):
     # плащ раздвинут ножнами заранее: слева сзади он лежит поверх них
     cloak(s,None,L=1.12,holes=(.55,.60,.88),res=(34,76),r=(.115,.195,.275,.350,.42))
     outer=s.collider(parts=[p for p in s.parts if p.mat in('kimono','lacquer','cloak') and p.P[:,2].mean()>hp]); mino(s,outer,n=int(1050*ds),r=.0054)
-    neckscarf(s); scarf_tail(s,'scarfa',(.055,.105,hz-.055),1.15,.115,0); scarf_tail(s,'scarfb',(.015,.110,hz-.065),.85,.090,1,n=5)
+    neckscarf(s); scarf_tail(s,'scarfa',(.075,.095,hz-.055),1.30,.185,0,direc=(.78,.50),drop=.22); scarf_tail(s,'scarfb',(.045,.105,hz-.065),.95,.135,1,n=5,direc=(.62,.66),drop=.40)
     s.extra=dict(skirt=[.31,-.20]); s.finish(out,rays=14 if fast else 24); return s
 if __name__=='__main__': hero(sys.argv[1],'fast' in sys.argv)

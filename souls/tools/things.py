@@ -1,3 +1,41 @@
 # Жаровни, враги, предметы, события. Выполняется внутри world.py.
 def braz(i,x,y,name,sx,sy): z=put('brazier',x,y,rng.random()); lamp(x,y,z+1.35,2.2,10,'brazier'); obj('brazier',x,y,id='b%d'%i,name=name,sx=sx,sy=sy)
 braz(1,-10,55,'Жаровня у могил',-8.6,53.6); braz(2,-10.5,147,'Жаровня под кедрами',-9,145.4); braz(3,-12.5,251,'Жаровня на островке',-11,249.4); braz(4,-11.5,417,'Жаровня у храма',-10,415.6)
+S_,N_,E_,W_=0.,PI,PI/2,-PI/2 # куда смотрит: 0 — на юг
+_k=[0]
+def foe(k,x,y,to=S_,rest='stand',z=None,**kw): _k[0]+=1; obj('foe',x,y,to,z,k=k,id='e%d'%_k[0],rest=rest,**kw)
+def item(i,x,y,z=None,n=1,**kw): obj('item',x,y,0,z,item=i,id='i_%s_%d_%d'%(i,round(x),round(y)),n=n,**kw)
+def note(i,x,y,z=None,**kw): obj('note',x,y,0,z,note=i,id='n_'+i,**kw)
+def hint(k,x,y,r=4.,**kw): obj('hint',x,y,0,k=k,r=r,**kw)
+def suzu(i,x,y,r=5.): obj('suzu',x,y,0,i=i,r=r)
+def orin(b,x,y,yaw): obj('orin',x,y,yaw,b=b)
+# --- зона 1: учимся ходить, бить, уклоняться
+note('grave',-1.6,-4.6); hint('move',0,-3,5); item('suzu',1.8,9.2); hint('sprint',3,16,4)
+foe('foot',1.4,25,N_); hint('back',2.9,17.5,4); hint('fight',.2,22,6)
+foe('foot',-6.8,40,S_,rest='sit'); hint('dodge',-5,33,5); hint('heavy',-7.6,45,4)
+orin(1,-12.6,54.2,E_*1.0); hint('heal',-8,50,4)
+foe('foot',7.5,60.5,W_,bow=True); foe('foot',14,69,S_,rest='lie'); foe('foot',5.5,70.5,E_,rest='sit'); hint('parry',2,60,4)
+note('names',16.5,57.5); item('ore',18.2,71.6); item('seed',1.6,75.2); suzu(0,10,64,6); foe('yari',27.5,69,W_)
+# --- зона 2: тории
+note('torii',32.6,78.5); suzu(2,35,80,4); foe('foot',40.2,91,S_); foe('archer',45.6,104.6,S_); foe('foot',45,111,S_,rest='sit',bow=True)
+foe('yari',60.5,117.6,W_,bow=True); item('naginata',65.5,120.6); note('nun',66.4,117.0)
+foe('yari',34,118.8,E_); foe('foot',24.5,120.2,E_); foe('archer',14,117,E_); item('ore',21.6,123.4); foe('foot',5,109.5,E_,rest='lie')
+foe('hollow',-13.2,103.2,E_,rest='still'); item('ribbon',-8.2,96.2); note('draw',-15.2,99.6); suzu(1,-12,100,5)
+obj('sgate',-15.3,94.4,.45,id='gateA',kind='gate')
+foe('foot',-20.2,117,S_,patrol=[[-20.4,117],[-19.4,126.5]]); foe('yari',-17.4,131.5,S_); foe('archer',-13.0,139.8,S_)
+orin(2,-13.2,146.2,E_); note('oath',3.2,163.6); obj('boss',8,171,0,k='guard',id='guard',ax=8,ay=171,r=13.0,by=175.5,line=161.2)
+# --- зона 3: деревня
+suzu(3,0,229,4); foe('foot',1.8,234.5,S_,rest='lie'); foe('foot',5.5,244.5,W_); foe('yari',0,246.5,S_,z=29.98)
+obj('gendzo',-24.3,239.4,E_); note('bill',-28.0,238.2,z=30.0)
+item('hammer',24.6,237.4); foe('foot',22.2,240.8,W_,rest='lie'); foe('hollow',21.5,236.0,W_,rest='still')
+foe('archer',12.6,250.2,W_,z=29.98); foe('foot',7,258.5,S_,rest='lie'); item('doll',-1.4,261.0,z=29.95); item('twin',-21.8,264.0,z=29.95); foe('hollow',-18.8,257.6,N_,rest='still')
+item('seed',27.6,257.2,z=29.95); foe('yari',24,262.4,S_,z=29.98); foe('foot',27.8,264.6,W_,rest='sit'); item('ore',30.4,273.6); foe('archer',23.8,281.8,S_,z=29.98)
+foe('foot',12.0,283.3,E_,z=29.98); foe('foot',5.5,286.5,E_,rest='lie'); foe('yari',-3.2,284.4,E_,z=29.98); item('ore',14.2,288.2,z=29.95); note('wed',1.7,288.4)
+orin(3,-14.6,249.6,E_*.6); obj('winch',-10.8,281.8,PI/2,z=29.98,id='gateB',kind='winch')
+obj('boss',0,308.5,0,k='bride',id='bride',ax=0,ay=308.5,r=15.0,by=314.5,line=295.6)
+# --- зона 4: храм
+foe('foot',11,338.8,S_); foe('foot',14.8,342.3,S_,bow=True); suzu(5,17,347,5); foe('archer',16.9,356,S_); item('sandal',19.6,352.4); foe('yari',10.4,367,E_); foe('foot',4.4,372.8,E_); foe('hollow',-8.4,382.2,E_,rest='still'); item('ore',-1.4,372.0); foe('archer',-13.9,392.5,S_); foe('yari',-9.6,402.2,S_)
+orin(4,-13.6,416.2,E_); foe('foot',-1,426,S_,bow=True,peace=True); foe('foot',-11.5,428.5,S_,rest='sit',bow=True,peace=True)
+item('rope',-6,438.6,z=64.05); note('ringer',-2.6,437.6,z=64.05); item('seed',-16.8,433.0); note('gen',2.6,418.4,need='smith')
+foe('foot',10.6,436.6,W_); foe('yari',14.9,446.5,S_); foe('hollow',11.6,453.6,E_); foe('archer',2.8,462.2,E_); item('ore',4.4,456.8); note('snow',.5,474.0); suzu(6,0,476,5); hint('weapon',-6,412,6)
+obj('boss',0,500,0,k='last',id='last',ax=0,ay=500,r=19.5,by=508.0,line=485.0)

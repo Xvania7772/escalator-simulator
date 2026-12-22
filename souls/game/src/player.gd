@@ -1,6 +1,6 @@
 class_name Player extends Fighter
 ## Безымянный под управлением игрока.
-var stam:=100.0; var stam_t:=0.0; var cam:Cam; var lock:Fighter; var buf:=""; var buf_t:=0.0; var combo:=0; var combo_t:=0.0; var charge:=0.0; var charging:=false; var parry_t:=-1.0; var sprinting:=false; var dodge_dir:=Vector3.ZERO; var dodge_step:=false; var blocking:=false; var move_in:=Vector2.ZERO; var heal_done:=false; var crit_t:Fighter; var safe:=Vector3.ZERO; var hold_dodge:=0.0; var ctl:=true; var combat_t:=0.0; var last_hit:=""; var regen_k:=1.0; var flask_node:Node3D; var stat:={"dmg":0.0,"hits":0,"parry":0}
+var stam:=100.0; var stam_t:=0.0; var cam:Cam; var lock:Fighter; var buf:=""; var buf_t:=0.0; var combo:=0; var combo_t:=0.0; var charge:=0.0; var charging:=false; var parry_t:=-1.0; var sprinting:=false; var dodge_dir:=Vector3.ZERO; var dodge_step:=false; var blocking:=false; var move_in:=Vector2.ZERO; var heal_done:=false; var crit_t:Fighter; var safe:=Vector3.ZERO; var hold_dodge:=0.0; var ctl:=true; var combat_t:=0.0; var last_hit:=""; var regen_k:=1.0; var flask_node:Node3D; var stat:={"dmg":0.0,"hits":0,"parry":0,"by":{}}
 const IFRAME:=[.05,.35]; const DODGE:=.60; const PARRY:=.18; const BUF:=.20
 func _init()->void: super(); tall=1.72; rad=.34; team=0; bound=false
 func setup()->Player:
@@ -8,6 +8,8 @@ func setup()->Player:
 func refresh(full:=false)->void:
 	var h:=G.hpmax(); if full: hp=h; stam=G.stmax(); 
 	hp=minf(hp,h); hpmax=h; poisemax=52; poise=poisemax; crack()
+func revive(p:Vector3,y:float)->void:
+	global_position=p; yaw=y; rig.rotation.y=y; dead=false; vy=0; mv=Vector3.ZERO; push=Vector3.ZERO; air_t=0; fall_y=p.y; lock=null; stop=0; inv=0; combat_t=0; unroll(); rig.act={}; rig.stop_up(); rig.add={}; to("move"); hp=hpmax; stam=G.stmax(); rig.set_param("blood",0.0); rig.set_param("dissolve",0.0); velocity=Vector3.ZERO; safe=p; rig.start_fade(.01); rig.reset_springs()
 func crack()->void: rig.set_param("crack",clampf(.18+.055*G.s.deaths,.18,1.0))
 func equip(w:String)->void:
 	G.s.weapon=w
@@ -17,7 +19,7 @@ func equip(w:String)->void:
 		"twin": arm("twin_r","twin_l")
 	var m:Dictionary=Moves.hero()[w]; rig.idle=m.idle; rig.two=m.two; rig.grip_off=-.20 if w=="katana" else -.52; rig.stance={}; stance()
 func stance()->void:
-	var rel:=lock==null and combat_t<=0 and G.s.weapon!="naginata"
+	var rel=lock==null and combat_t<=0 and G.s.weapon!="naginata"
 	if rel and rig.stance.is_empty(): Cast.relaxed(rig); rig.start_fade(.35); rig.idle="Idle"
 	elif not rel and not rig.stance.is_empty(): var m:Dictionary=Moves.hero()[G.s.weapon]; rig.start_fade(.18); rig.stance={}; rig.two=m.two; rig.idle=m.idle
 func tcol()->Color: return Color(.80,.86,.95)
@@ -194,7 +196,7 @@ func try_crit()->bool:
 		if not f is Foe or absf(f.global_position.y-global_position.y)>1.2: continue
 		var d:=flat(f.global_position); var open:bool=f.st=="broken" and d<2.3+f.rad and ang(f.global_position)<1.0; var behind:bool=not f.boss and f.st!="broken" and f.backstab and d<1.35+f.rad and ang(f.global_position)<.7 and f.fwd().dot((global_position-f.global_position).normalized())<-.55 and not f.st in ["atk","rise"]
 		if open or behind:
-			crit_t=f; f.gripped(self,behind); var dir:=(f.global_position-global_position); dir.y=0; dir=dir.normalized(); yaw=atan2(dir.x,dir.z); var a:Dictionary=Moves.hero()[G.s.weapon].crit; begin(a,.08); atk=a; st="crit"; inv=2.0; done.clear(); combat_t=4; Snd.at("crit_in",global_position,-4); return true
+			crit_t=f; f.gripped(self,behind); var dir=(f.global_position-global_position); dir.y=0; dir=dir.normalized(); yaw=atan2(dir.x,dir.z); var a:Dictionary=Moves.hero()[G.s.weapon].crit; begin(a,.08); atk=a; st="crit"; inv=2.0; done.clear(); combat_t=4; Snd.at("crit_in",global_position,-4); return true
 	return false
 func critting(dt:float)->void:
 	mv=Vector3.ZERO; if not is_instance_valid(crit_t): to("move"); return
@@ -222,7 +224,8 @@ func hurt(h:Dictionary)->String:
 			to("guardbreak"); rig.play("Hit_B",PackedVector2Array([Vector2(0,0),Vector2(.25,.35),Vector2(.8,.6),Vector2(1.05,1)]),.05); Snd.at("guardbreak",global_position,2); return "hit"
 		rig.play_up("Block_Hit",PackedVector2Array([Vector2(0,.1),Vector2(.30,.7)]),{"fin":.03}); harm(h.dmg*(.30 if h.gb>0 else .08)); if hp<=0: die("hit")
 		last_hit="block"; return "block"
-	last_hit="hit"; harm(h.dmg); poise-=h.poise; poise_t=2.5; push=h.dir*h.push; Fx.blood(h.pos,h.dir,18); Snd.at("hurt",global_position,1); Snd.at("flesh",global_position,-2); if cam: cam.shake(.4)
+	last_hit="hit"; if h.from is Foe: var bn:String=h.from.cur.get("n","?")+str(h.from.part); stat.by[bn]=stat.by.get(bn,0)+1
+	harm(h.dmg); poise-=h.poise; poise_t=2.5; push=h.dir*h.push; Fx.blood(h.pos,h.dir,18); Snd.at("hurt",global_position,1); Snd.at("flesh",global_position,-2); if cam: cam.shake(.4)
 	rig.set_param("blood",clampf(1.0-hp/hpmax,0,.8)); combat_t=5.0
 	if hp<=0: die("hit"); return "hit"
 	if h.kind in ["heavy","grab"] or poise<=0 and h.poise>35: to("down"); poise=poisemax; inv=1.0; rig.play("Hit_B",PackedVector2Array([Vector2(0,0),Vector2(.30,.35),Vector2(.9,.7),Vector2(1.25,1)]),.05); push=h.dir*h.push*2.2

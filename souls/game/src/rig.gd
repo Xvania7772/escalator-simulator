@@ -25,6 +25,7 @@ var two:=false; var grip_off:=-.20; var grip_l:=.55; var grip_r:=1.0; var spring
 const UP:=["spine","chest","head","upperarm.l","lowerarm.l","wrist.l","hand.l","handslot.l","upperarm.r","lowerarm.r","wrist.r","hand.r","handslot.r"]; static var upm:PackedByteArray
 signal event(n:String)
 func setup(model:String)->Rig:
+	if not ResourceLoader.exists("res://models/%s.glb"%model): model="hero"
 	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); mdl=g; sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
 	for m in meshes_of(g): m.layers=3
 	meta=JSON.parse_string(FileAccess.get_file_as_string("res://models/%s.json"%model)); leg=meta.hipscale; nb=BN.size(); bi.resize(nb); pose.resize(nb); snap.resize(nb); tA.resize(nb); tB.resize(nb); upm.resize(nb)
@@ -39,7 +40,7 @@ func set_param(n:String,v)->void:
 	for w in [weapon_r,weapon_l]:
 		if w: 
 			for m in w.find_children("*","MeshInstance3D",true,false): m.set_instance_shader_parameter(n,v)
-const SPR:={"cloak":[.9,.45,.055,.9],"scarf":[.35,.35,.02,.35],"hair":[1.3,.5,.03,.6],"plate":[3.4,.7,.05,1.6],"cord":[.6,.3,.02,1.2],"mino":[4.5,.75,.05,.5],"sleeve":[1.6,.5,.04,.9],"train":[.8,.6,.05,.9]}
+const SPR:={"cloak":[.9,.45,.055,.9],"scarf":[.85,.35,.02,.14],"hair":[1.3,.5,.03,.6],"plate":[3.4,.7,.05,1.6],"cord":[.6,.3,.02,1.2],"mino":[4.5,.75,.05,.5],"sleeve":[1.6,.5,.04,.9],"train":[.8,.6,.05,.9]}
 func _springs()->void:
 	if meta.chains.is_empty(): return
 	springs=SpringBoneSimulator3D.new(); springs.name="Springs"; sk.add_child(springs); springs.setting_count=meta.chains.size(); var i:=0
@@ -171,3 +172,5 @@ func hit(dir:Vector3,f:=1.0)->void: var l:=global_basis.inverse()*dir; kickv+=Ve
 func bone_pos(b:String)->Vector3: return sk.global_transform*sk.get_bone_global_pose(sk.find_bone(b)).origin
 func reset_springs()->void:
 	if springs: springs.reset()
+func visibility(r:float)->void:
+	for m in meshes(): m.visibility_range_end=r

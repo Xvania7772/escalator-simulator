@@ -68,6 +68,11 @@ func props()->void:
 		if r[1]>0: mi.visibility_range_end=r[1]+c*.7; mi.add_to_group("scatter"); mi.set_meta("end",mi.visibility_range_end)
 		if r[4]!="":
 			mi.visibility_range_end_margin=0; var f:=MultiMeshInstance3D.new(); f.multimesh=multi(mesh(r[4]),L,A,org); f.position=org; f.visibility_range_begin=mi.visibility_range_end; f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(f); f.set_meta("begin",1); mi.set_meta("far",f)
+## Дальность мелочи по уровню графики
+func range_k(k:float)->void:
+	for m in get_tree().get_nodes_in_group("scatter"):
+		var e:float=m.get_meta("end")*k; m.visibility_range_end=e
+		if m.has_meta("far"): m.get_meta("far").visibility_range_begin=e
 func multi(m:Mesh,L:PackedInt32Array,A:PackedFloat32Array,org:Vector3)->MultiMesh:
 	var mm:=MultiMesh.new(); mm.transform_format=MultiMesh.TRANSFORM_3D; mm.use_custom_data=true; mm.mesh=m; mm.instance_count=L.size()
 	for i in L.size():

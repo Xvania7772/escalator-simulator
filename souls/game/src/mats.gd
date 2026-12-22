@@ -14,15 +14,15 @@ static func ch(t:String,tint:Color,p:={})->ShaderMaterial:
 	var d:={"alb":tex(t+"_diff"),"nrm":tex(t+"_nor"),"arm":tex(t+"_arm"),"tint":tint}; d.merge(p,true); return sm("char",d)
 # ткань, металл, солома: [текстура, цвет, параметры]
 const CH:={
-	"hakama":["rough_linen",Color(.115,.125,.165),{"scale":2.0,"dirt":.75,"nstr":1.4,"sheen":.10}],
-	"kimono":["rough_linen",Color(.19,.19,.215),{"scale":2.0,"dirt":.6,"nstr":1.4}],
-	"collar":["rough_linen",Color(.30,.28,.25),{"scale":2.2,"dirt":.7}],
-	"sleeve_in":["rough_linen",Color(.13,.12,.125),{"scale":3.0,"dirt":.5}],
+	"hakama":["rough_linen",Color(.115,.125,.165),{"spec":.12,"scale":2.0,"dirt":.75,"nstr":1.4,"sheen":.10}],
+	"kimono":["rough_linen",Color(.19,.19,.215),{"spec":.12,"scale":2.0,"dirt":.6,"nstr":1.4}],
+	"collar":["rough_linen",Color(.30,.28,.25),{"spec":.12,"scale":2.2,"dirt":.7}],
+	"sleeve_in":["rough_linen",Color(.13,.12,.125),{"spec":.12,"scale":3.0,"dirt":.5}],
 	"wrap":["hessian_230",Color(.40,.34,.27),{"scale":2.4,"dirt":.8}],
 	"glove":["brown_leather",Color(.19,.155,.135),{"scale":2.0,"dirt":.5,"rough":.8,"nstr":.9}],
-	"cord":["rough_linen",Color(.34,.034,.028),{"scale":3.0,"dirt":.45,"vary":.35,"back":.1}],
-	"scarf":["rough_linen",Color(.56,.030,.022),{"scale":1.7,"dirt":.35,"keep":.2,"back":.45,"nstr":1.2}],
-	"cloak":["hessian_230",Color(.185,.170,.165),{"scale":1.5,"dirt":.85,"back":.10,"nstr":1.5}],
+	"cord":["rough_linen",Color(.34,.034,.028),{"spec":.12,"scale":3.0,"dirt":.45,"vary":.35,"back":.1}],
+	"scarf":["rough_linen",Color(.46,.018,.014),{"spec":.12,"scale":1.7,"dirt":.35,"keep":.2,"back":.10,"nstr":1.2}],
+	"cloak":["hessian_230",Color(.185,.170,.165),{"spec":.12,"scale":1.5,"dirt":.85,"back":.10,"nstr":1.5}],
 	"straw":["reed_roof_04",Color(.36,.27,.165),{"scale":1.0,"dirt":.8,"keep":.5,"back":.25,"vary":.45,"nstr":1.6}],
 	"strawdark":["reed_roof_04",Color(.27,.20,.13),{"dirt":.5}],
 	"bamboo":["reed_roof_04",Color(.46,.36,.21),{"dirt":.4}],
@@ -86,7 +86,7 @@ static func get_mat(n:String)->Material:
 	elif n.begins_with("blade"): m=sm("blade",{"blade":{},"blade_rust":{"rust":.95,"steel":Color(.36,.33,.31),"rough":.5,"hamon":.3},"blade_old":{"rust":.45,"steel":Color(.45,.45,.46),"rough":.36},"blade_wet":{"steel":Color(.60,.68,.72),"rough":.14,"rust":.15},"blade_b":{"steel":Color(.30,.30,.32),"rough":.34,"rust":.2}}.get(n,{}))
 	elif n.begins_with("mask_"): m=sm("mask",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"crack":tex(n+"_crack")})
 	elif n=="mask": return get_mat("mask_hero")
-	elif n=="hair": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.022,.018,.018); s.roughness=.5; s.metallic_specular=.45; s.anisotropy_enabled=true; s.anisotropy=.7; s.cull_mode=BaseMaterial3D.CULL_DISABLED; m=s
+	elif n=="hair": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.014,.012,.013); s.roughness=.72; s.metallic_specular=.16; s.cull_mode=BaseMaterial3D.CULL_DISABLED; m=s
 	elif n=="saya": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.020,.014,.016); s.roughness=.20; s.clearcoat_enabled=true; s.clearcoat=.6; m=s
 	elif n=="dark": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.006,.005,.006); s.roughness=1; s.metallic_specular=0; m=s
 	elif n=="ember": m=glow(Color(1,.36,.08),6.0)
