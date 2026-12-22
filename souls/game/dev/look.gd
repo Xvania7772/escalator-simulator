@@ -1,0 +1,20 @@
+extends Node3D
+## Снимки мира: at="x,y,h;tx,ty,th;fov|..." (h над землёй) names=a,b out=папка hero=x,y,yaw,clip,ph
+func _ready()->void:
+	var a:Dictionary=G.args; var t0:=Time.get_ticks_msec(); var w:=World.new(); add_child(w); w.build(); print("мир ",Time.get_ticks_msec()-t0," мс"); var air:=Air.new(); add_child(air); air.setup(w); if a.has("q"): air.quality(int(a.q))
+	for k in ["ssr_enabled","ssil_enabled","ssao_enabled","volumetric_fog_enabled","glow_enabled"]:
+		if a.has("no_"+k): air.e.set(k,false)
+	if a.has("noshadow"): air.moon.shadow_enabled=false
+	var c:=Camera3D.new(); add_child(c); c.current=true; c.far=900; c.near=.08; var names:Array=a.get("names","shot").split(","); var k:=0; var r:Rig
+	if a.has("hero"):
+		var h:Array=a.hero.split(","); r=Rig.new(); add_child(r); r.setup(a.get("char","hero")); Cast.arm_rig(r,"hero",a.get("weapon","katana")); var x:=float(h[0]); var y:=float(h[1]); r.position=Vector3(x,w.h(x,-y)+.03,-y); r.rotation_degrees.y=float(h[2]); r.reset_springs(); r.play(h[3],PackedVector2Array(),.001,{"hold":true,"to":float(h[4])}); RenderingServer.global_shader_parameter_set("hero_pos",r.position)
+		if a.has("rim"): Cast.hero_lights(r)
+	for v in a.at.split("|"):
+		var s:Array=v.split(";"); var p:Array=s[0].split(","); var q:Array=s[1].split(","); c.fov=float(s[2]) if s.size()>2 else 50.0; var P:=Vector3(float(p[0]),0,-float(p[1])); P.y=w.h(P.x,P.z)+float(p[2]); var Q:=Vector3(float(q[0]),0,-float(q[1])); Q.y=w.h(Q.x,Q.z)+float(q[2]); c.look_at_from_position(P,Q)
+		air.apply(-P.z if not a.has("y") else float(a.y),P,true); w.lt=0; var tf:=Time.get_ticks_msec(); await get_tree().create_timer(.05).timeout
+		for i in int(a.get("frames","10")):
+			if r: r.tick(1.0/30)
+			await get_tree().process_frame; print("f",i," ",Time.get_ticks_msec()-tf)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png"%[a.get("out","/tmp/claude-0"),names[k]]); print("кадр ",(Time.get_ticks_msec()-tf)/int(a.get("frames","10"))," мс"); print("SHOT ",names[k]," ",RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)," тр ",RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)," выз ",Time.get_ticks_msec()-t0); k+=1
+	get_tree().quit()

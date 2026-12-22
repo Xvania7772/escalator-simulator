@@ -43,6 +43,42 @@ const CH:={
 	"feather":["rough_linen",Color(.60,.58,.55),{"scale":3.0,"dirt":.5}],
 	"paper":["rough_linen",Color(1.0,.96,.88),{"scale":.6,"dirt":.35,"gain":1.6,"keep":.1,"back":.35,"flex":1.0}],
 }
+# мир: [шейдер, текстура, цвет, параметры]
+const EN:={
+	"stone":["prop_tri","rock_face_03",Color(.50,.50,.52),{"scale":.62,"keep":.35,"moss":.62,"edge":Color(.42,.42,.42),"edge_amt":.35,"nstr":.9}],
+	"stone_g":["prop_tri","rock_face_03",Color(.40,.41,.44),{"scale":.8,"keep":.3,"moss":.42,"edge":Color(.42,.42,.42),"edge_amt":.4,"nstr":.7}],
+	"stone_d":["prop_tri","rock_face_03",Color(.10,.10,.11),{"scale":.8,"keep":.3}],
+	"stair":["prop_tri","rock_pitted_mossy",Color(.47,.47,.50),{"scale":.42,"keep":.25,"moss":.30,"vary":.32,"edge":Color(.36,.36,.36),"edge_amt":.25,"nstr":1.1,"damp":1.0,"rough":.92}],
+	"plaster":["prop","clay_plaster",Color(.62,.58,.52),{"scale":1.0,"keep":.4,"gain":1.3,"dirt":.9,"worn":Color(.20,.155,.11),"worn_amt":.62}],
+	"plaster_l":["prop","clay_plaster",Color(.72,.70,.66),{"scale":1.0,"keep":.3,"gain":1.3,"dirt":.8}],
+	"clay":["prop","clay_plaster",Color(.42,.33,.235),{"scale":1.0,"gain":1.25,"dirt":.9,"worn":Color(.12,.085,.055),"worn_amt":.70}],
+	"torii_red":["prop","weathered_peeling_timber",Color(.50,.050,.030),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
+	"torii_black":["prop","weathered_planks",Color(.075,.072,.078),{"scale":1.0,"keep":.2,"rough":.8,"moss":.25,"edge":Color(.18,.16,.15),"edge_amt":.5}],
+	"plaque":["prop","weathered_planks",Color(.13,.085,.05),{"scale":2.0}],
+	"wood_dark":["prop","weathered_planks",Color(.145,.115,.095),{"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
+	"wood_old":["prop","weathered_planks",Color(.30,.255,.215),{"scale":1.0,"keep":.35,"edge":Color(.36,.33,.29),"edge_amt":.35,"dirt":.7,"moss":.10,"vary":.3}],
+	"wood_floor":["prop","japanese_wooden_wall",Color(.23,.17,.125),{"scale":.7,"keep":.5,"vary":.25,"dirt":.6,"rough":.85}],
+	"wood_wet":["prop","weathered_planks",Color(.17,.145,.125),{"scale":1.0,"keep":.35,"edge":Color(.26,.24,.22),"edge_amt":.4,"dirt":.6,"moss":.22,"vary":.35,"damp":1.2,"rough":.8}],
+	"tile":["prop","grey_roof_tiles_02",Color(.145,.152,.168),{"scale":.6,"keep":.2,"rough":.72,"moss":.34,"edge":Color(.30,.30,.31),"edge_amt":.35,"dirt":.5}],
+	"thatch":["prop","thatch_roof_angled",Color(.30,.245,.18),{"scale":1.0,"keep":.45,"moss":.50,"dirt":.7,"nstr":1.8}],
+	"bark":["prop","japanese_cedar_bark",Color(.36,.29,.245),{"scale":1.0,"keep":.6,"moss":.0,"nstr":1.7,"dirt":.5,"vary":.25}],
+	"bark_m":["prop","pine_bark",Color(.22,.19,.175),{"scale":1.4,"keep":.35,"moss":.25,"nstr":1.4}],
+	"bamboo_g":["prop","weathered_planks",Color(.155,.20,.085),{"scale":2.0,"keep":.0,"rough":.42,"nstr":.25,"vary":.45,"flex":1.0,"dirt":.4}],
+	"bamboo_d":["prop","weathered_planks",Color(.33,.28,.19),{"scale":2.0,"keep":.2,"rough":.75,"nstr":.4,"vary":.3}],
+	"iron_w":["prop","rusty_metal_02",Color(.17,.14,.13),{"scale":2.0,"metal":.7,"rough":.85,"edge":Color(.38,.35,.33),"edge_amt":.6}],
+	"bronze":["prop","rusty_metal_02",Color(.155,.185,.155),{"scale":.9,"keep":.35,"metal":.75,"rough":.70,"edge":Color(.50,.38,.20),"edge_amt":.75,"dirt":.7,"worn":Color(.10,.20,.165),"worn_amt":.42}],
+	"coal":["prop","pine_bark",Color(.035,.03,.03),{"scale":2.0}],
+	"ash":["prop","clay_plaster",Color(.40,.39,.38),{"scale":2.0}],
+	"wax":["prop","clay_plaster",Color(.75,.66,.50),{"scale":3.0,"keep":.1,"gain":1.3,"rough":.6,"back":.35,"nstr":.2}],
+	"rope":["prop","reed_roof_04",Color(.44,.34,.23),{"scale":1.0,"dirt":.5,"moss":.15}],
+	"paper":["prop","rough_linen",Color(.80,.77,.70),{"scale":.6,"dirt":.3,"gain":1.5,"keep":.1,"back":.35,"flex":1.0}],
+	"shoji":["prop","rough_linen",Color(.62,.57,.48),{"scale":.8,"dirt":.8,"gain":1.5,"keep":.1,"back":.25,"worn":Color(.24,.19,.13),"worn_amt":.5}],
+	"banner":["prop","hessian_230",Color(.30,.032,.026),{"scale":1.2,"keep":.1,"gain":1.8,"dirt":.8,"flex":1.6,"back":.3,"nstr":1.3}],
+	"bib":["prop","rough_linen",Color(.44,.035,.028),{"scale":2.0,"keep":.1,"gain":1.7,"dirt":.8,"flex":.6,"back":.15}],
+	"net":["prop","hessian_230",Color(.26,.23,.18),{"scale":1.0,"flex":1.0}],
+}
+const LF:={"lf_maple":["maple",Color(1.05,.50,.42),Color(1.10,.80,.40),Color(.55,.06,.03),{"flex":1.0}],"lf_cedar":["cedar",Color(.60,.66,.56),Color(.44,.54,.50),Color(.05,.08,.03),{"flex":.7,"snowy":.8}],"lf_pine_snow":["pine_snow",Color(.72,.76,.86),Color(.55,.62,.72),Color(.06,.08,.08),{"flex":.6}],"lf_bamboo":["bambooleaf",Color(.80,.90,.55),Color(.95,.85,.50),Color(.16,.22,.05),{"flex":1.2}]}
+const GR:={"grass":[Color(.030,.045,.016),Color(.17,.19,.07),.35,1.0],"grass_dry":[Color(.075,.060,.030),Color(.36,.29,.17),.35,1.1],"plume":[Color(.45,.40,.33),Color(.62,.56,.48),.5,1.2],"higan":[Color(.55,.010,.012),Color(.72,.025,.02),.45,1.0],"stem":[Color(.08,.12,.04),Color(.12,.16,.06),.2,1.0],"cattail":[Color(.10,.055,.03),Color(.13,.07,.04),.0,1.0],"leaf":[Color(.42,.020,.010),Color(.58,.10,.015),.35,0.0]}
 static func get_mat(n:String)->Material:
 	if cache.has(n): return cache[n]
 	var m:Material=null
@@ -54,6 +90,17 @@ static func get_mat(n:String)->Material:
 	elif n=="saya": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.020,.014,.016); s.roughness=.20; s.clearcoat_enabled=true; s.clearcoat=.6; m=s
 	elif n=="dark": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.006,.005,.006); s.roughness=1; s.metallic_specular=0; m=s
 	elif n=="ember": m=glow(Color(1,.36,.08),6.0)
+	elif EN.has(n):
+		var c:Array=EN[n]; var d:={"alb":tex(c[1]+"_diff"),"nrm":tex(c[1]+"_nor"),"arm":tex(c[1]+"_arm"),"tint":c[2]}; d.merge(c[3],true); m=sm(c[0],d)
+	elif LF.has(n): var c:Array=LF[n]; var d:={"alb":tex(c[0]+"_diff"),"nrm":tex(c[0]+"_nor"),"tint":c[1],"tint2":c[2],"back":c[3]}; d.merge(c[4],true); m=sm("leaf",d)
+	elif GR.has(n): var c:Array=GR[n]; m=sm("grass",{"col":c[0],"tip":c[1],"back":c[2],"flex":c[3]})
+	elif n in ["glow","lamp_paper","shoji_lit"]: m=sm("paper_glow",{"col":Color(1,.46,.15) if n!="lamp_paper" else Color(1,.38,.12),"e":{"glow":5.0,"lamp_paper":3.4,"shoji_lit":.55}[n],"ribs":1.0 if n=="lamp_paper" else 0.0})
+	elif n=="flame": m=glow(Color(1,.55,.18),9.0)
+	elif n=="coal_hot": m=sm("coal",{})
+	elif n=="ink": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.02,.018,.02); s.roughness=.8; m=s
+	elif n.begins_with("m_") and tex(n+"_diff"):
+		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.62,.66,.46),"back":.30,"flex":.55})
+		else: m=sm("prop",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"arm":tex(n+"_arm"),"tint":Color(.44,.44,.45),"keep":.8,"moss":.35 if "rock" in n else .1,"vary":.2,"damp":1.0})
 	if m==null: push_warning("нет материала "+n); m=StandardMaterial3D.new()
 	cache[n]=m; return m
 static func glow(c:Color,e:float)->StandardMaterial3D:
@@ -62,3 +109,6 @@ static func dress(n:Node)->void:
 	for mi:MeshInstance3D in n.find_children("*","MeshInstance3D",true,false):
 		for i in mi.mesh.get_surface_count():
 			var q:=mi.mesh.surface_get_material(i); mi.set_surface_override_material(i,get_mat(q.resource_name if q else "?"))
+static func dress_mesh(m:Mesh)->Mesh:
+	for i in m.get_surface_count(): var q:=m.surface_get_material(i); m.surface_set_material(i,get_mat(q.resource_name if q and q.resource_name!="" else "stone"))
+	return m

@@ -1,0 +1,8 @@
+shader_type spatial;
+render_mode cull_disabled,diffuse_burley,specular_disabled;
+#include "res://shaders/lib.gdshaderinc"
+uniform sampler2D alb:source_color,filter_linear_mipmap_anisotropic; uniform sampler2D nrm:hint_normal,filter_linear_mipmap_anisotropic; uniform vec3 tint:source_color=vec3(1.0); uniform vec3 tint2:source_color=vec3(1.0); uniform vec3 back:source_color=vec3(.3); uniform float flex=1.0; uniform float cut=.42; uniform float snowy=0.0;
+varying vec3 wp; varying float seed; varying float up;
+void vertex(){ wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; vec3 b=MODEL_MATRIX[3].xyz; seed=fract(INSTANCE_CUSTOM.x*5.3+COLOR.a); float t=TIME*(1.0+wind.w*.8); float g=.5+.5*sin(TIME*.55+b.x*.07+b.z*.05); vec3 o=vec3(wind.x,0.0,wind.y)*wind.z*(sin(t*1.1+b.x*.4+wp.y*.35)*.5+.35*g)*clamp(VERTEX.y*.08,0.0,.8); o+=vec3(wind.x,.5,wind.y)*wind.z*COLOR.b*(sin(t*2.6+COLOR.a*19.0+wp.x*1.3)*.16+sin(t*6.1+COLOR.a*41.0+wp.z*2.0)*.05); VERTEX+=(inverse(MODEL_MATRIX)*vec4(o*flex,0.0)).xyz; up=NORMAL.y; }
+void fragment(){ vec4 c=texture(alb,UV); float sz=max(fwidth(UV.x),fwidth(UV.y))*1024.0; float al=c.a*(1.0+clamp(log2(max(sz,1.0)),0.0,4.0)*.22); if(al<cut) discard; vec3 a=c.rgb*mix(tint,tint2,smoothstep(.25,.85,seed+.35*(vn(wp.xz*.9)-.5))); a*=.70+.5*vn(wp.xz*1.7+wp.y); float ao=COLOR.r; float sl=snowat(wp.y,vn(wp.xz*.4))*snowy; a=mix(a,vec3(.72,.77,.86),sl*smoothstep(.35,.75,c.a*.4+up*.5+.2*vn(wp.xz*8.0)));
+	ALBEDO=a*mix(.30,1.0,ao)*(1.0-.35*wetness); ROUGHNESS=mix(.95,.6,wetness); NORMAL=normalize(FRONT_FACING?NORMAL:-NORMAL); NORMAL=normalize(mix(NORMAL,(VIEW_MATRIX*vec4(0.0,1.0,0.0,0.0)).xyz,.25)); BACKLIGHT=back*c.rgb*2.0*ao; AO=ao; AO_LIGHT_AFFECT=.35; }

@@ -1,0 +1,5 @@
+shader_type fog;
+// Туман стелется по рельефу: плотность падает с высотой над землёй
+uniform sampler2D hmap:filter_linear,repeat_disable; uniform vec4 rect; uniform float amt=.12; uniform float tall=1.6; uniform vec3 col:source_color=vec3(.6,.74,.95); uniform float water=-99.0; uniform vec3 hole; uniform float hole_r=0.0;
+float h(vec3 p){return fract(sin(dot(p,vec3(12.98,78.23,37.7)))*43758.5);} float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+void fog(){ vec3 p=WORLD_POSITION; float g=max(textureLod(hmap,(p.xz-rect.xy)*rect.zw,0.0).r,water); float y=p.y-g; float v=n3(p*vec3(.16,.45,.16)+vec3(TIME*.05,0.0,TIME*.03))*.62+n3(p*vec3(.5,.9,.5)+vec3(-TIME*.07,0.0,0.0))*.38; float a=smoothstep(.36,.72,v)*exp(-max(y,0.0)/tall)*smoothstep(-1.5,0.0,y); vec3 e=smoothstep(vec3(0.0),vec3(.15),UVW)*smoothstep(vec3(1.0),vec3(.85),UVW); DENSITY=amt*a*e.x*e.y*e.z*mix(1.0,smoothstep(hole_r*.6,hole_r,distance(p.xz,hole.xz)),step(.01,hole_r)); ALBEDO=col; }

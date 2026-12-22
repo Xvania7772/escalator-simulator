@@ -1,0 +1,7 @@
+shader_type spatial;
+render_mode cull_disabled,diffuse_burley,specular_disabled;
+#include "res://shaders/lib.gdshaderinc"
+uniform vec3 col:source_color=vec3(.1,.13,.05); uniform vec3 tip:source_color=vec3(.3,.3,.15); uniform float back=.35; uniform float flex=1.0; uniform float glow=0.0; uniform sampler2D alb:source_color,filter_linear_mipmap_anisotropic; uniform float use_tex=0.0; uniform vec3 tint:source_color=vec3(1.0);
+varying vec3 wp; varying float seed;
+void vertex(){ vec3 b=MODEL_MATRIX[3].xyz; wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; seed=INSTANCE_CUSTOM.x; float t=TIME*(1.1+wind.w); float w=COLOR.b*COLOR.b*flex; float g=.6+.4*sin(TIME*.7+b.x*.12+b.z*.09); vec3 o=vec3(wind.x,0.0,wind.y)*wind.z*g*(.22+.13*sin(t*1.9+b.x*.8+b.z*.6)+.05*sin(t*5.0+COLOR.a*20.0)); vec2 d=wp.xz-hero_pos.xz; float l=length(d); o.xz+=d/max(l,.05)*.38*smoothstep(.95,.1,l)*step(abs(wp.y-hero_pos.y),1.4); o.y-=length(o.xz)*.35; VERTEX+=(inverse(MODEL_MATRIX)*vec4(o*w,0.0)).xyz; }
+void fragment(){ vec3 a; float ao=COLOR.r; if(use_tex>.5){ a=texture(alb,UV).rgb*tint*1.4; } else a=mix(col,tip,clamp(UV.y*UV.y*.9+.35*(COLOR.a-.5),0.0,1.0)); a*=.55+.6*fract(COLOR.a*7.1+seed*3.7)+.25*vn(wp.xz*.35); float sl=snowat(wp.y,vn(wp.xz)); a=mix(a,vec3(.7,.75,.84),sl*.5*UV.y); ALBEDO=a*mix(.25,1.0,ao)*(1.0-.3*wetness); ROUGHNESS=.95; NORMAL=normalize(mix(FRONT_FACING?NORMAL:-NORMAL,(VIEW_MATRIX*vec4(0.0,1.0,0.0,0.0)).xyz,.6)); BACKLIGHT=a*back*2.0; AO=ao; AO_LIGHT_AFFECT=.5; EMISSION=a*glow; }

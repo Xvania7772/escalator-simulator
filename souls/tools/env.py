@@ -138,10 +138,10 @@ def soft(o,cen,k=.75):
 def cedar(name,seed,h,r,z0,snow=False,dens=1.,Lb=3.2):
     o=O(name); ax=trunk(o,h,r,seed=seed); z=z0; k=0; m='lf_pine_snow' if snow else 'lf_cedar'
     while z<h-.4:
-        q=(z-z0)/(h-z0); L=Lb*(1-q)**.75+.5; a=k*2.4+rng.random()*.6; c,rr=ax(z); d=A(math.cos(a),math.sin(a),.12-.35*(1-q)); o.tube([c,c+d*L*.45,c+d*L*.8-A(0,0,.08*L)],lambda t:.035*(1-.8*t)*(1-.5*q),'bark',5,us=1)
-        for t in(.38,.70): 
-            for sg in(-1,1): e=A(math.cos(a+sg*.6),math.sin(a+sg*.6),-.12); card(o,c+d*L*t,e,A(0,0,1)+.3*rng.normal(size=3),L*.62,L*.60,m,rng.integers(4),.20)
-        card(o,c+d*L*.35,d,A(0,0,1),L*.85,L*.62,m,rng.integers(4),.22); z+=(.62-.25*q)/dens; k+=1
+        q=(z-z0)/(h-z0); L=Lb*(1-q)**.75+.5; a=k*2.4+rng.random()*.6; c,rr=ax(z); L*=rng.uniform(.75,1.12); d=A(math.cos(a),math.sin(a),.10-.45*(1-q)); o.tube([c,c+d*L*.45,c+d*L*.8-A(0,0,.08*L)],lambda t:.035*(1-.8*t)*(1-.5*q),'bark',5,us=1)
+        for t in(.30,.62): 
+            for sg in(-1,1): e=A(math.cos(a+sg*.75),math.sin(a+sg*.75),-.22); card(o,c+d*L*t,e,A(0,0,1)+.3*rng.normal(size=3),L*.62,L*.60,m,rng.integers(4),.20)
+        card(o,c+d*L*.35,d,A(0,0,1),L*.85,L*.62,m,rng.integers(4),.22); z+=(.40-.18*q)/dens; k+=1
     c,_=ax(h-.6); 
     for a in(0,1.6): card(o,c,A(0.05,0,1),A(math.cos(a),math.sin(a),0),1.5,1.1,m,rng.integers(4),0)
     soft(o,A(0,0,(h+z0)*.45)); o.ccyl(0,0,r*1.45,4)
@@ -440,7 +440,7 @@ def build(only=None):
       cedars=lambda:[cedar_near('cedar_n%d'%i,i) for i in range(3)]+[cedar('cedar_f%d'%i,i+5,13+3*i,.24,1.6+i,Lb=2.6) for i in range(2)]+[cedar('pine_s%d'%i,i+8,8+4*i,.20,1.2,True,Lb=2.3) for i in range(2)],maples=lambda:[maple('maple0',1),maple('maple1',5,1.35),maple('maple2',11,.8),maple('maple3',17,1.7)],bamboo=lambda:[bamboo('bamboo%d'%i,i+1,(9,6,12)[i],(1.3,.8,1.8)[i]) for i in range(3)],dead=deadtree,
       house0=lambda:house('house0',6.4,4.8,1,hole=(1.6,-1.,.9),ruin=1),house1=lambda:house('house1',8.0,4.8,2,ruin=1),house2=lambda:house('house2',4.8,4.8,3,door=0),smithy=lambda:house('smithy',6.4,4.8,4,front_open=1.5,smithy=True),boards=boards,walls=walls,paving=paving,gate=lambda:gate('gate'),tgate=lambda:gate('tgate',4.6,3.8,False),sidegate=sidegate,temple=temple,belltower=belltower,props=props)
     from kit import GLB; import time
-    names=only or list(fs); jp=G+'/models/kit.json'; js=json.load(open(jp)) if os.path.exists(jp) else {}
+    names=only or list(fs); jp=G+'/../tools/out/kit.json'; js=json.load(open(jp)) if os.path.exists(jp) else {}
     for f in names:
         t=time.time(); reset(); KIT.clear(); global rng; rng=np.random.default_rng(abs(hash(f))%1000 if 0 else sum(map(ord,f))); fs[f]()
         for n,o in KIT.items():
@@ -448,10 +448,10 @@ def build(only=None):
             big=n in('hall','belltower','gate','tgate') or n.startswith(('house','smithy')); 
             if solid: bake_ao(solid,rays=12 if big else 16,dist=1.1 if big else .5)
             for p in lf: c=p.P.mean(0); p.C[:,0]=np.clip(.45+.55*(np.linalg.norm(p.P[:,:2],axis=1)/2.2),0,1); p.C[:,1]=0
-            g=GLB(); g.mesh(n,o.p); g.save(f'{G}/models/kit/{n}.glb'); V=np.concatenate([p.P for p in o.p]); js[n]=dict(col=o.c,tris=tris(o.p),lo=V.min(0).round(3).tolist(),hi=V.max(0).round(3).tolist(),mats=sorted({p.mat for p in o.p}))
+            g=GLB(); g.mesh(n,o.p); g.save(f'{G}/../tools/out/kit/{n}.glb'); V=np.concatenate([p.P for p in o.p]); js[n]=dict(col=o.c,tris=tris(o.p),lo=V.min(0).round(3).tolist(),hi=V.max(0).round(3).tolist(),mats=sorted({p.mat for p in o.p}))
             print(n,js[n]['tris'],js[n]['mats'],flush=True)
         print(f,'%.1fs'%(time.time()-t),flush=True)
         import fcntl
         with open(jp+'.lock','w') as lk:
             fcntl.flock(lk,fcntl.LOCK_EX); old=json.load(open(jp)) if os.path.exists(jp) else {}; old.update({n:js[n] for n in KIT}); json.dump(old,open(jp,'w'))
-if __name__=='__main__': os.makedirs(G+'/models/kit',exist_ok=True); build(sys.argv[1].split(',') if len(sys.argv)>1 else None)
+if __name__=='__main__': os.makedirs(G+'/../tools/out/kit',exist_ok=True); build(sys.argv[1].split(',') if len(sys.argv)>1 else None)
