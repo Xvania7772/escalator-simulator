@@ -41,7 +41,7 @@ func apply_binds()->void:
 		for c in binds[k]:
 			var e:=ev(c)
 			if e: e.device=-1; InputMap.action_add_event(k,e)
-const KN:={"Space":"Пробел","Shift":"Шифт","Ctrl":"Контрол","Alt":"Альт","Escape":"Выход","Tab":"Табуляция","Enter":"Ввод","Up":"Стрелка вверх","Down":"Стрелка вниз","Left":"Стрелка влево","Right":"Стрелка вправо","CapsLock":"Капс","BackSpace":"Стереть"}
+const KN:={"Space":"Пробел","Escape":"Esc","Up":"Стрелка вверх","Down":"Стрелка вниз","Left":"Стрелка влево","Right":"Стрелка вправо","CapsLock":"Caps Lock"}
 static func bname(c:String)->String:
 	if c=="": return "—"
 	match c[0]:

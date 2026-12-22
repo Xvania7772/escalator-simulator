@@ -66,7 +66,7 @@ func _process(dt:float)->void:
 		if bd_t<=0: bd=0
 	else: bossa=move_toward(bossa,0,dt*.7)
 	bossn.modulate.a=bossa if hudon else 0.0
-	hint_t-=dt; hintn.modulate.a=move_toward(hintn.modulate.a,1.0 if hint_t>0 and hudon else 0.0,dt*3)
+	zonen.visible=modal.is_empty(); hint_t-=dt; hintn.modulate.a=move_toward(hintn.modulate.a,1.0 if hint_t>0 and hudon and modal.is_empty() else 0.0,dt*3)
 	promptn.modulate.a=move_toward(promptn.modulate.a,1.0 if promptl.text!="" and hudon and modal.is_empty() else 0.0,dt*6)
 	if sub_t>0 and not sayi: sub_t-=dt; subn.modulate.a=move_toward(subn.modulate.a,1.0 if sub_t>0 else 0.0,dt*3)
 	elif not sayi: subn.modulate.a=move_toward(subn.modulate.a,0.0,dt*3)
@@ -119,14 +119,17 @@ func busy()->bool: return not modal.is_empty() or sayi
 func loop_focus(c:Control)->void: # с последней строки вниз — на первую, и наоборот
 	var L:=c.find_children("*","Control",true,false).filter(func(q): return (q is Button or q is HSlider) and q.focus_mode==Control.FOCUS_ALL)
 	if L.size()>1: L[-1].focus_neighbor_bottom=L[-1].get_path_to(L[0]); L[0].focus_neighbor_top=L[0].get_path_to(L[-1])
+func trap(c:Control,on:bool)->void: # нижнее окно не ловит ни стрелки, ни мышь
+	c.focus_behavior_recursive=Control.FOCUS_BEHAVIOR_DISABLED if on else Control.FOCUS_BEHAVIOR_INHERITED; c.mouse_behavior_recursive=Control.MOUSE_BEHAVIOR_DISABLED if on else Control.MOUSE_BEHAVIOR_INHERITED; tw().tween_property(c,"modulate:a",0.0 if on else 1.0,.15)
 func open(c:Control,focus:Control=null,pause_:=false)->void:
+	if modal.size(): trap(modal[-1],true)
 	root.add_child(c); full(c); modal.append(c); loop_focus(c); G.frozen=true; Input.mouse_mode=Input.MOUSE_MODE_VISIBLE; if pause_: get_tree().paused=true
 	c.set_meta("pause",pause_); c.modulate.a=0; tw().tween_property(c,"modulate:a",1.0,.18); if focus: focus.grab_focus.call_deferred()
 func close()->void:
 	if modal.is_empty(): return
 	var c:Control=modal.pop_back(); if c.has_meta("done"): (c.get_meta("done") as Callable).call()
 	if c.get_meta("pause"): get_tree().paused=false
-	c.queue_free()
+	c.queue_free(); if modal.size(): trap(modal[-1],false)
 	if modal.is_empty(): 
 		await get_tree().process_frame; if not modal.is_empty(): return
 		G.frozen=false; if Game.me.mode=="play" and DisplayServer.get_name()!="headless": Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
@@ -173,7 +176,7 @@ func pause()->void:
 	open(c,b,true)
 # настройки
 func settings()->void:
-	remember(); var c:=Control.new(); shade(c,.84); var t:=label("Настройки",56); c.add_child(t); place(t,.5,.09,900,80); var L:=column(c,0,0,980,800,6); place(L,.5,.55,980,800); var fst:Control
+	remember(); var c:=Control.new(); shade(c,.84); var t:=label("Настройки",56); c.add_child(t); place(t,.5,.09,900,80); var L:=column(c,0,0,980,800,-7); place(L,.5,.535,980,800); var fst:Control
 	for q in [["Громкость","vol",0.0,1.0],["Музыка","mus",0.0,1.0],["Звуки","sfx",0.0,1.0],["Чувствительность мыши","sens",.2,3.0],["Чувствительность стика","pads",.3,2.5],["Дрожание камеры","shake",0.0,1.5],["Яркость","bright",.6,1.6]]:
 		var h:=row(L,q[0]); var s:=HSlider.new(); s.min_value=q[2]; s.max_value=q[3]; s.step=.05; s.value=G.cfg[q[1]]; s.custom_minimum_size=Vector2(420,38); s.size_flags_vertical=Control.SIZE_SHRINK_CENTER; h.add_child(s); var l:=h.get_child(0) as Label; s.focus_entered.connect(func(): l.add_theme_color_override("font_color",Color(1,.75,.55))); s.focus_exited.connect(func(): l.add_theme_color_override("font_color",PAP)); s.mouse_entered.connect(s.grab_focus); s.value_changed.connect(func(v): G.cfg[q[1]]=v; G.apply_audio(); if Game.me.air: Game.me.air.bright=G.cfg.bright; Game.me.air.cur.h=0; G.save_cfg()); if fst==null: fst=s
 	for q in [["Графика","gfx",["Быстрая","Сбалансированная","Красивая"],[0,1,2],func(): Game.me.gfx()],["Во весь экран","full",["Нет","Да"],[false,true],func(): G.apply_cfg()],["Вертикальная синхронизация","vsync",["Нет","Да"],[false,true],func(): G.apply_cfg()],["Переворот по вертикали","inv",["Нет","Да"],[false,true],func(): pass],["Подсказки","hints",["Нет","Да"],[false,true],func(): pass]]: opt(L,q)
@@ -187,7 +190,7 @@ func keys_reset()->void:
 	for k in G.ACT: G.binds[k]=[G.ACT[k][1],G.ACT[k][2]]
 	G.apply_binds(); G.save_cfg(); keys_fill()
 func keys()->void:
-	remember(); var c:=Control.new(); shade(c,.88); var t:=label("Управление",56); c.add_child(t); place(t,.5,.08,900,80); var h:=label("Выбери действие и нажми новую клавишу или кнопку геймпада. Выход — отменить.",22,DIMC); c.add_child(h); place(h,.5,.135,1200,40); var sc:=ScrollContainer.new(); c.add_child(sc); place(sc,.5,.53,1240,780); sc.follow_focus=true; sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; keyL=VBoxContainer.new(); keyL.custom_minimum_size=Vector2(1210,0); sc.add_child(keyL); var d:=HBoxContainer.new(); c.add_child(d); place(d,.5,.945,900,60); d.alignment=BoxContainer.ALIGNMENT_CENTER; d.add_theme_constant_override("separation",50); d.add_child(btn("Вернуть как было",keys_reset)); var b:=btn("Назад",func(): close()); d.add_child(b); open(c,b,get_tree().paused); keys_fill()
+	remember(); var c:=Control.new(); shade(c,.88); var t:=label("Управление",56); c.add_child(t); place(t,.5,.08,900,80); var h:=label("Выбери действие и нажми новую клавишу или кнопку геймпада. Esc — отменить.",22,DIMC); c.add_child(h); place(h,.5,.135,1200,40); var sc:=ScrollContainer.new(); c.add_child(sc); place(sc,.5,.53,1240,780); sc.follow_focus=true; sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; keyL=VBoxContainer.new(); keyL.custom_minimum_size=Vector2(1210,0); sc.add_child(keyL); var d:=HBoxContainer.new(); c.add_child(d); place(d,.5,.945,900,60); d.alignment=BoxContainer.ALIGNMENT_CENTER; d.add_theme_constant_override("separation",50); d.add_child(btn("Вернуть как было",keys_reset)); var b:=btn("Назад",func(): close()); d.add_child(b); open(c,b,get_tree().paused); keys_fill()
 func keys_fill()->void:
 	if keyL==null or not is_instance_valid(keyL): return
 	var at:=-1; for q in keyL.get_children(): if q.has_focus(): at=q.get_index()

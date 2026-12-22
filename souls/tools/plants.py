@@ -47,8 +47,10 @@ def lowtree():
         o=O(nm); o.tube([A(0,0,-.5),A(.2,.1,1.6),A(0,.2,3)],lambda q:.14*(1-.6*q),'bark_m',5)
         for k in range(16): a=k*2.4; e=rng.random(); d=A(math.cos(a),math.sin(a),.25); card(o,A(0,0,2.4+1.4*e)+d*.5,d,A(0,0,1)+.4*rng.normal(size=3),1.9*(1.2-e*.6),1.9,m,k%4,.2,n=1)
         soft(o,A(0,0,2.6))
+def flat(p): # верх плиты плоский: без «подушки» от сглаженных кромок
+    m=p.N[:,2]>.55; N=p.N[m]*A(.16,.16,1); p.N[m]=N/np.linalg.norm(N,axis=1)[:,None]
 def slabs():
-    for i in range(4): o=O('slab%d'%i); o.slabs([o.slab(A(0,0,-.12),(1,1,.24),'',i*3+1,(5,4,2),r=.05,amp=.035)],'stair')
+    for i in range(4): o=O('slab%d'%i); o.slabs([o.slab(A(0,0,-.12),(1,1,.24),'',i*3+1,(5,4,2),r=.035,amp=.011)],'stair'); [flat(p) for p in o.p]
     for i in range(3): o=O('peb%d'%i); o.rock((0,0,.0),(.16,.12,.10),'stone',i+3,1)
 def extra():
     o=O('cloth_red') # выцветшая лента на ветке
@@ -79,7 +81,7 @@ if __name__=='__main__':
     import env as E, time
     sys.modules['__main__'].rng=E.rng
     jp=G+'/../tools/out/kit.json'; js=json.load(open(jp))
-    for f in FS:
+    for f in (sys.argv[1:] or FS):
         t=time.time(); reset(); KIT.clear(); FS[f]()
         for n,o in KIT.items():
             solid=[p for p in o.p if p.mat not in('grass','grass_dry','plume','higan','stem','leaf') and not p.mat.startswith('lf_')]

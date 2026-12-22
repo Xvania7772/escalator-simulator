@@ -9,6 +9,19 @@ def tex(src,dst,size=1024,q=88):
     im=Image.open(src); 
     if im.width>size: im=im.resize((size,size),Image.LANCZOS)
     im.convert('RGB').save(dst,quality=q)
+def whole(ps,V):
+    '''Скан камня + выпуклая оболочка чуть меньше него: дыр не видно ни с какой стороны.'''
+    import bmesh
+    from mathutils import noise
+    bm=bmesh.new(); [bm.verts.new(v) for v in V]; r=bmesh.ops.convex_hull(bm,input=bm.verts); bmesh.ops.delete(bm,geom=list({v for v in r['geom_interior']+r['geom_unused'] if isinstance(v,bmesh.types.BMVert)}),context='VERTS')
+    bmesh.ops.dissolve_limit(bm,angle_limit=.30,verts=bm.verts,edges=bm.edges); bmesh.ops.triangulate(bm,faces=bm.faces); sz=float((V.max(0)-V.min(0)).max())
+    for _ in range(2):
+        e=[e for e in bm.edges if e.calc_length()>sz*.17]; bmesh.ops.subdivide_edges(bm,edges=e,cuts=1); bmesh.ops.triangulate(bm,faces=bm.faces)
+    c=(V.max(0)+V.min(0))/2; bm.normal_update()
+    for v in bm.verts:
+        q=np.array(v.co); f=noise.noise(v.co*(5.5/sz))*.055+noise.noise(v.co*(13/sz))*.022-.035; v.co=q+(q-c)*(-.03)+np.array(v.normal)*f*sz
+    bm.normal_update(); bmesh.ops.recalc_face_normals(bm,faces=bm.faces); bm.verts.index_update(); H=np.array([v.co for v in bm.verts]); HN=np.array([v.normal for v in bm.verts]); HT=np.array([[v.index for v in f.verts] for f in bm.faces]); bm.free()
+    k=len(ps[0].P); q=Part.__new__(Part); q.P=np.concatenate([ps[0].P,H]); q.N=np.concatenate([ps[0].N,HN]); q.U=np.concatenate([ps[0].U,np.zeros((len(H),2))]); q.T=np.concatenate([ps[0].T,HT+k]); q.C=np.ones((len(q.P),4)); q.C[:,0]=np.clip(.45+q.P[:,2]/(.45*np.ptp(V[:,2])+1e-6)*.55,0,1); q.C[:,1]=0; q.C[:,2]=0; q.mat='rock'; return q
 def models():
     g=GLB()
     for n,(ra,mx) in CFG.items():
@@ -32,6 +45,7 @@ def models():
             for m in np.unique(mi):
                 t=tr[mi==m]; u,inv=np.unique(t.reshape(-1),return_inverse=True); q=Part.__new__(Part); k=np.round(K[u]*4096).astype('i8'); _,ix,iv=np.unique(k,axis=0,return_index=True,return_inverse=True); KK=K[u][ix]; q.P=KK[:,:3].astype(float); q.N=KK[:,3:6]; q.U=KK[:,6:8]; q.T=iv.reshape(-1)[inv.reshape(-1)].reshape(-1,3); q.C=np.ones((len(KK),4)); nm=me.materials[m].name.split('.')[0]; q.mat='m_'+(nm if len(me.materials)>1 or len(bpy.data.materials)>1 else n); ps.append(q)
                 if n in('fern_02','weed_plant_02','grass_medium_01','shrub_03','nettle_plant'): q.C[:,2]=np.clip(q.P[:,2]/.5,0,1); q.N=q.N*.5+A(0,0,.6)
+            if n.startswith('rock_moss') or n in('boulder_01','namaqualand_boulder_05','rock_07'): ps=[whole(ps,V)] # у сканов нет задней стенки: закрываем её
             name='%s_%d'%(n,j); g.mesh(name,ps); s=V.max(0)-V.min(0); print(name,tris(ps),[p.mat for p in ps],s.round(2).tolist())
     g.save(G+'/models/nature.glb')
 if __name__=='__main__':

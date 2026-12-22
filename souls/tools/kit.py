@@ -93,7 +93,7 @@ def bake_ao(parts,rays=26,dist=.35,extra=None,ground=True,power=1.0):
     def work(js):
         o=np.empty(len(js),'f')
         for i,k in enumerate(js):
-            n=N[k]; t=np.cross(n,(0,0,1) if abs(n[2])<.9 else (1,0,0)); t/=np.linalg.norm(t)+1e-9; b=np.cross(n,t); W=D@np.stack([t,b,n]); p_=(V[k]+n*.002).tolist(); h=0.
+            n=N[k]; t=np.cross(n,(0,0,1) if abs(n[2])<.9 else (1,0,0)); t/=np.linalg.norm(t)+1e-9; b=np.cross(n,t); W=D@np.stack([t,b,n]); p_=(V[k]+n*.002).tolist(); h=0.; p_[2]=max(p_[2],.012) if ground and n[2]>.35 else p_[2] # верх у самой земли не считать закопанным
             for d in W.tolist():
                 q=ray(p_,d,dist)[3]
                 if q is not None: h+=1-(q/dist)*.7

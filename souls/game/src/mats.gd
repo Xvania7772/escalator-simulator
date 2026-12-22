@@ -89,8 +89,9 @@ const CH:={
 const EN:={
 	"stone":["prop_tri","rock_face_03",Color(.50,.50,.52),{"scale":.62,"keep":.35,"moss":.62,"edge":Color(.42,.42,.42),"edge_amt":.35,"nstr":.9}],
 	"stone_g":["prop_tri","rock_face_03",Color(.40,.41,.44),{"scale":.8,"keep":.3,"moss":.42,"edge":Color(.42,.42,.42),"edge_amt":.4,"nstr":.7}],
+	"rock":["prop_tri","rock_face_03",Color(.40,.40,.41),{"scale":.42,"keep":.45,"moss":.62,"edge":Color(.4,.4,.4),"edge_amt":.0,"nstr":1.2,"damp":1.0}],
 	"stone_d":["prop_tri","rock_face_03",Color(.10,.10,.11),{"scale":.8,"keep":.3}],
-	"stair":["prop_tri","rock_pitted_mossy",Color(.47,.47,.50),{"scale":.42,"keep":.25,"moss":.30,"vary":.32,"edge":Color(.36,.36,.36),"edge_amt":.25,"nstr":1.1,"damp":1.0,"rough":.92}],
+	"stair":["prop_tri","rock_pitted_mossy",Color(.46,.46,.48),{"scale":.75,"keep":.30,"moss":.30,"vary":.32,"edge":Color(.36,.36,.36),"edge_amt":.25,"nstr":1.1,"damp":1.0,"rough":.92}],
 	"plaster":["prop","clay_plaster",Color(.62,.58,.52),{"scale":1.0,"keep":.4,"gain":1.3,"dirt":.9,"worn":Color(.20,.155,.11),"worn_amt":.62}],
 	"plaster_l":["prop","clay_plaster",Color(.72,.70,.66),{"scale":1.0,"keep":.3,"gain":1.3,"dirt":.8}],
 	"clay":["prop","clay_plaster",Color(.42,.33,.235),{"scale":1.0,"gain":1.25,"dirt":.9,"worn":Color(.12,.085,.055),"worn_amt":.70}],

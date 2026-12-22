@@ -313,13 +313,3 @@ func screens()->void:
 	await snap.call("bag2"); g.ui.close(); g.ui.close(); await secs(.3); g.ui.rest_menu("b1"); await snap.call("rest"); g.ui.level(); await snap.call("level"); g.ui.close(); g.ui.travel("b1"); await snap.call("travel"); g.ui.close(); g.ui.modal[0].set_meta("go",1); g.ui.close(); await secs(.3)
 	g.ui.smith(); await snap.call("smith"); g.ui.close(); await secs(.3); G.s.weapon="katana"
 	g.ui.death(); await secs(3.2); await shot("u_death"); await secs(4); g.ui.black.color.a=0; get_tree().quit()
-func slow()->void: # где теряется время при выключенной отрисовке
-	var ms:=func(n:String): var a:=Time.get_ticks_msec(); await phys(30); print("КАДР ",n," ",(Time.get_ticks_msec()-a)/30.0," мс")
-	await secs(1); await ms.call("до"); await shot("s0"); await ms.call("после снимка"); var a:=find_act("brazier","b1"); g.light("b1",true); await ms.call("зажёг"); await secs(2); await ms.call("ещё 2 с"); await shot("s1"); await ms.call("снимок")
-	for k in ["rain","flake","motes","petal"]: g.air.parts[k].visible=false
-	await ms.call("без погоды"); g.air.mist.visible=false; await ms.call("без тумана"); g.w.visible=false; await ms.call("без мира"); g.ui.visible=false; await ms.call("без интерфейса"); h.visible=false; await ms.call("без героя"); get_tree().quit()
-var pf:=0; var pt:=0
-func _process(_d:float)->void:
-	if not G.args.has("shots"): return
-	pf+=1; var n:=Time.get_ticks_msec()
-	if n-pt>10000: print("ТЕМП кадров ",pf," за 10 с, отрисовка ",RenderingServer.render_loop_enabled," режим ",g.mode if g else ""," время ",snappedf(clockt,.1)," окна ",g.ui.modal.size() if g and g.ui else 0," реплика ",g.ui.sayi if g and g.ui else false," детей ",g.get_child_count()," след ",g.get_children().slice(-4)," я ",h.global_position.snapped(Vector3.ONE*.1)," сост ",h.st," бой ",g.in_fight); pf=0; pt=n
