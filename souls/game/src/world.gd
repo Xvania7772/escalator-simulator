@@ -72,7 +72,7 @@ func props()->void:
 		if r[2]: # тень бросает упрощённая сетка: её не видно, а стоит она вдесятеро дешевле
 			var kn:=String(K[key.x]); var bigk:=BIG.any(func(q): return kn.begins_with(q)); var far_sh:float=52.0 if bigk else 20.0+c*.5; var near_sh:float=14.0+c*.6 if r[4]!="" else far_sh
 			var sh:=shade(Mats.shadow(mesh(kn),.30,1.0),L,A,org); sh.visibility_range_end=near_sh; sh.layers=1|(1<<9 if LAMPSH.any(func(q): return kn.begins_with(q)) else 0)
-			if near_sh<far_sh: var s2:=shade(Mats.shadow(mesh(r[4]),.45,1.0),L,A,org); s2.visibility_range_begin=near_sh; s2.visibility_range_end=far_sh
+			if near_sh<far_sh: var s2:=shade(mesh(r[4]),L,A,org); s2.visibility_range_begin=near_sh; s2.visibility_range_end=far_sh
 		if r[1]>0: mi.visibility_range_end=r[1]+c*.7; mi.add_to_group("scatter"); mi.set_meta("end",mi.visibility_range_end)
 		if r[4]!="": # дальний план: одна партия на крупную клетку, общая для всех похожих деревьев
 			var e:float=mi.visibility_range_end; var fk:=[r[4],floori(org.x/FARC),floori(org.z/FARC),r[1]]
