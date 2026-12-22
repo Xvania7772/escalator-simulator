@@ -31,7 +31,7 @@ func can_see(h:Player)->bool:
 	if absf(h.global_position.y-global_position.y)>5.0: return false
 	return h.seen(self)
 func alert(delay:=0.0,called:=false)->void:
-	if active or dead: return
+	if active or dead or (Game.me and Game.me.boss and not boss): return # в бой с боссом никто не вмешивается
 	if delay>0: ally_t=delay; return
 	active=true; lost_t=0.0; tgt=hero(); if rest in ["sit","lie","still"]: to("rise"); rig.st_idle=.45; rig.ground=1.0; var c:={"sit":"Sit_Floor_StandUp","lie":"Skeletons_Awaken_Floor","still":"Skeletons_Awaken_Standing"}[rest] as String; rig.play(c,PackedVector2Array(),.2); Snd.at("rise",global_position,-4)
 	elif bow: to("bow"); 

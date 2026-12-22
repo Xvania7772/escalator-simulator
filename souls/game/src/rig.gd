@@ -28,7 +28,7 @@ func setup(model:String)->Rig:
 	if not ResourceLoader.exists("res://models/%s.glb"%model): model="hero"
 	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); mdl=g; sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
 	for m in meshes_of(g):
-		m.lod_bias=.85 if model in ["hero","last","guard","bride"] else .5
+		m.lod_bias=.85 if model in ["hero","last","guard","bride"] else .42
 		m.layers=3; m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var sh:=MeshInstance3D.new(); sh.name=m.name+"_sh"; sh.skin=m.skin; sh.skeleton=m.skeleton; sh.transform=m.transform; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.mesh=Mats.shadow(m.mesh); sh.layers=3|1<<9; sh.add_to_group("shmesh"); sh.visibility_range_end=42.0; m.get_parent().add_child(sh)
 	meta=JSON.parse_string(FileAccess.get_file_as_string("res://models/%s.json"%model)); leg=meta.hipscale; nb=BN.size(); bi.resize(nb); pose.resize(nb); snap.resize(nb); tA.resize(nb); tB.resize(nb); upm.resize(nb)

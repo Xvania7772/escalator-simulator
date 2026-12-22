@@ -321,6 +321,7 @@ func place_lost()->void:
 # ---------- боссы
 func boss_begin(b:Boss)->void:
 	boss=b; var o:Dictionary=b.get_meta("o"); arena=b.arena; arena_r=o.r; set_wall(true); hero.lock=null; Snd.music("",1.0)
+	for f in foes.values(): if not f.dead and (f.active or f.ally_t>0): f.renew() # погоня остаётся за чертой
 	if not G.flag("seen_"+b.id) and not G.args.has("nocut"): G.setf("seen_"+b.id); await boss_intro(b)
 	elif b.kind=="bride": b.hid=false; b.fade(false)
 	else: b.rig.play("Sit_Floor_StandUp",PackedVector2Array(),.1); b.to("cut"); await wait(1.0)
