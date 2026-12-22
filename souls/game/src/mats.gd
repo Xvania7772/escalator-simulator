@@ -87,7 +87,7 @@ const CH:={
 }
 # мир: [шейдер, текстура, цвет, параметры]
 const EN:={
-	"stone":["prop_tri","rock_face_03",Color(.50,.50,.52),{"scale":.62,"keep":.35,"moss":.62,"edge":Color(.42,.42,.42),"edge_amt":.35,"nstr":.9}],
+	"stone":["prop_tri_see","rock_face_03",Color(.50,.50,.52),{"scale":.62,"keep":.35,"moss":.62,"edge":Color(.42,.42,.42),"edge_amt":.35,"nstr":.9}],
 	"stone_g":["prop_tri","rock_face_03",Color(.40,.41,.44),{"scale":.8,"keep":.3,"moss":.42,"edge":Color(.42,.42,.42),"edge_amt":.4,"nstr":.7}],
 	"rock":["prop_tri","rock_face_03",Color(.40,.40,.41),{"scale":.42,"keep":.45,"moss":.62,"edge":Color(.4,.4,.4),"edge_amt":.0,"nstr":1.2,"damp":1.0}],
 	"stone_d":["prop_tri","rock_face_03",Color(.10,.10,.11),{"scale":.8,"keep":.3}],
@@ -98,9 +98,9 @@ const EN:={
 	"torii_red":["prop_see","weathered_peeling_timber",Color(.66,.070,.040),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
 	"torii_black":["prop_see","weathered_planks",Color(.075,.072,.078),{"scale":1.0,"keep":.2,"rough":.8,"moss":.25,"edge":Color(.18,.16,.15),"edge_amt":.5}],
 	"plaque":["prop","weathered_planks",Color(.13,.085,.05),{"scale":2.0}],
-	"wood_dark":["prop_see","weathered_planks",Color(.235,.190,.155),{"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
+	"wood_dark":["prop_see","weathered_planks",Color(.235,.190,.155),{"snowk":.0,"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
 	"wood_old":["prop_see","weathered_planks",Color(.30,.255,.215),{"scale":1.0,"keep":.35,"edge":Color(.36,.33,.29),"edge_amt":.35,"dirt":.7,"moss":.10,"vary":.3}],
-	"wood_floor":["prop","japanese_wooden_wall",Color(.23,.17,.125),{"snowk":.0,"scale":.7,"keep":.5,"vary":.25,"dirt":.6,"rough":.85}],
+	"wood_floor":["prop","japanese_wooden_wall",Color(.80,.62,.48),{"snowk":.0,"scale":.7,"keep":.5,"vary":.25,"dirt":.6,"rough":.85}],
 	"wood_wet":["prop","weathered_planks",Color(.17,.145,.125),{"scale":1.0,"keep":.35,"edge":Color(.26,.24,.22),"edge_amt":.4,"dirt":.6,"moss":.22,"vary":.35,"damp":1.2,"rough":.8}],
 	"tile":["prop","grey_roof_tiles_02",Color(.145,.152,.168),{"scale":.6,"keep":.2,"rough":.72,"moss":.34,"edge":Color(.30,.30,.31),"edge_amt":.35,"dirt":.5}],
 	"thatch":["prop_see","thatch_roof_angled",Color(.30,.245,.18),{"scale":1.0,"keep":.45,"moss":.50,"dirt":.7,"nstr":1.8}],
@@ -113,8 +113,8 @@ const EN:={
 	"coal":["prop","pine_bark",Color(.035,.03,.03),{"scale":2.0}],
 	"ash":["prop","clay_plaster",Color(.40,.39,.38),{"scale":2.0}],
 	"wax":["prop","clay_plaster",Color(.75,.66,.50),{"scale":3.0,"keep":.1,"gain":1.3,"rough":.6,"back":.35,"nstr":.2}],
-	"rope":["prop","reed_roof_04",Color(.44,.34,.23),{"scale":1.0,"dirt":.5,"moss":.15}],
-	"paper":["prop","rough_linen",Color(.80,.77,.70),{"scale":.6,"dirt":.3,"gain":1.5,"keep":.1,"back":.35,"flex":1.0}],
+	"rope":["prop_see","reed_roof_04",Color(.44,.34,.23),{"scale":1.0,"dirt":.5,"moss":.15}],
+	"paper":["prop_see","rough_linen",Color(.80,.77,.70),{"scale":.6,"dirt":.3,"gain":1.5,"keep":.1,"back":.35,"flex":1.0}],
 	"shoji":["prop","rough_linen",Color(.62,.57,.48),{"scale":.8,"dirt":.8,"gain":1.5,"keep":.1,"back":.25,"worn":Color(.24,.19,.13),"worn_amt":.5}],
 	"banner":["prop","hessian_230",Color(.30,.032,.026),{"scale":1.2,"keep":.1,"gain":1.8,"dirt":.8,"flex":1.6,"back":.3,"nstr":1.3}],
 	"bib":["prop","rough_linen",Color(.44,.035,.028),{"scale":2.0,"keep":.1,"gain":1.7,"dirt":.8,"flex":.6,"back":.15}],

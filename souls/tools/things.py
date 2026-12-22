@@ -28,7 +28,7 @@ orin(2,-13.2,146.2,E_); note('oath',3.2,163.6); obj('boss',8,171,0,k='guard',id=
 suzu(3,0,229,4); foe('foot',1.8,234.5,S_,rest='lie'); foe('foot',5.5,244.5,W_); foe('yari',0,246.5,S_,z=29.74)
 obj('gendzo',-24.3,239.4,E_); note('bill',-28.0,238.2,z=30.0)
 item('hammer',24.6,237.4,z=29.95); foe('foot',22.2,240.8,W_,rest='lie'); foe('hollow',21.5,236.0,W_,rest='still')
-foe('archer',12.6,250.2,W_,z=29.74); foe('foot',7,258.5,S_,rest='lie'); item('doll',-1.4,261.0,z=29.95); item('twin',-21.8,264.0,z=29.95); foe('hollow',-18.8,257.6,N_,rest='still')
+foe('archer',12.6,250.2,W_,z=29.74); foe('foot',10.5,263.5,S_,rest='lie'); item('doll',-1.4,261.0,z=29.95); item('twin',-21.8,264.0,z=29.95); foe('hollow',-18.8,257.6,N_,rest='still')
 item('seed',28.2,257.2,z=29.95); foe('yari',24,262.4,S_,z=29.74); foe('foot',27.8,264.6,W_,rest='sit'); item('ore',31.2,284.6); foe('archer',23.8,281.8,S_,z=29.74)
 foe('foot',12.0,283.3,E_,z=29.74); foe('foot',5.5,286.5,E_,rest='lie'); foe('yari',-3.2,284.4,E_,z=29.74); item('ore',14.2,288.2,z=29.95); note('wed',1.7,288.4)
 orin(3,-14.6,249.6,E_*.6); obj('winch',-10.8,281.8,PI/2,z=29.74,id='gateB',kind='winch')

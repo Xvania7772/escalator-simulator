@@ -65,7 +65,7 @@ func fight(f:Foe,dt:float)->void:
 	var c:=Vector3.ZERO; var nn:=0
 	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<7.0: c+=q.global_position; nn+=1
 	if nn>=2 and h.stam<34 and h.st=="move":
-		var o:=h.global_position-c/nn; o.y=0; o=o.normalized() # против группы: отойти и отдышаться
+		var o:=h.global_position-c/nn; o.y=0; o=o.normalized(); var bk:=anc-h.global_position; bk.y=0; if bk.length()>2.0: o=(o+bk.normalized()*.8).normalized() # туда, откуда пришёл: там уже никого группы: отойти и отдышаться
 		for k in 6: if World.me.sdf(h.global_position.x+o.x*2.0,h.global_position.z+o.z*2.0)<1.0: o=o.rotated(Vector3.UP,.9*side)
 		walk(h.global_position+o*3); return
 	if d>1.5+(.6 if G.s.weapon=="naginata" else 0.0): toward(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
@@ -152,7 +152,7 @@ func toward(p:Vector3,run:=0.0)->void:
 	walk(tr[0] if tr.size()>1 or (tr.size() and h.flat(tr[0])>.7) else p,run)
 func tick_()->void: # один кадр: снимок по расписанию
 	await get_tree().physics_frame; clockt+=1.0/60
-	if G.args.has("shots"):
+	if G.args.has("shots") and (not G.args.has("endonly") or g.ended):
 		snapt-=1.0/60
 		if snapt<=0: snapt=float(G.args.shots); await shot("r%05d"%int(clockt))
 func menu_pick(t:String)->bool: # стрелками до нужной строки и подтвердить
@@ -167,13 +167,14 @@ func calm_ui()->void: # дочитать разговоры и записки
 		n+=1; if n%50==25 and (g.ui.sayi or (g.ui.modal.size() and g.ui.modal[-1].has_meta("page"))): await tap("use")
 		elif g.ui.modal.size() and not g.ui.modal[-1].has_meta("page") and n%60==59: return
 		await tick_()
-var foc:Foe
+var foc:Foe; var anc:=Vector3.ZERO
 func step_frame(p:Vector3,run:bool)->void: # кадр дороги: драться, лечиться или идти
 	var f:=foe_near(15.0)
 	if foc and is_instance_valid(foc) and not foc.dead and not foc.gone and foc.active and foc.st!="back" and h.flat(foc.global_position)<7.0 and f and h.flat(foc.global_position)<h.flat(f.global_position)+3.0: f=foc # добиваем начатого
 	foc=f; if f and (absf(f.global_position.y-h.global_position.y)>4 or f.st=="back"): f=null
 	if not h.can_ctl(): halt(); return
 	if f:
+		if fightt==0: anc=h.global_position
 		fightt+=1.0/60; fight(f,1.0/60); stuck_t=0
 		if fightt>45 and fmod(fightt,15.0)<1.0/60: print('ДОЛГИЙ БОЙ ',f.kind,' ',f.id,' ',f.st,' ',roundi(f.hp),' он ',f.global_position.snapped(Vector3.ONE*.1),' я ',h.global_position.snapped(Vector3.ONE*.1),' ',h.st,' дых ',roundi(h.stam),' путь ',tr.slice(0,2))
 		return
