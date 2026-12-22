@@ -1,0 +1,11 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+*.sln
+# Собирается скриптом заново. Наборы с Fab выкладывать в открытый репозиторий нельзя по лицензии.
+Content/*
+!Content/Python/
+Download/
