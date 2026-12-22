@@ -123,6 +123,7 @@ for a in np.arange(-1.15,4.4,.42):
     if y>482: put('banner',x,y,rng.random()*.6-.3,rng.uniform(.8,1.1),col=False)
 redden(0,500,24,.35)
 # ===== Растительность
+def steep(x,y): return math.hypot(float(ht(x+.5,y)-ht(x-.5,y)),float(ht(x,y+.5)-ht(x,y-.5))) # уклон: на отвесе ничего не растёт
 def scat(n,cond,mn,seed=0): # пуассоновское рассеивание
     r=np.random.default_rng(seed+100); P=np.c_[r.uniform(X0+3,X0+NX*S-3,n),r.uniform(Y0+3,Y0+NY*S-3,n)]; k=cond(P[:,0],P[:,1]); P=P[k]; o=[];cell={}
     for p in P:
@@ -168,7 +169,7 @@ for x,y in P:
     q=float(df(x,y)); g=float(fbm(x*.12,y*.12,31)); u=rng.random()
     if in_area(x,y,-1.5) and y>82: continue
     if q<-.2 and u>.22: continue
-    if not free(x,y,.10): continue
+    if not free(x,y,.10) or steep(x,y)>.95: continue
     if y>385:
         if u<.10: put('grass3',x,y,rng.random()*6,rng.uniform(.8,1.3),col=False)
         continue

@@ -2,7 +2,7 @@ class_name Snd
 ## Звуки: имя -> варианты файлов имя_0, имя_1… Музыка и фон слоями с плавным переходом.
 static var root:Node; static var pool:={}; static var miss:={}; static var last:={}; static var mus:={}; static var cur:=""; static var amb:={}; static var log_:=[]
 static func setup(n:Node)->void:
-	root=n
+	root=n; mus.clear(); amb.clear(); cur="" # сцена могла смениться: старые проигрыватели уже удалены
 	for b in ["Music","Sfx"]:
 		if AudioServer.get_bus_index(b)<0: AudioServer.add_bus(); AudioServer.set_bus_name(AudioServer.bus_count-1,b); AudioServer.set_bus_send(AudioServer.bus_count-1,"Master")
 	if AudioServer.get_bus_effect_count(AudioServer.get_bus_index("Sfx"))==0:

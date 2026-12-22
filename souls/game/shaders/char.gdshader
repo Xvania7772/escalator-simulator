@@ -18,7 +18,7 @@ void fragment(){ vec2 uv=UV*scale; vec3 a=texture(alb,uv).rgb; vec3 r=texture(ar
 	float e=clamp(edge_amt*smoothstep(.16,.55,COLOR.g+.25*(n2-.5))+sc,0.0,1.0); a=mix(a,edge*(.6+.7*n2),e);
 	float wet=wetness*(.5+.5*smoothstep(.3,.7,n)); a*=mix(1.0,.55,wet*(1.0-metal));
 	float bl=blood*smoothstep(.66-.35*blood,.74-.35*blood,fbm(UV*5.0+3.7+COLOR.a)); a=mix(a,vec3(.10,.004,.003),bl);
-	float sn=snowat((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).y,.5)*smoothstep(.35,.85,wn.y+.25*(n-.5))*smoothstep(.3,.8,ao); a=mix(a,vec3(.78,.82,.9),sn);
+	float sn=snowat((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).y,.5)*smoothstep(.60,1.02,wn.y+.30*(n-.5))*smoothstep(.3,.8,ao)*.72; a=mix(a,vec3(.78,.82,.9),sn);
 	a*=mix(.35,1.0,ao);
 	float ds=dissolve>0.0?vn(op.xy*22.0)*.6+vn(op.zy*9.0)*.4:1.0; if(ds<dissolve*1.08) discard; float eg=dissolve>0.0?smoothstep(dissolve*1.08+.09,dissolve*1.08,ds):0.0;
 	ALBEDO=a; NORMAL_MAP=texture(nrm,uv).rgb; NORMAL_MAP_DEPTH=nstr*(1.0-.6*sn); METALLIC=mix(metal,mix(metal,1.0,step(.01,edge_amt)),e)*(1.0-d*.7)*(1.0-sn);
