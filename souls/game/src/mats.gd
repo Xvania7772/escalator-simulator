@@ -11,7 +11,8 @@ static func sm(s:String,p:Dictionary)->ShaderMaterial:
 	for k in p: m.set_shader_parameter(k,p[k])
 	return m
 static func ch(t:String,tint:Color,p:={})->ShaderMaterial:
-	var d:={"alb":tex(t+"_diff"),"nrm":tex(t+"_nor"),"arm":tex(t+"_arm"),"tint":tint}; d.merge(p,true); return sm("char",d)
+	var d:={"alb":tex(t+"_diff"),"nrm":tex(t+"_nor"),"arm":tex(t+"_arm"),"tint":tint}; d.merge(p,true); if d.get("pat") is String: d.pat=tex(d.pat)
+	return sm("char",d)
 # ткань, металл, солома: [текстура, цвет, параметры]
 const CH:={
 	"hakama":["rough_linen",Color(.115,.125,.165),{"spec":.12,"scale":2.0,"dirt":.75,"nstr":1.4,"sheen":.10}],
@@ -27,6 +28,47 @@ const CH:={
 	"strawdark":["reed_roof_04",Color(.27,.20,.13),{"dirt":.5}],
 	"bamboo":["reed_roof_04",Color(.46,.36,.21),{"dirt":.4}],
 	"mino":["reed_roof_04",Color(.44,.345,.225),{"dirt":.55,"keep":.45,"back":.22,"vary":.6}],
+	"earth":["rough_linen",Color(.175,.135,.10),{"spec":.12,"scale":2.0,"dirt":.9,"nstr":1.4}],
+	"wrap_d":["hessian_230",Color(.24,.205,.165),{"scale":2.4,"dirt":.9}],
+	"indigo":["rough_linen",Color(.072,.090,.135),{"spec":.12,"scale":2.0,"dirt":.8,"nstr":1.4}],
+	"indigo_d":["rough_linen",Color(.052,.062,.092),{"spec":.12,"scale":2.0,"dirt":.8,"nstr":1.4}],
+	"hakama_b":["rough_linen",Color(.060,.058,.068),{"spec":.12,"scale":2.0,"dirt":.7,"nstr":1.4}],
+	"plum":["rough_linen",Color(.120,.088,.120),{"pat":"pat_wave","pattern":.7,"pattern_col":Color(.19,.155,.18),"spec":.12,"scale":2.0,"dirt":.6,"nstr":1.3}],
+	"shawl":["hessian_230",Color(.29,.245,.27),{"spec":.12,"scale":2.0,"dirt":.6,"back":.12}],
+	"furi":["rough_linen",Color(.27,.030,.034),{"spec":.18,"scale":1.6,"dirt":.65,"nstr":1.1,"keep":.1,"pat":"pat_kiku","pattern":.55,"pattern_col":Color(.40,.30,.19),"back":.08}],
+	"suzu_k":["rough_linen",Color(.40,.030,.030),{"spec":.18,"scale":2.6,"dirt":.25,"keep":.1,"pat":"pat_hemp","pattern":.62,"pattern_col":Color(.50,.30,.22),"back":.08}],
+	"shiro":["rough_linen",Color(.40,.425,.42),{"pat":"pat_kiku","pattern":.4,"pattern_col":Color(.29,.315,.31),"spec":.22,"scale":1.6,"dirt":.95,"dirt_col":Color(.075,.105,.085),"gain":1.7,"keep":.1,"nstr":1.1,"back":.16}],
+	"aka":["rough_linen",Color(.34,.016,.022),{"spec":.18,"scale":1.8,"dirt":.6,"keep":.1,"back":.10}],
+	"obi":["quatrefoil_jacquard_fabric",Color(.26,.19,.085),{"spec":.3,"scale":3.0,"dirt":.5,"keep":.2,"pat":"pat_wave","pattern":.6,"pattern_col":Color(.10,.11,.16)}],
+	"obi_w":["quatrefoil_jacquard_fabric",Color(.50,.50,.46),{"spec":.3,"scale":3.0,"dirt":.7,"keep":.2,"pat":"pat_wave","pattern":.6,"pattern_col":Color(.50,.40,.22)}],
+	"tabi":["rough_linen",Color(.42,.40,.37),{"spec":.12,"scale":3.0,"dirt":.9}],
+	"geta_b":["weathered_planks",Color(.055,.045,.045),{"scale":2.0,"dirt":.6}],
+	"doll_w":["clay_plaster",Color(.56,.53,.49),{"spec":.45,"scale":2.0,"gain":1.5,"keep":.1,"dirt":.45,"rough":.55,"nstr":.3}],
+	"skin_w":["clay_plaster",Color(.40,.44,.42),{"spec":.5,"scale":2.0,"gain":1.5,"keep":.1,"dirt":.5,"rough":.5,"nstr":.3,"back":.12}],
+	"skin_d":["brown_leather",Color(.30,.245,.185),{"scale":2.0,"dirt":.6,"keep":.2,"nstr":1.1}],
+	"skin":["clay_plaster",Color(.72,.50,.36),{"spec":.4,"scale":3.0,"gain":1.35,"keep":.1,"dirt":.35,"rough":.75,"nstr":.35,"back":.10}],
+	"nail":["rusty_metal_02",Color(.10,.085,.075),{"scale":2.0,"rough":.6}],
+	"bone":["clay_plaster",Color(.60,.52,.38),{"spec":.4,"scale":3.0,"gain":1.4,"dirt":.7,"rough":.6}],
+	"lacq_r":["rusty_metal_02",Color(.27,.105,.070),{"scale":1.4,"metal":.55,"rough":.70,"edge":Color(.40,.30,.22),"edge_amt":.65,"scratch":.5,"dirt":.7,"vary":.35,"nstr":.8,"keep":.35,"gain":1.6}],
+	"lacq_b":["rusty_metal_02",Color(.115,.135,.165),{"scale":1.4,"metal":.60,"rough":.62,"edge":Color(.42,.38,.34),"edge_amt":.6,"scratch":.5,"dirt":.65,"vary":.3,"nstr":.7,"keep":.25,"gain":1.6}],
+	"lacq_k":["rusty_metal_02",Color(.085,.076,.080),{"scale":1.4,"metal":.70,"rough":.45,"edge":Color(.46,.34,.22),"edge_amt":.65,"scratch":.5,"dirt":.45,"vary":.3,"nstr":.6,"keep":.2,"gain":1.6}],
+	"lacq_g":["rusty_metal_02",Color(.150,.170,.135),{"scale":1.2,"metal":.70,"rough":.60,"edge":Color(.52,.42,.26),"edge_amt":.7,"scratch":.5,"dirt":.65,"dirt_col":Color(.10,.12,.07),"vary":.3,"nstr":.8,"keep":.35,"gain":1.7}],
+	"iron_r":["rusty_metal_02",Color(.23,.16,.125),{"scale":1.6,"metal":.7,"rough":.8,"dirt":.6,"keep":.5,"edge":Color(.42,.36,.31),"edge_amt":.7,"scratch":.5}],
+	"edge_r":["rusty_metal_02",Color(.23,.165,.12),{"scale":2.5,"metal":.7,"rough":.75,"dirt":.6}],
+	"edge_b":["rusty_metal_02",Color(.17,.15,.145),{"scale":2.5,"metal":.9,"rough":.5,"dirt":.4,"edge":Color(.6,.56,.5),"edge_amt":.6}],
+	"gold_d":["rusty_metal_02",Color(.42,.29,.135),{"scale":1.5,"metal":.9,"rough":.62,"dirt":.65,"edge":Color(.80,.60,.30),"edge_amt":.7}],
+	"cord_o":["rough_linen",Color(.32,.115,.030),{"spec":.12,"scale":3.0,"dirt":.6,"vary":.35}],
+	"cord_n":["rough_linen",Color(.06,.10,.20),{"spec":.12,"scale":3.0,"dirt":.5,"vary":.35}],
+	"cord_w":["rough_linen",Color(.44,.42,.38),{"spec":.12,"scale":3.0,"dirt":.7,"vary":.35}],
+	"cloak_b":["hessian_230",Color(.075,.070,.072),{"spec":.12,"scale":1.5,"dirt":.8,"back":.06,"nstr":1.5}],
+	"cloak_r":["hessian_230",Color(.21,.050,.036),{"spec":.12,"scale":1.5,"dirt":.95,"back":.08,"nstr":1.5}],
+	"cloak_e":["hessian_230",Color(.062,.056,.058),{"spec":.12,"scale":1.5,"dirt":.5,"dirt_col":Color(.20,.19,.185),"back":.06,"nstr":1.5}],
+	"burnt":["rough_linen",Color(.090,.080,.080),{"spec":.12,"scale":2.0,"dirt":.7,"dirt_col":Color(.24,.225,.215),"nstr":1.4}],
+	"ash":["rough_linen",Color(.40,.385,.37),{"spec":.12,"scale":1.8,"dirt":.65,"nstr":1.2,"back":.10}],
+	"flag":["hessian_230",Color(.27,.075,.045),{"spec":.12,"scale":1.6,"dirt":.9,"back":.22,"nstr":1.4}],
+	"apron":["brown_leather",Color(.21,.135,.085),{"scale":1.2,"dirt":.8,"nstr":1.3,"rough":.9}],
+	"shide":["rough_linen",Color(.42,.39,.33),{"scale":1.2,"dirt":1.0,"gain":1.6,"keep":.1,"back":.2,"flex":1.0}],
+	"weed":["rough_linen",Color(.050,.095,.045),{"spec":.5,"scale":3.0,"dirt":.3,"rough":.5}],
 	"rope":["reed_roof_04",Color(.44,.34,.23),{"dirt":.5}],
 	"lacquer":["rusty_metal_02",Color(.24,.235,.25),{"scale":1.4,"metal":.80,"rough":.46,"edge":Color(.50,.44,.37),"edge_amt":.60,"scratch":.55,"dirt":.45,"vary":.30,"nstr":.55,"keep":.25,"gain":1.6}],
 	"edge":["rusty_metal_02",Color(.40,.33,.24),{"scale":2.5,"metal":.9,"rough":.62,"dirt":.5,"edge":Color(.75,.65,.48),"edge_amt":.4}],
@@ -86,10 +128,13 @@ static func get_mat(n:String)->Material:
 	elif n.begins_with("blade"): m=sm("blade",{"blade":{},"blade_rust":{"rust":.95,"steel":Color(.36,.33,.31),"rough":.5,"hamon":.3},"blade_old":{"rust":.45,"steel":Color(.45,.45,.46),"rough":.36},"blade_wet":{"steel":Color(.60,.68,.72),"rough":.14,"rust":.15},"blade_b":{"steel":Color(.30,.30,.32),"rough":.34,"rust":.2}}.get(n,{}))
 	elif n.begins_with("mask_"): m=sm("mask",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"crack":tex(n+"_crack")})
 	elif n=="mask": return get_mat("mask_hero")
-	elif n=="hair": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.014,.012,.013); s.roughness=.72; s.metallic_specular=.16; s.cull_mode=BaseMaterial3D.CULL_DISABLED; m=s
+	elif n.begins_with("hair"): var s:=StandardMaterial3D.new(); s.albedo_color={"hair":Color(.014,.012,.013),"hair_w":Color(.50,.49,.48),"hair_g":Color(.27,.255,.24)}[n]; s.roughness=.72; s.metallic_specular=.16; s.cull_mode=BaseMaterial3D.CULL_DISABLED; m=s
 	elif n=="saya": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.020,.014,.016); s.roughness=.20; s.clearcoat_enabled=true; s.clearcoat=.6; m=s
 	elif n=="dark": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.006,.005,.006); s.roughness=1; s.metallic_specular=0; m=s
 	elif n=="ember": m=glow(Color(1,.36,.08),6.0)
+	elif n=="ember_w": m=glow(Color(1,.62,.34),2.2)
+	elif n=="ember_c": m=glow(Color(.35,.85,1.0),4.5)
+	elif n=="eye": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.035,.022,.016); s.roughness=.15; m=s
 	elif EN.has(n):
 		var c:Array=EN[n]; var d:={"alb":tex(c[1]+"_diff"),"nrm":tex(c[1]+"_nor"),"arm":tex(c[1]+"_arm"),"tint":c[2]}; d.merge(c[3],true); m=sm(c[0],d)
 	elif LF.has(n): var c:Array=LF[n]; var d:={"alb":tex(c[0]+"_diff"),"nrm":tex(c[0]+"_nor"),"tint":c[1],"tint2":c[2],"back":c[3]}; d.merge(c[4],true); m=sm("leaf",d)

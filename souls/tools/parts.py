@@ -57,14 +57,14 @@ def mask(s,face,hole,mat='mask',W=.086,H=.128,res=(104,84),zc=-.006,yc=-.116,jaw
 def skull(s,mat='dark',rx=.074,ry=.092,rz=.112,neck=.052):
     hz=s.N['head'].z; hc=A(0,.004,hz+.105); s.add(grid(np.array([ring((0,0,0),rx*math.sin(a),ry*math.sin(a),24,z=rz*math.cos(a)) for a in np.linspace(.05,PI-.05,16)])[::-1]+hc,True,True),mat,'head')
     zs=np.linspace(hz-.13,hz+.06,8); s.add(grid(np.array([ring((0,.010,0),neck+.012*ss(hz-.03,hz-.13,z),neck+.012*ss(hz-.03,hz-.13,z),18,z=z) for z in zs]),True),mat,lambda P:{'head':ss(hz-.06,hz+.04,P[:,2]),'chest':1-ss(hz-.06,hz+.04,P[:,2])}); return hc
-def hair(s,hc,n,ang,L,chain=True,r=.0036,mat='hair',seg=9,out=(.010,.055),front=None,wave=.02,bones=3,start=(.03,.09)):
+def hair(s,hc,n,ang,L,chain=True,r=.0036,mat='hair',seg=9,out=(.010,.055),front=None,wave=.02,bones=3,start=(.03,.09),crown=False):
     """Волосы от черепа вниз; дальняя часть — на пружинах."""
     rng=s.rng; it=[]; Lm=0
     for k in range(n):
         a=rng.uniform(*ang); fr=False
         if front and k<front[0]: a=rng.choice([-1,1])*rng.uniform(*front[1])-PI/2; fr=True
         l=rng.uniform(*(front[2] if fr else L)); Lm=max(Lm,l); b=hc+A(math.cos(a)*.080,math.sin(a)*.094,rng.uniform(*start)); ph=rng.random()*2+3*round(a*3); q=np.linspace(0,1,seg); o=out[0]+out[1]*ss(.2,.7,q)*(0.55 if fr else 1)
-        it.append((np.stack([b[0]+math.cos(a)*o+wave*np.sin(q*4+ph)*q,b[1]+math.sin(a)*o+wave*np.cos(q*3+ph)*q,b[2]-l*q],-1),lambda x:r*(1-.88*x)))
+        it.append((np.stack([b[0]+math.cos(a)*o+wave*np.sin(q*4+ph)*q,b[1]+math.sin(a)*o+wave*np.cos(q*3+ph)*q,b[2]-l*q],-1) if not crown else np.concatenate([[hc+A(math.cos(a)*.085*math.sin(e)*jr,.006+math.sin(a)*.100*math.sin(e)*jr,.130*math.cos(e)*jr) for jr in [1+.05*rng.random()] for e in(.10,.42,.78,1.08)],np.stack([b[0]+math.cos(a)*o+wave*np.sin(q*4+ph)*q,b[1]+math.sin(a)*o+wave*np.cos(q*3+ph)*q,b[2]-l*q],-1)]),lambda x:r*(1-.88*x)))
     hz=s.N['head'].z
     if chain:
         ch=[]
@@ -77,6 +77,11 @@ def hair(s,hc,n,ang,L,chain=True,r=.0036,mat='hair',seg=9,out=(.010,.055),front=
             return W
     else: w=lambda P:{'head':ss(hz-.10,hz+.04,P[:,2]),'chest':1-ss(hz-.10,hz+.04,P[:,2])}
     s.tubes(it,mat,w,3,flat=.5,us=3,flex=lambda P:.25*ss(hc[2]-.05,hc[2]-.4,P[:,2])*0+.25*np.clip((hc[2]-P[:,2])*2,0,1))
+def haircap(s,hc,mat='hair',front=.90,sd=1.50,bk=2.0,k=1.,strand=.0035,rx=.088,ry=.108,rz=.128,part=0.):
+    """Плотная основа причёски: линия волос спереди, пряди рельефом."""
+    C=96; t=np.arange(C)/C*TAU; f=-np.sin(t); am=np.where(f>0,sd+(front-sd)*f**.8,sd+(bk-sd)*(-f)**.8)+.05*np.sin(t*23)*(.4+.6*np.sin(t*7)**2); P=[]
+    for q in np.linspace(.02,1,15): a=am*q; r=1+(strand/.1)*np.sin(t*37+2*np.sin(q*4))*q-(.05*part*np.exp(-(np.cos(t)/.10)**2)*(f>0)); P.append(hc+np.stack([np.cos(t)*rx*np.sin(np.minimum(a,1.57))*r,.004+np.sin(t)*ry*np.sin(np.minimum(a,1.57))*r-.012*np.maximum(0,f)*np.sin(a),rz*np.cos(a)*r],-1)*k+0)
+    s.add(grid(np.array(P),True,us=6),mat,'head',smooth=80)
 def scarf_tail(s,name,base,L,w0,k,n=7,mat='scarf',direc=(.35,.80),parent='chest',drop=.34):
     P=[]; R,C=44,13
     for i in range(R):
@@ -108,13 +113,26 @@ def collar(s,mat='collar',b=1.,w=.034):
         P=[]
         for q in np.linspace(0,1,18): a=A(np.interp(q,[0,.2,.5,1],[x*.064,x*.058,x*.026,-x*.05]),np.interp(q,[0,.18,.4,1],[.02,-.052,-.098,-.126*b])-o,lerp(shz+.092,shz-.12,q)); d=A(x*w,.004+.006*q,.010); P.append([a-d*.5,a-d*.25-A(0,.006,0),a+d*.2-A(0,.007,0),a+d*.5])
         s.add(grid(np.array(P),us=3),mat,tw(s),solid=.006)
+def lapels(s,mat='collar',b=1.,w=.040,zb=None,wide=.075,lift=.006,x0=.060):
+    """Запах кимоно: две полы воротника от шеи до пояса, лежащие на теле."""
+    hp,cz,shz,hz,kz=zz(s); zb=hp+.17 if zb is None else zb; prof=[(hp-.07,.135,.110),(hp+.05,.142,.112),(hp+.15,.138,.106),(cz-.03,.152,.112),(cz+.05,.166,.114),(shz-.01,.158,.100),(shz+.045,.112,.080),(shz+.085,.066,.063)]
+    def Y(x,z,o): rx=interp(z,[p[0] for p in prof],[p[1] for p in prof])*b; ry=interp(z,[p[0] for p in prof],[p[2] for p in prof])*(b+1)/2; return .004-ry*math.sqrt(max(.02,1-(x/rx)**2))-o
+    for x,o in((-1,lift),(1,lift+.007)):
+        P=[]
+        for q in np.linspace(0,1,22):
+            if q<.22: u=q/.22; c=A(x*lerp(x0*.92,x0,u),lerp(.052,-.046,u)*b,lerp(shz+.098,shz+.070,u)); d=A(x*w*.42,0,-w*.55)
+            else: u=(q-.22)/.78; z=lerp(shz+.070,zb,u); X=x*x0*(1-u)-x*wide*u; c=A(X,min(-.046,Y(X,z,o)) if u<.2 else Y(X,z,o),z); d=A(x*w*(.62+.20*u),0,-w*.32)
+            row=[]
+            for e in(-.5,-.2,.2,.5): v=c+d*e; v[1]=v[1] if q<.30 else Y(v[0],v[2],o+.004*(abs(e)<.4)); row.append(v)
+            P.append(row)
+        s.add(grid(np.array(P)[:,::(1 if x>0 else -1)],us=3),mat,tw(s),solid=.006,fix=True)
 def sleeve(s,k,mat='kimono',L=1.,r0=.074,r1=.100,rag=1.,res=(30,40),droop=0.,seed=0,chain=False):
     """Рукав от плеча. L: 1 — чуть ниже локтя. droop: свисающее полотнище (фурисодэ)."""
     x=1 if k=='l' else -1; a,b,c=[s.at(n+k) for n in('upperarm.','lowerarm.','wrist.')]; R,C=res; d=(b-a)/np.linalg.norm(b-a); e=(c-b)/np.linalg.norm(c-b); path=[a-d*.03+A(-x*.02,0,.012),a+d*.05,lerp(a,b,.5),b,b+e*.07*L,b+e*(.07+.17*max(0,L-1))] if L<=1 else [a-d*.03+A(-x*.02,0,.012),a+d*.05,lerp(a,b,.5),b,lerp(b,c,.45*(L-.4)),lerp(b,c,min(.98,L*.52))]
     l=np.linspace(0,1,R); s_=np.cumsum([0]+[np.linalg.norm(path[i+1]-path[i])+1e-6 for i in range(len(path)-1)]); s_/=s_[-1]; cen=np.stack([np.interp(l,s_,[p[i] for p in path]) for i in range(3)],-1); rr=interp(l,[0,.2,.6,.85,1],[r0,r0*1.05,lerp(r0,r1,.4),lerp(r0,r1,.75),r1]); th=np.arange(C)/C*TAU; P=[]
     for i in range(R):
         q=l[i]; f=folds(th,q*2.2,seed+x,.75*min(1,q*4)); dn=np.maximum(0,-np.sin(th)); rg=(np.array([.020*nz(j*.7,x,3+seed)+.028*nz(j*.23,x,8+seed) for j in range(C)]))*rag*float(ss(.8,1,q)); ax=d if q<.55 else e; u=A(0,1,0)-ax*ax[1]; u/=np.linalg.norm(u); w=np.cross(u,ax); w=w if w[2]>0 else -w; P.append(cen[i]+np.outer(np.cos(th),u)*(rr[i]+f)[:,None]+np.outer(np.sin(th),w)*(rr[i]+f+.012*q*dn)[:,None]+np.outer(rg,ax)-np.outer(dn**1.5*droop*float(ss(.35,.95,q)),A(0,0,1)))
-    P=np.array(P); W=armpose(s,k)
+    P=np.array(P); c0=P[0].mean(0); P=np.concatenate([[c0+(P[0]-c0)*.45+A(-x*.075,0,-.030),c0+(P[0]-c0)*.86+A(-x*.034,0,-.004)],P]); W=armpose(s,k) # край уходит внутрь плеча
     if droop and chain:
         g=P[-3:].mean((0,1)); n=s.chain('slv'+k,'lowerarm.'+k,[g+A(0,0,-.03),g+A(0,0,-droop*.55),g+A(0,0,-droop*1.05)],kind='sleeve'); base=W
         def W(Q): o=base(Q); m=ss(.05,.18,g[2]-Q[:,2]); m2=ss(droop*.45,droop*.7,g[2]-Q[:,2]); o={a_:v*(1-m) for a_,v in o.items()}; o[n[0]]=m*(1-m2); o[n[1]]=m*m2; return o

@@ -48,6 +48,7 @@ func _springs()->void:
 	for c in cols:
 		var s:=SpringBoneCollisionCapsule3D.new() if c[2]>0 else SpringBoneCollisionSphere3D.new(); springs.add_child(s); s.bone_name=c[0]; s.radius=c[1]*meta.get("bulk",1.0); s.position_offset=c[3]
 		if c[2]>0: s.height=c[2]
+	var pl:=SpringBoneCollisionPlane3D.new(); springs.add_child(pl); pl.position=Vector3(0,.03,0)
 	var sks:SpringBoneCollisionSphere3D
 	if meta.has("skirt"): sks=SpringBoneCollisionSphere3D.new(); springs.add_child(sks); sks.bone_name="hips"; sks.radius=meta.skirt[0]; sks.position_offset=Vector3(0,meta.skirt[1],0)
 	for k in meta.chains:
@@ -153,9 +154,15 @@ func apply()->void:
 	if ground>.01: # подошвы на земле: сдвиг таза на высоту нижней стопы
 		var d:=minf(sk.get_bone_global_pose(fl).origin.y,sk.get_bone_global_pose(fr).origin.y)-foot0; gy=d if fade>=1.0 else lerpf(gy,d,.5); sk.set_bone_pose_position(bi[idx.hips],sk.get_bone_pose_position(bi[idx.hips])-Vector3(0,gy*ground,0))
 	if two: ik_left()
+	if bow_w>0.0 and weapon_l: bow_up()
 	for s in ["l","r"]:
 		var g:=grip_l if s=="l" and not two and weapon_l==null else grip_r if s=="r" else 1.0; var m:=-1.0 if s=="l" else 1.0
 		if g<1.0: sk.set_bone_pose_rotation(sk.find_bone("fa."+s),sk.get_bone_rest(sk.find_bone("fa."+s)).basis.get_rotation_quaternion()*Quaternion(Vector3.FORWARD if s=="l" else Vector3.BACK,(1-g)*1.0*m*-1)); sk.set_bone_pose_rotation(sk.find_bone("fb."+s),sk.get_bone_rest(sk.find_bone("fb."+s)).basis.get_rotation_quaternion()*Quaternion(Vector3.FORWARD if s=="l" else Vector3.BACK,(1-g)*1.3*m*-1))
+## Лук в натяжении стоит вертикально, тетива к себе
+var bow_w:=0.0
+func bow_up()->void:
+	var par:Node3D=weapon_l.get_parent(); var i:=sk.find_bone("grip.l"); var g:=sk.global_transform.basis.orthonormalized()*sk.get_bone_global_pose(i).basis.orthonormalized(); var f:=global_basis.orthonormalized().z; var z:=(Vector3.UP+global_basis.orthonormalized().x*.16).normalized(); var x:=(-f-z*(-f).dot(z)).normalized(); var goal:=Basis(x,z,x.cross(z))
+	weapon_l.basis=Basis(Quaternion.IDENTITY.slerp((g.inverse()*goal).get_rotation_quaternion(),bow_w)); if par==null: return
 func turn(bone:String,axis:Vector3,deg:float)->void:
 	var i:int=bi[idx[bone]]; var p:=sk.get_bone_parent(i); var pb:=sk.get_bone_global_pose(p).basis.get_rotation_quaternion() if p>=0 else Quaternion.IDENTITY; sk.set_bone_pose_rotation(i,(pb.inverse()*Quaternion(axis,deg_to_rad(deg))*pb*sk.get_bone_pose_rotation(i)).normalized())
 func gset(i:int,g:Quaternion)->void: var p:=sk.get_bone_parent(i); sk.set_bone_pose_rotation(i,(sk.get_bone_global_pose(p).basis.get_rotation_quaternion().inverse()*g).normalized())

@@ -41,6 +41,7 @@ func alert(delay:=0.0)->void:
 func _physics_process(d0:float)->void:
 	if gone or rig==null: return
 	var h:=hero(); if h==null: return
+	if kind=="archer": rig.bow_w=move_toward(rig.bow_w,1.0 if st=="atk" and cur.get("n","")=="shot" else 0.0,d0*4.0)
 	var D:=global_position.distance_to(h.global_position); dorm=D>58.0 and st=="rest"; rig.visible=D<(130.0 if boss else 75.0); if dorm: return
 	skip+=1; acc+=d0; if D>22 and st=="rest" and skip%(3 if D<40 else 8)!=0: return
 	var dt:=base(acc if st=="rest" else d0); acc=0.0
