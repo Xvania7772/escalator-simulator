@@ -22,7 +22,7 @@ const CH:={
 	"wrap":["hessian_230",Color(.40,.34,.27),{"scale":2.4,"dirt":.8}],
 	"glove":["brown_leather",Color(.19,.155,.135),{"scale":2.0,"dirt":.5,"rough":.8,"nstr":.9}],
 	"cord":["rough_linen",Color(.34,.034,.028),{"spec":.12,"scale":3.0,"dirt":.45,"vary":.35,"back":.1}],
-	"scarf":["rough_linen",Color(.46,.018,.014),{"spec":.12,"scale":1.7,"dirt":.35,"keep":.2,"back":.10,"nstr":1.2}],
+	"scarf":["rough_linen",Color(.50,.014,.010),{"spec":.03,"scale":1.7,"dirt":.35,"keep":.2,"back":.10,"nstr":1.2}],
 	"cloak":["hessian_230",Color(.185,.170,.165),{"spec":.12,"scale":1.5,"dirt":.85,"back":.10,"nstr":1.5}],
 	"straw":["reed_roof_04",Color(.36,.27,.165),{"scale":1.0,"dirt":.8,"keep":.5,"back":.25,"vary":.45,"nstr":1.6}],
 	"strawdark":["reed_roof_04",Color(.27,.20,.13),{"dirt":.5}],
@@ -94,7 +94,7 @@ const EN:={
 	"plaster":["prop","clay_plaster",Color(.62,.58,.52),{"scale":1.0,"keep":.4,"gain":1.3,"dirt":.9,"worn":Color(.20,.155,.11),"worn_amt":.62}],
 	"plaster_l":["prop","clay_plaster",Color(.72,.70,.66),{"scale":1.0,"keep":.3,"gain":1.3,"dirt":.8}],
 	"clay":["prop","clay_plaster",Color(.42,.33,.235),{"scale":1.0,"gain":1.25,"dirt":.9,"worn":Color(.12,.085,.055),"worn_amt":.70}],
-	"torii_red":["prop","weathered_peeling_timber",Color(.50,.050,.030),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
+	"torii_red":["prop","weathered_peeling_timber",Color(.66,.070,.040),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
 	"torii_black":["prop","weathered_planks",Color(.075,.072,.078),{"scale":1.0,"keep":.2,"rough":.8,"moss":.25,"edge":Color(.18,.16,.15),"edge_amt":.5}],
 	"plaque":["prop","weathered_planks",Color(.13,.085,.05),{"scale":2.0}],
 	"wood_dark":["prop","weathered_planks",Color(.145,.115,.095),{"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
@@ -144,7 +144,7 @@ static func get_mat(n:String)->Material:
 	elif n=="coal_hot": m=sm("coal",{})
 	elif n=="ink": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.02,.018,.02); s.roughness=.8; m=s
 	elif n.begins_with("m_") and tex(n+"_diff"):
-		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.40,.43,.26),"back":.22,"flex":.55})
+		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.56,.58,.36) if n.begins_with("m_fern") else Color(.5,.53,.32),"back":.30,"flex":.55})
 		else: m=sm("prop",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"arm":tex(n+"_arm"),"tint":Color(.44,.44,.45),"keep":.8,"moss":.35 if "rock" in n else .1,"vary":.2,"damp":1.0})
 	if m==null: push_warning("нет материала "+n); m=StandardMaterial3D.new()
 	cache[n]=m; return m

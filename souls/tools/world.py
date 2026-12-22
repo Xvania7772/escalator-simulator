@@ -108,7 +108,7 @@ def put(n,x,y,yaw=0,s=1.,z=None,tx=0,ty=0,dz=0,sc=None,col=True,seed=None):
 def lamp(x,y,z,e=1.,r=7.,c='fire',flick=1,fog=1.): LAMP.append(dict(p=[x,y,z],e=e,r=r,c=c,f=flick,fog=fog))
 def lantern(x,y,yaw=0,lit=1,k=None,e=1.):
     z=put(k or ('lantern%d'%rng.integers(2)),x,y,yaw,rng.uniform(.93,1.06),tx=rng.normal()*.03,ty=rng.normal()*.03)
-    if lit: lamp(x,y,z+1.36,e)
+    if lit: lamp(x+.46*math.sin(yaw),y-.46*math.cos(yaw),z+1.18,e) # чуть впереди чаши: иначе свет не попадает на сам камень
     else: INS[-1][-1]=1 # погашен
 def free(x,y,r):
     for b in BLOCK.g.get((int(x//6),int(y//6)),()):
