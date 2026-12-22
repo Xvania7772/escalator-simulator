@@ -95,7 +95,7 @@ const EN:={
 	"plaster":["prop_see","clay_plaster",Color(.62,.58,.52),{"scale":1.0,"keep":.4,"gain":1.3,"dirt":.9,"worn":Color(.20,.155,.11),"worn_amt":.62}],
 	"plaster_l":["prop_see","clay_plaster",Color(.72,.70,.66),{"scale":1.0,"keep":.3,"gain":1.3,"dirt":.8}],
 	"clay":["prop_see","clay_plaster",Color(.42,.33,.235),{"scale":1.0,"gain":1.25,"dirt":.9,"worn":Color(.12,.085,.055),"worn_amt":.70}],
-	"torii_red":["prop_see","weathered_peeling_timber",Color(.66,.070,.040),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
+	"torii_red":["prop_see","weathered_peeling_timber",Color(.62,.105,.052),{"scale":1.0,"keep":.05,"gain":1.9,"lacq":.80,"vary":.18,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
 	"torii_black":["prop_see","weathered_planks",Color(.075,.072,.078),{"scale":1.0,"keep":.2,"rough":.8,"moss":.25,"edge":Color(.18,.16,.15),"edge_amt":.5}],
 	"plaque":["prop","weathered_planks",Color(.13,.085,.05),{"scale":2.0}],
 	"wood_dark":["prop_see","weathered_planks",Color(.235,.190,.155),{"snowk":.0,"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],

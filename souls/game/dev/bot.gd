@@ -137,6 +137,14 @@ func budget()->void: # сколько треугольников и вызово
 			if k in ["тени","лампы"]: g.w.set_process(true); g.w.lt=0; g.air.moon.shadow_enabled=true
 		print("БЮДЖЕТ ",q[0],": ",", ".join(r)); if G.args.has("pics"): await shot("b_"+str(P.find(q)))
 	get_tree().quit()
+func levels3()->void: # одна точка на трёх уровнях графики: --bot=levels3 --start=x,y --look=градусы. Настройки на диск не пишутся
+	var vp:=get_viewport(); vp.mesh_lod_threshold*=vp.get_visible_rect().size.y/1080.0*(DisplayServer.window_get_size().y/vp.get_visible_rect().size.y)
+	var a:PackedStringArray=String(G.args.start).split(","); g.place_hero(Vector3(float(a[0]),0,-float(a[1])),deg_to_rad(float(G.args.get("look","180"))))
+	for f in g.foes.values(): f.hp=9e6
+	h.hp=9e6; await secs(1.2)
+	for q in [0,1,2]:
+		G.cfg.gfx=q; g.gfx(); await secs(.6); await info(); var v:=await info(); print("УРОВЕНЬ ",q,": ",v.x/1000,"к треугольников, ",v.y," вызовов"); await shot("%s_%d"%[G.args.get("name","l"),q])
+	get_tree().quit()
 func info()->Vector2i:
 	pic(true)
 	for i in 3: await RenderingServer.frame_post_draw

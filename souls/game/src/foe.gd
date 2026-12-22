@@ -1,7 +1,7 @@
 class_name Foe extends Fighter
 ## Враг: замечает, подходит, кружит, бьёт по очереди с соседями. Боссы — в boss.gd.
 var d:={}; var kind:=""; var id:=""; var home:=Vector3.ZERO; var hyaw:=0.0; var active:=false; var boss:=false; var backstab:=true; var cd:=1.0; var cur:={}; var part:=0; var path:PackedVector3Array; var path_t:=0.0; var side:=1.0; var side_t:=0.0; var rest:="stand"; var phase:=1; var ally_t:=-1.0; var bow:=false; var see_t:=0.0; var gone:=false; var behind:=false; var skip:=0; var hat:=0.0; var patrol:=[]; var pi_:=0; var pwait:=0.0; var used:={}; var lost_t:=0.0; var dorm:=false; var acc:=0.0; var peace:=false; var o_:={}
-static var tokens:=0
+static var tokens:=0; static var lull:=0; static var lull_by:=0 # затишье: после чужой атаки остальные ждут, чтобы у героя было окно ответить
 func setup(k:String,o:={})->Foe:
 	o_=o; kind=k; d=Foes.D()[k]; id=o.get("id",""); rad=d.get("rad",.36); tall=d.get("tall",1.75); team=1; boss=d.get("boss",false); title=d.name; hpmax=d.hp*o.get("hpk",1.0); hp=hpmax; poisemax=d.poise; poise=poisemax; bow=o.get("bow",false); rest=o.get("rest","stand"); patrol=o.get("patrol",[])
 	body(d.model,d.get("scale",1.0))
@@ -96,7 +96,7 @@ func walk_to(p:Vector3,sp:float,dt:float,turn:=6.0)->void:
 		while path.size()>1 and flat(path[0])<.55: path.remove_at(0)
 		if path.size(): goal=path[0]
 	var dv:=goal-global_position; dv.y=0; face(goal,turn,dt); mv=mv.move_toward(dv.normalized()*sp*clampf(cos(minf(1.57,ang(goal))),.25,1.0),dt*18)
-func busy()->bool: return tokens>=(1 if G.s.lvl.hp+G.s.lvl.str<6 else 2)
+func busy()->bool: return (Engine.get_physics_frames()<lull and lull_by!=get_instance_id()) or tokens>=(1 if G.s.lvl.hp+G.s.lvl.str<6 else 2)
 func chase(dt:float,h:Player,D:float)->void:
 	if h.dead: to("back"); return
 	if D>28 or home.distance_to(global_position)>34:
@@ -144,7 +144,9 @@ func striking(dt:float)->void:
 		if boss or flat(hero().global_position)<cur.max+1.5: part+=1; begin(tune(cur.s[part])); return
 	if t>=atk.end:
 		var then:String=atk.get("then",""); finish(); cd=randf_range(d.cd[0],d.cd[1]); rig.stop(.25); to(then if then!="" else "chase"); if then=="hop": rig.play("Dodge_Backward",PackedVector2Array([Vector2(0,.05),Vector2(.5,1)]),.08)
-func finish()->void: if hold: hold=false; tokens=maxi(0,tokens-1)
+func finish()->void:
+	if not hold: return
+	hold=false; tokens=maxi(0,tokens-1); lull=Engine.get_physics_frames()+int((1.0 if G.s.lvl.hp+G.s.lvl.str<6 else .6)*Engine.physics_ticks_per_second); lull_by=get_instance_id()
 func to(s:String)->void:
 	if st=="atk" and s!="atk": finish()
 	super(s); if s in ["chase","circle"]: rig.two=d.get("two",false)

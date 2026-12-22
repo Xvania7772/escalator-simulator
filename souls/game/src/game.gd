@@ -4,7 +4,7 @@ static var me:Game
 var w:World; var air:Air; var hero:Player; var cam:Cam; var ui:UI; var foes:={}; var bosses:={}; var mode:="load"; var in_fight:=false; var hot:=false; var boss:Boss; var acts:=[]; var near_:Dictionary={}; var skip:=false; var braz:={}; var zone:=-1; var lost_n:Node3D; var wall:MeshInstance3D; var wallm:ShaderMaterial; var arena:=Vector3.ZERO; var arena_r:=0.0; var hints:=[]; var suzus:=[]; var secrets:=[]; var ghost:Rig; var bell_t:=3.0; var orins:={}; var gendzo:Rig; var gates:={}; var bell:Node3D; var bell_a:=0.0; var bell_v:=0.0; var t:=0.0; var ended:=false; var steps_n:=[]; var last_rig:Boss; var beam:Node3D; var calm:=0.0; var menu_cam:=0; var sitter:Rig; signal said(n:String); signal ready_
 static func ev(n:String,o:Dictionary)->void: if me: me.on_ev(n,o)
 func _ready()->void:
-	me=self; Fighter.all.clear(); Foe.tokens=0; ui=UI.new(); add_child(ui); Snd.setup(self); Fx.root=self; ui.loading(true); await frames(3); build(); await frames(2)
+	me=self; Fighter.all.clear(); Foe.tokens=0; Foe.lull=0; ui=UI.new(); add_child(ui); Snd.setup(self); Fx.root=self; ui.loading(true); await frames(3); build(); await frames(2)
 func frames(n:int)->void: for i in n: await get_tree().process_frame
 func build()->void:
 	var t0:=Time.get_ticks_msec(); w=World.new(); add_child(w); w.build(DisplayServer.get_name()!="headless"); await frames(1); ui.loadp(.45)
