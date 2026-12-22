@@ -47,7 +47,7 @@ func fight(f:Foe,dt:float)->void:
 		return
 	# опасность: любой враг, что вот-вот ударит, или летящий снаряд
 	var th:=99.0; var tf:Foe=f
-	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<(9.0 if q is Boss else 6.0): var x:=threat(q); if x<th: th=x; tf=q
+	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<(9.0 if q is Boss else 6.0): var x:=threat(q); if x<th and (q is Boss or h.flat(q.global_position)-q.rad<float(q.cur.get("max",3.0))+.9): th=x; tf=q # чужой удар, который не достанет, не повод тратить дыхание
 	var shotv:=false
 	for s in g.get_children(): if s is Shot and not s.done: var r:Vector3=h.chest()-s.global_position; var v:Vector3=s.v; var ti:=(r.length()-(.8 if s.kind!="arrow" else 0.0))/maxf(1,v.length()); if v.normalized().dot(r.normalized())>.8 and ti<.25: shotv=true
 	var key:=str(tf.get_instance_id())+str(tf.atk.get("c",""))+str(snappedf(tf.t,.0)) if false else ""
@@ -62,6 +62,12 @@ func fight(f:Foe,dt:float)->void:
 	if h.hp<h.hpmax*.5 and G.s.gourds>0 and th>=99 and (d>3.5 or f.st in ["broken"] or f.st=="atk"):
 		if h.st=="move": halt(); tap("heal"); react=.2
 		return
+	var c:=Vector3.ZERO; var nn:=0
+	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<7.0: c+=q.global_position; nn+=1
+	if nn>=2 and h.stam<34 and h.st=="move":
+		var o:=h.global_position-c/nn; o.y=0; o=o.normalized() # против группы: отойти и отдышаться
+		for k in 6: if World.me.sdf(h.global_position.x+o.x*2.0,h.global_position.z+o.z*2.0)<1.0: o=o.rotated(Vector3.UP,.9*side)
+		walk(h.global_position+o*3); return
 	if d>1.5+(.6 if G.s.weapon=="naginata" else 0.0): toward(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
 	elif safe and h.stam>32 and react<=0 and h.st=="move": walk(f.global_position); tap("light"); react=.36
 	elif safe and h.st=="atk" and h.combo<(3 if f.st in ["broken","downed"] or not f is Boss else 2) and h.stam>40 and react<=0: tap("light"); react=.32
@@ -161,8 +167,11 @@ func calm_ui()->void: # дочитать разговоры и записки
 		n+=1; if n%50==25 and (g.ui.sayi or (g.ui.modal.size() and g.ui.modal[-1].has_meta("page"))): await tap("use")
 		elif g.ui.modal.size() and not g.ui.modal[-1].has_meta("page") and n%60==59: return
 		await tick_()
+var foc:Foe
 func step_frame(p:Vector3,run:bool)->void: # кадр дороги: драться, лечиться или идти
-	var f:=foe_near(15.0); if f and (absf(f.global_position.y-h.global_position.y)>4 or f.st=="back"): f=null
+	var f:=foe_near(15.0)
+	if foc and is_instance_valid(foc) and not foc.dead and not foc.gone and foc.active and foc.st!="back" and h.flat(foc.global_position)<7.0 and f and h.flat(foc.global_position)<h.flat(f.global_position)+3.0: f=foc # добиваем начатого
+	foc=f; if f and (absf(f.global_position.y-h.global_position.y)>4 or f.st=="back"): f=null
 	if not h.can_ctl(): halt(); return
 	if f:
 		fightt+=1.0/60; fight(f,1.0/60); stuck_t=0

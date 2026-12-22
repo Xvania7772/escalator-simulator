@@ -30,14 +30,17 @@ func can_see(h:Player)->bool:
 	if D>4.5 and ang(h.global_position)>1.45: return false
 	if absf(h.global_position.y-global_position.y)>5.0: return false
 	return h.seen(self)
-func alert(delay:=0.0)->void:
+func alert(delay:=0.0,called:=false)->void:
 	if active or dead: return
 	if delay>0: ally_t=delay; return
 	active=true; lost_t=0.0; tgt=hero(); if rest in ["sit","lie","still"]: to("rise"); rig.st_idle=.45; rig.ground=1.0; var c:={"sit":"Sit_Floor_StandUp","lie":"Skeletons_Awaken_Floor","still":"Skeletons_Awaken_Standing"}[rest] as String; rig.play(c,PackedVector2Array(),.2); Snd.at("rise",global_position,-4)
 	elif bow: to("bow"); 
 	else: to("chase")
 	rig.idle=d.idle; rig.two=d.get("two",false) and st!="rise"; cd=randf_range(.2,.8)
-	for f in all: if f is Foe and f!=self and not f.active and not f.boss and f.global_position.distance_to(global_position)<7.5 and f.st=="rest": f.alert(randf_range(.25,.9))
+	if called: return # позванный дальше не зовёт, иначе встаёт вся деревня
+	var L:=all.filter(func(f): return f is Foe and f!=self and not f.active and not f.dead and not f.boss and f.st=="rest" and f.global_position.distance_to(global_position)<7.5)
+	L.sort_custom(func(a,b): return a.global_position.distance_squared_to(global_position)<b.global_position.distance_squared_to(global_position))
+	for f in L.slice(0,2): f.alert(randf_range(.25,.9))
 func _physics_process(d0:float)->void:
 	if gone or rig==null: return
 	var h:=hero(); if h==null: return
@@ -45,7 +48,7 @@ func _physics_process(d0:float)->void:
 	var D:=global_position.distance_to(h.global_position); dorm=D>58.0 and st=="rest"; rig.visible=D<(130.0 if boss else 75.0); rig.near_by(D); if dorm: return
 	skip+=1; acc+=d0; if D>22 and st=="rest" and skip%(3 if D<40 else 8)!=0: return
 	var dt:=base(acc if st=="rest" else d0); acc=0.0
-	if ally_t>0: ally_t-=dt; if ally_t<=0: alert()
+	if ally_t>0: ally_t-=dt; if ally_t<=0: alert(0.0,true)
 	cd-=dt; rig.lookw=move_toward(rig.lookw,.5 if active and st in ["chase","circle"] else 0.0,dt*3)
 	var ph:=fmod(phase,9)
 	if ph<0: return

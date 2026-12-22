@@ -27,13 +27,20 @@ static func near(c:Vector2i)->Vector2i: # ближайшая свободная 
 		for y in range(-r,r+1): for x in range(-r,r+1): if maxi(absi(x),absi(y))==r: var q:=c+Vector2i(x,y); if x*x+y*y<bd and g.is_in_boundsv(q) and not g.is_point_solid(q): bd=x*x+y*y; best=q
 		if bd<1e8: return best
 	return c
+static func side(p:Vector3)->Vector2i: # свободная клетка с той же стороны столба или стены, где стоит p
+	var c:=cell(p); if g.is_in_boundsv(c) and not g.is_point_solid(c): return c
+	var sp:=World.me.get_world_3d().direct_space_state; var L:=[]
+	for y in range(-3,4): for x in range(-3,4): var q:=c+Vector2i(x,y); if g.is_in_boundsv(q) and not g.is_point_solid(q): L.append([pos(q).distance_squared_to(p),q])
+	L.sort_custom(func(a,b): return a[0]<b[0])
+	for l in L: if sp.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*.7,pos(l[1])+Vector3.UP*.7,1)).is_empty(): return l[1]
+	return near(c)
 static func line(a:Vector3,b:Vector3)->bool:
 	var n:=int(Vector2(a.x-b.x,a.z-b.z).length()*4.0)+1
 	for i in n+1: var c:=cell(a.lerp(b,float(i)/n)); if not g.is_in_boundsv(c) or g.is_point_solid(c): return false
 	return true
 static func path(a:Vector3,b:Vector3)->PackedVector3Array: # срезаем углы, чтобы не шагать по клеткам
 	var o:=PackedVector3Array(); if g==null: return o
-	var L:=g.get_id_path(near(cell(a)),near(cell(b)),true); if L.is_empty(): return o
+	var L:=g.get_id_path(side(a),side(b),true); if L.is_empty(): return o
 	var i:=0; o.append(pos(L[0]))
 	while i<L.size()-1:
 		var k:=mini(i+14,L.size()-1); var p:=pos(L[i])

@@ -10,7 +10,7 @@ static func burst(p:Vector3,o:Dictionary)->GPUParticles3D:
 	if o.get("spin",0)>0: m.angle_min=-180; m.angle_max=180; m.angular_velocity_min=-o.spin; m.angular_velocity_max=o.spin
 	if o.get("align",false): g.transform_align=GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
 	else: m.particle_flag_rotate_y=o.get("ry",false)
-	var cv:=Curve.new(); cv.add_point(Vector2(0,o.get("k0",1.0))); cv.add_point(Vector2(1,o.get("k1",0.0))); var ct:=CurveTexture.new(); ct.curve=cv; m.scale_curve=ct
+	var cv:=Curve.new(); cv.add_point(Vector2(0,o.get("k0",1.0))); cv.add_point(Vector2(.22,o.get("km",lerpf(o.get("k0",1.0),o.get("k1",0.0),.22)))); cv.add_point(Vector2(1,o.get("k1",0.0))); var ct:=CurveTexture.new(); ct.curve=cv; m.scale_curve=ct
 	if o.get("fade",false): var gr:=Gradient.new(); gr.set_color(0,Color(1,1,1,1)); gr.set_color(1,Color(1,1,1,0)); var gt:=GradientTexture1D.new(); gt.gradient=gr; m.color_ramp=gt
 	g.process_material=m; g.draw_pass_1=o.mesh; root.add_child(g); g.global_position=p; g.emitting=true; g.get_tree().create_timer(o.life+.4).timeout.connect(g.queue_free); return g
 static func q(name:String,sz:Vector2)->Mesh:
@@ -22,7 +22,7 @@ static func blood(p:Vector3,d:Vector3,n:=22,c:=Color(.20,.008,.006))->void: # т
 	burst(p,{"n":n,"life":.55,"v":5.0,"dir":d*1.2+Vector3.UP*.5,"spread":34.0,"g":-12.0,"c":c,"mesh":q("drop",Vector2(.05,.17)),"align":true}); burst(p,{"n":5,"life":.38,"v":1.4,"dir":d,"spread":40.0,"g":-1.0,"c":Color(c.r,c.g,c.b,.75),"s0":.7,"s1":1.5,"k0":.5,"k1":1.3,"fade":true,"spin":60,"mesh":q("ink",Vector2(.5,.5))})
 static func puff(p:Vector3,c:=Color(.45,.40,.36),s:=.7,n:=7)->void: burst(p+Vector3.UP*.08,{"n":n,"life":.8,"v":1.5*s,"spread":80.0,"g":.3,"damp":1.5,"c":Color(c.r,c.g,c.b,.30),"s0":.6*s,"s1":1.4*s,"k0":.4,"k1":1.3,"fade":true,"spin":40,"mesh":q("smoke",Vector2(1,1))})
 static func splash(p:Vector3,k:=1.0)->void:
-	var y:=World.me.water if World.me else p.y; burst(Vector3(p.x,y+.02,p.z),{"n":int(8+16*k),"life":.55,"v":2.2+2.6*k,"spread":38.0,"g":-11.0,"c":Color(.75,.85,.88,.8),"s0":.4,"s1":1.0+k*.5,"mesh":q("drop",Vector2(.035,.11)),"align":true})
+	var y:=World.me.water if World.me else p.y; burst(Vector3(p.x,y+.02,p.z),{"n":int(8+16*k),"life":.55,"v":2.2+2.6*k,"spread":38.0,"g":-11.0,"c":Color(.34,.42,.45),"box":.10+.05*k,"k0":.15,"km":1.0,"s0":.4,"s1":1.0+k*.4,"mesh":q("drop",Vector2(.035,.11)),"align":true})
 static func leaves(p:Vector3,n:=10)->void: burst(p+Vector3.UP*.1,{"n":n,"life":1.5,"v":2.6,"spread":60.0,"g":-2.2,"damp":1.2,"spin":260,"ry":true,"k1":.8,"mesh":World.mesh("leaf"),"s0":.8,"s1":1.4})
 static func embers(p:Vector3,n:=40,r:=.5,c:=Color(1,.42,.10))->void: burst(p,{"n":n,"life":1.6,"v":1.3,"spread":50.0,"g":.9,"box":r,"ex":.5,"c":c*3.0,"s0":.4,"s1":1.1,"mesh":q("dot",Vector2(.035,.035))})
 static func flash(p:Vector3,c:Color,e:float,life:float,r:=5.0)->void:

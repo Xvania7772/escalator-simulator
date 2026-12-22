@@ -19,7 +19,7 @@ note('names',16.5,57.5); item('ore',18.2,71.6); item('seed',1.6,75.2); suzu(0,10
 # --- зона 2: тории
 note('torii',32.6,78.5); suzu(2,35,80,4); foe('foot',40.2,91,S_); foe('archer',45.6,104.6,S_); foe('foot',45,111,S_,rest='sit',bow=True)
 foe('yari',60.5,117.6,W_,bow=True); item('naginata',65.5,120.6); note('nun',66.4,117.0)
-foe('yari',34,118.8,E_); foe('foot',24.5,120.2,E_); foe('archer',14,117,E_); item('ore',21.6,121.7); foe('foot',5,109.5,E_,rest='lie')
+foe('foot',31,119.3,E_); foe('yari',23.5,120.2,E_); foe('archer',14,117,E_); item('ore',21.6,121.7); foe('foot',5,109.5,E_,rest='lie')
 foe('hollow',-13.2,103.2,E_,rest='still'); item('ribbon',-8.2,96.2); note('draw',-15.2,99.6); suzu(1,-12,100,5)
 obj('sgate',-15.3,94.4,.45,id='gateA',kind='gate')
 foe('foot',-20.2,117,S_,patrol=[[-20.4,117],[-19.4,126.5]]); foe('yari',-17.4,131.5,S_); foe('archer',-13.0,139.8,S_)
