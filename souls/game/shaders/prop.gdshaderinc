@@ -23,7 +23,8 @@ void fragment(){ vec3 a,r,nm;
 	float up=N.y; float sl=snowat(wp.y,n)*snowk; float ms=moss*(1.0-sl)*smoothstep(.40,.78,up*.55+n*.62+(1.0-ao)*.18-COLOR.g*.2); a=mix(a,moss_col*(.55+1.3*n2*n+.5*l),ms);
 	float wet=wetness*damp*(.6+.4*n); a*=mix(1.0,.62,wet);
 	float sn=sl*smoothstep(.30,.62,up+.5*(n-.45)+.10*(n2-.5))*smoothstep(.12,.5,ao); a=mix(a,vec3(.74,.79,.88)*(.88+.16*n2),sn);
-	ALBEDO=a*mix(.42,1.0,ao); METALLIC=metal*(1.0-ms)*(1.0-sn)*(1.0-e*.0); float ro=clamp(mix(r.g*rough,.40+.22*l,coat*(1.0-e))+.25*ms,0.05,1.0); ro=mix(ro,.30,wet*(1.0-ms*.6)*smoothstep(.25,.7,n+up*.15)); ROUGHNESS=mix(ro,.85,sn); SPECULAR=.35*(1.0-.5*ms); AO=mix(.38,1.0,ao); AO_LIGHT_AFFECT=.4;
+	float cr=sl*(1.0-smoothstep(.25,.75,ao))*.85; a=mix(a,vec3(.50,.56,.68),cr); // снег набился в швы и щели
+	ALBEDO=a*mix(mix(.42,.86,sl),1.0,ao); METALLIC=metal*(1.0-ms)*(1.0-sn)*(1.0-e*.0); float ro=clamp(mix(r.g*rough,.40+.22*l,coat*(1.0-e))+.25*ms,0.05,1.0); ro=mix(ro,.30,wet*(1.0-ms*.6)*smoothstep(.25,.7,n+up*.15)); ROUGHNESS=mix(ro,.85,sn); SPECULAR=.35*(1.0-.5*ms); AO=mix(.38,1.0,ao); AO_LIGHT_AFFECT=.4;
 #ifdef TRI
 	NORMAL=normalize((VIEW_MATRIX*vec4(mix(N,normalize(wn),sn*.7),0.0)).xyz)*1.0;
 #else

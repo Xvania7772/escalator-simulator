@@ -337,7 +337,7 @@ func boss_dead(b:Boss)->void:
 		"bride": await wait(3.2); ui.banner("Вода отпустила её"); give("comb"); smith_state()
 		"last": last_scene(b); return
 	await wait(1.0); G.save()
-func douse(on:bool)->void: create_tween().tween_property(w,"bride_on",0.0 if on else 1.0,.8 if on else 2.5); air.over={"L":Color(.42,.62,.85),"Le":2.0,"ae":1.15,"amb":Color(.15,.28,.40),"fc":Color(.026,.050,.072),"hor":Color(.07,.12,.16),"vd":.012,"mist":.10,"exp":1.30,"fd":.014}; create_tween().tween_property(air,"overw",1.0 if on else 0.0,1.0)
+func douse(on:bool)->void: create_tween().tween_property(w,"bride_on",0.0 if on else 1.0,.8 if on else 2.5); air.over={"L":Color(.42,.62,.85),"Le":2.9,"ae":1.15,"amb":Color(.15,.28,.40),"fc":Color(.026,.050,.072),"hor":Color(.07,.12,.16),"vd":.012,"mist":.10,"exp":1.72,"fd":.014}; create_tween().tween_property(air,"overw",1.0 if on else 0.0,1.0)
 func storm(on:bool,snap:=false)->void:
 	air.over={"L":Color(.62,.66,.85),"Le":.9,"ae":.75,"hor":Color(.30,.28,.34),"glow":Color(.35,.18,.12),"fc":Color(.15,.15,.20),"fd":.030,"vd":.030,"wind":Vector4(1,.3,1.8,2.2),"exp":1.15,"flake":1.0}
 	if snap: air.overw=0.0

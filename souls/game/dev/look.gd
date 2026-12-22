@@ -12,6 +12,7 @@ func _ready()->void:
 		var x:=float(h[0]); var y:=float(h[1]); r.position=Vector3(x,w.h(x,-y)+.03,-y); r.rotation_degrees.y=float(h[2]); r.reset_springs(); r.play(h[3],PackedVector2Array(),.001,{"hold":true,"to":float(h[4])}); RenderingServer.global_shader_parameter_set("hero_pos",r.position)
 		if a.has("relax"): Cast.relaxed(r)
 	if a.has("hq"): var vp:=get_viewport(); vp.msaa_3d=Viewport.MSAA_4X; vp.anisotropic_filtering_level=Viewport.ANISOTROPY_8X # как в сборке
+	for o in w.j.obj: if o.t=="bell": var bl:=World.piece("bell"); add_child(bl); bl.scale=Vector3.ONE*2.0; bl.position=Vector3(o.x,o.z,-o.y)
 	var more:=[]
 	for q in (String(a.cast).split("|") if a.has("cast") else PackedStringArray()): # модель,x,y,поворот,клип,фаза,рост,оружие,левое,двумя,параметр
 		var h:Array=q.split(","); var m:=Rig.new(); add_child(m); m.setup(h[0]); var x:=float(h[1]); var y:=float(h[2]); m.scale=Vector3.ONE*(float(h[6]) if h.size()>6 else 1.0)
