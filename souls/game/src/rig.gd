@@ -12,7 +12,7 @@ static func load_db()->void:
 			h[f]=Vector3(d[b+nb*4],d[b+nb*4+1],d[b+nb*4+2])
 		CL[k]={"q":q,"h":h,"n":F,"t":float(j.clips[k][2])}
 static func dur(c:String)->float: load_db(); return CL[c].t
-var sk:Skeleton3D; var bi:PackedInt32Array; var meta:={}; var leg:=2.36; var hips0:Vector3; var nb:=0
+var mdl:Node3D; var sk:Skeleton3D; var bi:PackedInt32Array; var meta:={}; var leg:=2.36; var hips0:Vector3; var nb:=0
 var pose:Array[Quaternion]=[]; var hips:=Vector3.ZERO; var snap:Array[Quaternion]=[]; var snaph:=Vector3.ZERO; var fade:=1.0; var fade_t:=.15
 var tA:Array[Quaternion]=[]; var tB:Array[Quaternion]=[]
 # ходьба
@@ -21,14 +21,18 @@ var idle:="Idle"; var walk:="Walking_A"; var run:="Running_A"; var back:="Walkin
 var act:={}; var at:=0.0; var up:={}; var upt:=0.0; var upw:=0.0; var freeze:=0.0; var tscale:=1.0
 # поправки
 var add:={}; var kick:=Vector3.ZERO; var kickv:=Vector3.ZERO; var look:=Vector2.ZERO; var lookw:=0.0; var twist:=0.0; var lean:=Vector2.ZERO; var tuck:=0.0; var roll:=0.0; var rollax:=Vector3.RIGHT
-var two:=false; var grip_off:=-.20; var grip_l:=.55; var grip_r:=1.0; var springs:SpringBoneSimulator3D; var weapon_r:Node3D; var weapon_l:Node3D; var idx:={}; var drive:=true; var lod_skip:=0; var stance:={}
+var two:=false; var grip_off:=-.20; var grip_l:=.55; var grip_r:=1.0; var springs:SpringBoneSimulator3D; var weapon_r:Node3D; var weapon_l:Node3D; var idx:={}; var drive:=true; var lod_skip:=0; var stance:={}; var straight:=.0; var st_idle:=.62; var st_move:=.18; var st_act:=.22; var ground:=1.0; var foot0:=.09; var lb:PackedInt32Array; var lr:Array[Quaternion]=[]; var fl:=-1; var fr:=-1; var gy:=0.0
 const UP:=["spine","chest","head","upperarm.l","lowerarm.l","wrist.l","hand.l","handslot.l","upperarm.r","lowerarm.r","wrist.r","hand.r","handslot.r"]; static var upm:PackedByteArray
 signal event(n:String)
 func setup(model:String)->Rig:
-	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
+	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); mdl=g; sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
+	for m in meshes_of(g): m.layers=3
 	meta=JSON.parse_string(FileAccess.get_file_as_string("res://models/%s.json"%model)); leg=meta.hipscale; nb=BN.size(); bi.resize(nb); pose.resize(nb); snap.resize(nb); tA.resize(nb); tB.resize(nb); upm.resize(nb)
 	for i in nb: var n:String=BN[i]; bi[i]=sk.find_bone(n.replace("handslot","grip")); idx[n]=i; upm[i]=1 if n in UP else 0
-	hips0=sk.get_bone_rest(bi[idx.hips]).origin; _springs(); sample(idle,0,pose); return self
+	hips0=sk.get_bone_rest(bi[idx.hips]).origin; fl=sk.find_bone("foot.l"); fr=sk.find_bone("foot.r"); foot0=sk.get_bone_global_rest(fl).origin.y
+	for b in ["upperleg.l","lowerleg.l","foot.l","upperleg.r","lowerleg.r","foot.r"]: lb.append(idx[b]); lr.append(sk.get_bone_rest(bi[idx[b]]).basis.get_rotation_quaternion())
+	_springs(); sample(idle,0,pose); return self
+static func meshes_of(n:Node)->Array: return n.find_children("*","MeshInstance3D",true,false)
 func meshes()->Array: return sk.find_children("*","MeshInstance3D",true,false)
 func set_param(n:String,v)->void:
 	for m in meshes(): m.set_instance_shader_parameter(n,v)
@@ -39,15 +43,20 @@ const SPR:={"cloak":[.9,.45,.055,.9],"scarf":[.35,.35,.02,.35],"hair":[1.3,.5,.0
 func _springs()->void:
 	if meta.chains.is_empty(): return
 	springs=SpringBoneSimulator3D.new(); springs.name="Springs"; sk.add_child(springs); springs.setting_count=meta.chains.size(); var i:=0
-	var cols:=[["hips",.150,.0,Vector3(0,.02,0)],["chest",.165,.0,Vector3(0,.02,0)],["upperleg.l",.085,.5,Vector3(0,.25,0)],["upperleg.r",.085,.5,Vector3(0,.25,0)],["lowerleg.l",.07,.42,Vector3(0,.18,0)],["lowerleg.r",.07,.42,Vector3(0,.18,0)]]
+	var cols:=[["hips",.150,.0,Vector3(0,.02,0)],["chest",.165,.0,Vector3(0,.02,0)],["upperleg.l",meta.get("thigh",.105),.5,Vector3(0,.25,0)],["upperleg.r",meta.get("thigh",.105),.5,Vector3(0,.25,0)],["lowerleg.l",.07,.42,Vector3(0,.18,0)],["lowerleg.r",.07,.42,Vector3(0,.18,0)]]
 	for c in cols:
 		var s:=SpringBoneCollisionCapsule3D.new() if c[2]>0 else SpringBoneCollisionSphere3D.new(); springs.add_child(s); s.bone_name=c[0]; s.radius=c[1]*meta.get("bulk",1.0); s.position_offset=c[3]
 		if c[2]>0: s.height=c[2]
+	var sks:SpringBoneCollisionSphere3D
+	if meta.has("skirt"): sks=SpringBoneCollisionSphere3D.new(); springs.add_child(sks); sks.bone_name="hips"; sks.radius=meta.skirt[0]; sks.position_offset=Vector3(0,meta.skirt[1],0)
 	for k in meta.chains:
 		var c:Dictionary=meta.chains[k]; var p:Array=SPR.get(c.kind,SPR.cloak); springs.set_root_bone_name(i,c.bones[0]); springs.set_end_bone_name(i,c.bones[-1]); springs.set_extend_end_bone(i,true); springs.set_end_bone_direction(i,SkeletonModifier3D.BONE_DIRECTION_PLUS_Y); springs.set_end_bone_length(i,c.tip)
-		springs.set_stiffness(i,p[0]); springs.set_drag(i,p[1]); springs.set_radius(i,p[2]); springs.set_gravity(i,p[3]); springs.set_gravity_direction(i,Vector3.DOWN); springs.set_enable_all_child_collisions(i,c.kind in ["cloak","train","hair","scarf"]); i+=1
+		springs.set_stiffness(i,p[0]); springs.set_drag(i,p[1]); springs.set_radius(i,p[2]); springs.set_gravity(i,p[3]); springs.set_gravity_direction(i,Vector3.DOWN); springs.set_enable_all_child_collisions(i,c.kind in ["cloak","train","hair","scarf"] or String(k).begins_with("ks"))
+		if sks and c.kind=="plate" and String(k).begins_with("ks"): springs.set_exclude_collision_count(i,1); springs.set_exclude_collision_path(i,0,springs.get_path_to(sks))
+		i+=1
 func attach(m:Node3D,left:=false)->void:
 	var b:=BoneAttachment3D.new(); b.bone_name="grip.l" if left else "grip.r"; sk.add_child(b); b.add_child(m)
+	for q in meshes_of(m): q.layers=3
 	if left: 
 		if weapon_l: weapon_l.get_parent().queue_free()
 		weapon_l=m
@@ -116,11 +125,18 @@ func tick(dt:float)->void:
 		for i in nb: tA[i]=snap[i].slerp(tA[i],e)
 		h=snaph.lerp(h,e)
 	for i in nb: pose[i]=tA[i]
+	straight=lerpf(straight,st_act if not act.is_empty() and act.c!=idle else lerpf(st_idle,st_move,mw),1.0-exp(-dt*10.0)) if dt<.5 else st_idle
 	hips=h
 	kickv+=(-kick*190.0-kickv*17.0)*dt; kick+=kickv*dt; apply()
+## Кувырок: тело сворачивается и поворачивается вокруг центра
+func spin(a:float,ax:Vector3,h:=.62)->void:
+	if a==0.0: mdl.transform=Transform3D.IDENTITY; return
+	var b:=Basis(ax,a); mdl.transform=Transform3D(b,Vector3(0,h,0)-b*Vector3(0,h,0))
 func apply()->void:
 	for i in nb:
 		if bi[i]>=0: sk.set_bone_pose_rotation(bi[i],pose[i])
+	if straight>.01:
+		for i in 6: sk.set_bone_pose_rotation(bi[lb[i]],pose[lb[i]].slerp(lr[i],straight))
 	sk.set_bone_pose_position(bi[idx.hips],hips0+Vector3(hips.x*leg*.6,hips.y*leg,hips.z*leg*.6)-Vector3(0,tuck*.42,0))
 	var Y:=Vector3.UP; var X:=Vector3.RIGHT; var Z:=Vector3.BACK
 	for b in stance: 
@@ -133,6 +149,8 @@ func apply()->void:
 	if tuck>.001:
 		for s in [".l",".r"]: turn("upperleg"+s,X,-95*tuck); turn("lowerleg"+s,X,120*tuck); turn("upperarm"+s,X,-40*tuck)
 		turn("spine",X,38*tuck); turn("chest",X,30*tuck); turn("head",X,35*tuck)
+	if ground>.01: # подошвы на земле: сдвиг таза на высоту нижней стопы
+		var d:=minf(sk.get_bone_global_pose(fl).origin.y,sk.get_bone_global_pose(fr).origin.y)-foot0; gy=d if fade>=1.0 else lerpf(gy,d,.5); sk.set_bone_pose_position(bi[idx.hips],sk.get_bone_pose_position(bi[idx.hips])-Vector3(0,gy*ground,0))
 	if two: ik_left()
 	for s in ["l","r"]:
 		var g:=grip_l if s=="l" and not two and weapon_l==null else grip_r if s=="r" else 1.0; var m:=-1.0 if s=="l" else 1.0

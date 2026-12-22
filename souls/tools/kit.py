@@ -40,7 +40,7 @@ def frames(path):
     p=np.asarray(path,float); t=np.gradient(p,axis=0); t/=np.linalg.norm(t,axis=1,keepdims=True)+1e-9
     up=A(.13,.21,.97); a=np.cross(t[0],up); 
     if np.linalg.norm(a)<.1: a=np.cross(t[0],A(1,.2,0))
-    a/=np.linalg.norm(a); AA=[a]
+    a=a/np.linalg.norm(a) if np.linalg.norm(a)>1e-9 else A(1,0,0); AA=[a]
     for i in range(1,len(p)): # перенос без закручивания
         a=AA[-1]-t[i]*np.dot(AA[-1],t[i]); a/=np.linalg.norm(a)+1e-9; AA.append(a)
     a=np.array(AA); return p,t,a,np.cross(a,t)

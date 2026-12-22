@@ -28,7 +28,7 @@ const CH:={
 	"bamboo":["reed_roof_04",Color(.46,.36,.21),{"dirt":.4}],
 	"mino":["reed_roof_04",Color(.44,.345,.225),{"dirt":.55,"keep":.45,"back":.22,"vary":.6}],
 	"rope":["reed_roof_04",Color(.44,.34,.23),{"dirt":.5}],
-	"lacquer":["rusty_metal_02",Color(.105,.10,.108),{"scale":1.4,"metal":.55,"rough":.72,"edge":Color(.52,.50,.47),"edge_amt":.9,"scratch":.7,"dirt":.45,"vary":.30,"nstr":.55,"keep":.25,"gain":1.6}],
+	"lacquer":["rusty_metal_02",Color(.24,.235,.25),{"scale":1.4,"metal":.80,"rough":.46,"edge":Color(.50,.44,.37),"edge_amt":.60,"scratch":.55,"dirt":.45,"vary":.30,"nstr":.55,"keep":.25,"gain":1.6}],
 	"edge":["rusty_metal_02",Color(.40,.33,.24),{"scale":2.5,"metal":.9,"rough":.62,"dirt":.5,"edge":Color(.75,.65,.48),"edge_amt":.4}],
 	"steel":["rusty_metal_02",Color(.42,.42,.44),{"scale":1.5,"metal":.95,"rough":.60,"dirt":.6,"edge":Color(.75,.75,.76),"edge_amt":.8,"scratch":.6}],
 	"gold":["rusty_metal_02",Color(.60,.42,.19),{"scale":1.5,"metal":.95,"rough":.62,"dirt":.6,"edge":Color(.95,.74,.38),"edge_amt":.8}],
@@ -99,7 +99,7 @@ static func get_mat(n:String)->Material:
 	elif n=="coal_hot": m=sm("coal",{})
 	elif n=="ink": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.02,.018,.02); s.roughness=.8; m=s
 	elif n.begins_with("m_") and tex(n+"_diff"):
-		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.62,.66,.46),"back":.30,"flex":.55})
+		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.40,.43,.26),"back":.22,"flex":.55})
 		else: m=sm("prop",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"arm":tex(n+"_arm"),"tint":Color(.44,.44,.45),"keep":.8,"moss":.35 if "rock" in n else .1,"vary":.2,"damp":1.0})
 	if m==null: push_warning("нет материала "+n); m=StandardMaterial3D.new()
 	cache[n]=m; return m

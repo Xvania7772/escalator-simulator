@@ -169,9 +169,9 @@ for x,y in P:
         if float(ht(x,y))<30.2 and u<.6: put('reed',x,y,rng.random()*6,rng.uniform(.7,1.1),col=False)
         elif u<.4: put('susuki' if g>.5 else 'grass%d'%rng.integers(3),x,y,rng.random()*6,rng.uniform(.7,1.2),col=False)
     else:
-        if u<.34 and q>.1: put('m:fern_02_%d'%rng.integers(4),x,y,rng.random()*6,rng.uniform(.75,1.5),col=False)
-        elif u<.62: put('grass%d'%rng.integers(2),x,y,rng.random()*6,rng.uniform(.7,1.2),col=False)
-        elif u<.67 and q>.3: put('m:weed_plant_02_%d'%rng.integers(4),x,y,rng.random()*6,rng.uniform(1.2,2.2),col=False)
+        if u<(.60 if q<6 and y<200 else .34) and q>.1: put('m:fern_02_%d'%rng.integers(4),x,y,rng.random()*6,rng.uniform(.75,1.5),col=False)
+        elif u<.72: put('grass%d'%rng.integers(2),x,y,rng.random()*6,rng.uniform(.7,1.2),col=False)
+        elif u<.77 and q>.3: put('m:weed_plant_02_%d'%rng.integers(4),x,y,rng.random()*6,rng.uniform(1.2,2.2),col=False)
 P=scat(9000,lambda x,y:(df(x,y)<.6)&(ht(x,y)<29.35)&vil(x,y),1.5,4) # камыш в воде
 for x,y in P:
     if (float(fbm(x*.13,y*.13,41))>.52 or df(x,y)>-1.2) and rng.random()<.5 and free(x,y,.5) and not(math.hypot(x,y-308.5)<14.3) and not(abs(x)<1.8 and y<250) and ht(x,y)>28.5: put('reed',x,y,rng.random()*6,rng.uniform(.7,1.15),z=29.35,col=False)

@@ -108,7 +108,7 @@ class Char:
         g.j['scenes'][0]['nodes'].append(base+s.idx['root'])
         I=np.array([np.array((QY@W[n]).inverted()).T for n in s.B]).astype('f').reshape(len(s.B),16); g.j['skins']=[{'joints':[base+i for i in range(len(s.B))],'inverseBindMatrices':g.acc(I,5126,'MAT4'),'skeleton':base+s.idx['root']}]
         g.mesh(s.name,s.parts,0); g.save(out)
-        meta=dict(hipscale=s.hipscale/2.2 if 0 else s.hipscale,chains={k:v for k,v in s.chains.items()},hips=s.N['hips'].z,height=s.N['head'].z+.26); json.dump(meta,open(out.replace('.glb','.json'),'w'))
+        meta=dict(hipscale=s.hipscale/2.2 if 0 else s.hipscale,chains={k:v for k,v in s.chains.items()},hips=s.N['hips'].z,height=s.N['head'].z+.26,**getattr(s,'extra',{})); json.dump(meta,open(out.replace('.glb','.json'),'w'))
         by={}
         for p in s.parts: by[p.mat]=by.get(p.mat,0)+len(p.T)
         print(s.name,'TRIS',sum(by.values()),by)
@@ -131,7 +131,7 @@ def legw(s,k):
     def f(P): z=P[:,2]; a=ss(kz-.075,kz+.075,z); h=ss(hz-.13,hz+.06,z); return {'lowerleg.'+k:1-a,'upperleg.'+k:a*(1-h),'hips':a*h}
     return f
 # ---------- общие части
-def lamellar(s,path,down,rows,nl,mat,w,step=.047,h=.060,cord='cord',edge='edge',seg=4,taper=0,lace=True,solid=.0045,dent=.0025,missing=.05,space='pose',flare=.006,us=2.2):
+def lamellar(s,path,down,rows,nl,mat,w,step=.047,h=.060,cord='cord',edge='edge',seg=4,taper=0,lace=True,solid=.0045,dent=.0025,missing=.05,space='pose',flare=.006,us=2.2,every=1):
     """Ряды пластин: зубчатый верх, выгнутая пластина, окантовка, парная шнуровка. path(t,r)->(P,N) вектором по t."""
     C=nl*seg+1; laces=[];rims=[]; q=np.array([0,.12,.45,.8,1.]); rng=s.rng
     for r in range(rows):
@@ -144,11 +144,11 @@ def lamellar(s,path,down,rows,nl,mat,w,step=.047,h=.060,cord='cord',edge='edge',
         if edge: rims.append((P[-1],.0032))
         if lace:
             t0=.5+((np.arange(nl)+.5)/nl-.5)*k; p,n=path(t0,r); p2,_=path(np.minimum(1.2,t0+.01),r); tv=p2-p; tv/=np.linalg.norm(tv,axis=1,keepdims=True)+1e-9; d=down(t0)
-            for c in range(nl):
+            for c in range((r%2)*(every>1),nl,every):
                 for dt in(-1,1):
                     if rng.random()<missing: continue
                     pp=p[c]+tv[c]*dt*.0062; a=pp+d[c]*(r*step+h*.52); b=pp+d[c]*(r*step+h*(1.20 if r<rows-1 else .92)); o=n[c]*(.0105+flare*.8); laces.append(([a+n[c]*.003,a+o+d[c]*.004,(a+b)/2+o*1.18+tv[c]*.0025*rng.normal(),b+o*1.05-d[c]*.004,b+n[c]*.003],.0030))
-    if laces: s.tubes(laces,cord,w,5,flat=.6,us=6,space=space)
+    if laces and cord: s.tubes(laces,cord,w,4,flat=.7,us=6,space=space)
     if rims: s.tubes(rims,edge,w,5,flat=.9,us=2,space=space,cap=True)
 def hand(s,k,mat='glove',size=1.,plate='lacquer',claw=0,claw_mat=None):
     """Кисть, сомкнутая на рукояти вдоль Y; пальцы на двух костях, чтобы их можно было разжать."""
@@ -227,12 +227,12 @@ def lathe(s,c,prof,mat,w,n=20,us=3,space='pose',ax=None,**kw):
     return s.add(grid(P+np.asarray(c),True,True,us),mat,w,space=space,**kw)
 def strands(s,col,starts,length,mat,w,off=.012,seg=7,r=.004,grav=.35,n=3,flat=.35,jit=.10,flex=None,us=4,chunk=None):
     """Пряди, стекающие по телу: старт и направление, шаг за шагом, с выталкиванием из коллайдера."""
-    B=BVHTree.FromPolygons(np.asarray(col[0]).tolist(),np.asarray(col[1]).tolist()); it=[]; rng=s.rng
+    V,T=np.asarray(col[0]),np.asarray(col[1]); T=T[np.linalg.norm(np.cross(V[T[:,1]]-V[T[:,0]],V[T[:,2]]-V[T[:,0]]),axis=1)>1e-8]; B=BVHTree.FromPolygons(V.tolist(),T.tolist()); it=[]; rng=s.rng
     for i,(p,d,o) in enumerate(starts):
         L=length(i) if callable(length) else length; p=Vector(p); d=Vector(d).normalized(); st=L/(seg-1); pts=[]; j=Vector(rng.normal(size=3))*jit; of=off+o
         for k in range(seg):
             q,nn,_,_=B.find_nearest(p,.35)
-            if q is not None:
+            if q is not None and nn.length>.5 and np.isfinite(nn).all():
                 e=p-q; 
                 if e.dot(nn)<of: p=q+nn*of; d=(d-nn*min(0,d.dot(nn))).normalized()
             pts.append(np.array(p)); d=(d+Vector((0,0,-1))*grav+j*(.3+k/seg)).normalized(); p=p+d*st

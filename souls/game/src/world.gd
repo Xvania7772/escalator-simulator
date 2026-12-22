@@ -20,6 +20,9 @@ func sdf(x:float,z:float)->float:
 	var u:=clampf((x-x0)/S,0,nx-1.001); var v:=clampf((-z-z0)/S,0,ny-1.001); var a:=int(u); var b:=int(v); u-=a; v-=b; var k:=b*nx+a
 	return (lerpf(lerpf(SD[k],SD[k+1],u),lerpf(SD[k+nx],SD[k+nx+1],u),v)-128.0)/16.0
 func sdf_grad(x:float,z:float)->Vector3: return Vector3(sdf(x+.4,z)-sdf(x-.4,z),0,sdf(x,z+.4)-sdf(x,z-.4)).normalized()
+## Открытый обрыв: в метре с лишним наружу земля резко падает
+func cliff(p:Vector3,out:Vector3)->bool: return h(p.x+out.x*1.6,p.z+out.z*1.6)<h(p.x,p.z)-1.5 and h(p.x+out.x*4.0,p.z+out.z*4.0)<h(p.x,p.z)-5.0
+func paved(p:Vector3)->bool: return sdf(p.x,p.z)>.35 and p.z<-70
 func in_water(p:Vector3)->bool: return p.z<-222 and p.z>-332 and p.y<water-.04 and h(p.x,p.z)<water-.05
 func load_data()->void:
 	me=self; j=JSON.parse_string(FileAccess.get_file_as_string("res://data/world.json")); nx=int(j.nx); ny=int(j.ny); x0=j.x0; z0=j.y0; S=j.s; water=j.water; H=FileAccess.get_file_as_bytes("res://data/height.bin").to_float32_array(); SD=FileAccess.get_file_as_bytes("res://data/sdf.bin")
@@ -34,7 +37,7 @@ func terrain()->void:
 	for r in ny: by.append_array(H.slice((ny-1-r)*nx,(ny-r)*nx).to_byte_array())
 	hi.set_data(nx,ny,false,Image.FORMAT_RF,by); hmap=ImageTexture.create_from_image(hi); rect=Vector4(x0-.25,-(z0+(ny-1)*S)-.25,1.0/W,1.0/D)
 	var T:=func(p): var i:=Image.new(); i.load_png_from_buffer(FileAccess.get_file_as_bytes(p)); i.flip_y(); return ImageTexture.create_from_image(i)
-	ground_mat=Mats.sm("ground",{"hmap":hmap,"nmap":T.call("res://data/nrm.dat"),"splat":T.call("res://data/splat.dat"),"rect":rect,"la":Mats.tex("forest_leaves_03_diff"),"ln":Mats.tex("forest_leaves_03_nor"),"ma":Mats.tex("brown_mud_leaves_01_diff"),"mn":Mats.tex("brown_mud_leaves_01_nor"),"pa":Mats.tex("rocky_trail_diff"),"pn":Mats.tex("rocky_trail_nor"),"ra":Mats.tex("rock_pitted_mossy_diff"),"rn":Mats.tex("rock_pitted_mossy_nor"),"sn_":Mats.tex("snow_02_nor")})
+	ground_mat=Mats.sm("ground",{"hmap":hmap,"nmap":T.call("res://data/nrm.dat"),"splat":T.call("res://data/splat.dat"),"rect":rect,"la":Mats.tex("forest_leaves_03_diff"),"ln":Mats.tex("forest_leaves_03_nor"),"ma":Mats.tex("brown_mud_leaves_01_diff"),"mn":Mats.tex("brown_mud_leaves_01_nor"),"pa":Mats.tex("rocky_trail_diff"),"pn":Mats.tex("rocky_trail_nor"),"ra":Mats.tex("rock_pitted_mossy_diff"),"rn":Mats.tex("rock_pitted_mossy_nor"),"sn_":Mats.tex("snow_02_nor"),"lit":Mats.tex("litter_diff"),"litn":Mats.tex("litter_nor")})
 	var lod:=[patch(1),patch(2),patch(4),patch(8)]; var C:=32.0; var ends:=[56.0,110.0,200.0,0.0]
 	for a in int((nx-1)*S/C): for b in int((ny-1)*S/C):
 		var lo:=1e9; var hi_:=-1e9
@@ -49,7 +52,7 @@ func patch(st:int)->ArrayMesh:
 	for a in n+2: for b in n+2: var k:=a*w+b; I.append_array([k,k+w,k+1,k+1,k+w,k+w+1])
 	var A:=[]; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX]=V; A[Mesh.ARRAY_INDEX]=I; var m:=ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,A); return m
 # [начало имени, дальность, тень, ячейка, запасная дальняя модель]
-const RULE:=[["leaf",30,0,16,""],["slab",120,0,24,""],["grass",38,0,16,""],["higan",48,0,16,""],["susuki",60,0,24,""],["reed",60,0,24,""],["m:fern",55,0,20,""],["m:weed",30,0,16,""],["candles",40,0,24,""],["cedar_n",0,1,48,""],["cedar_f",52,1,24,"cedar_l1"],["pine_s",52,1,24,"pine_l0"],["bamboo",42,1,24,"bamboo_l"],["maple",62,1,24,"maple_l"],["cedar_l",0,0,64,""],["pine_l",0,0,64,""],["m:rock",90,1,24,""],["torii",0,1,24,""],["pier",130,1,48,""]]
+const RULE:=[["lantern",0,0,24,""],["brazier",0,0,24,""],["leaf",30,0,16,""],["slab",120,0,24,""],["grass",38,0,16,""],["higan",48,0,16,""],["susuki",60,0,24,""],["reed",60,0,24,""],["m:fern",55,0,20,""],["m:weed",30,0,16,""],["candles",40,0,24,""],["cedar_n",0,1,48,""],["cedar_f",52,1,24,"cedar_l1"],["pine_s",52,1,24,"pine_l0"],["bamboo",42,1,24,"bamboo_l"],["maple",62,1,24,"maple_l"],["cedar_l",0,0,64,""],["pine_l",0,0,64,""],["m:rock",90,1,24,""],["torii",0,1,24,""],["pier",130,1,48,""]]
 func props()->void:
 	var A:=FileAccess.get_file_as_bytes("res://data/inst.bin").to_float32_array(); var groups:={}; var K:Array=j.kinds; var rule:=[]
 	for k in K:
@@ -71,10 +74,10 @@ func multi(m:Mesh,L:PackedInt32Array,A:PackedFloat32Array,org:Vector3)->MultiMes
 		var o:=L[i]; var b:=Basis(Vector3.UP,A[o+4])*Basis(Vector3.RIGHT,A[o+5])*Basis(Vector3.BACK,A[o+6]); b=b.scaled_local(Vector3(A[o+7],A[o+9],A[o+8]))
 		mm.set_instance_transform(i,Transform3D(b,Vector3(A[o+1],A[o+3],-A[o+2])-org)); mm.set_instance_custom_data(i,Color(A[o+10],A[o+11],0,0))
 	return mm
-const LC:={"fire":Color(1,.50,.18),"brazier":Color(1,.46,.15),"lamp":Color(1,.42,.14),"bride":Color(1,.40,.15)}
+const LC:={"fire":Color(1,.52,.20),"brazier":Color(1,.46,.15),"lamp":Color(1,.42,.14),"bride":Color(1,.40,.15)}
 func lights()->void:
 	for l in j.lamps:
-		var o:=OmniLight3D.new(); o.position=Vector3(l.p[0],l.p[2],-l.p[1]); o.light_color=LC[l.c]; o.light_energy=l.e*4.6; o.omni_range=l.r*1.2; o.omni_attenuation=1.4; o.light_volumetric_fog_energy=1.2*l.fog; o.light_size=.10; o.light_specular=.6; o.distance_fade_enabled=true; o.distance_fade_begin=42; o.distance_fade_length=14; o.shadow_bias=.05; add_child(o); lamps.append({"n":o,"e":o.light_energy,"c":l.c,"s":randf()*99,"on":1.0})
+		var o:=OmniLight3D.new(); o.position=Vector3(l.p[0],l.p[2],-l.p[1]); o.light_color=LC[l.c]; o.light_energy=l.e*2.7; o.omni_range=l.r*1.25; o.omni_attenuation=1.5; o.light_volumetric_fog_energy=.55*l.fog; o.light_size=.10; o.light_specular=.6; o.distance_fade_enabled=true; o.distance_fade_begin=42; o.distance_fade_length=14; o.shadow_bias=.05; add_child(o); lamps.append({"n":o,"e":o.light_energy,"c":l.c,"s":randf()*99,"on":1.0})
 var lt:=0.0; var near:=[]; var shadow_n:=3
 func _process(dt:float)->void:
 	if lamps.is_empty(): return

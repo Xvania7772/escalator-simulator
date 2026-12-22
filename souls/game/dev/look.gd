@@ -8,7 +8,8 @@ func _ready()->void:
 	var c:=Camera3D.new(); add_child(c); c.current=true; c.far=900; c.near=.08; var names:Array=a.get("names","shot").split(","); var k:=0; var r:Rig
 	if a.has("hero"):
 		var h:Array=a.hero.split(","); r=Rig.new(); add_child(r); r.setup(a.get("char","hero")); Cast.arm_rig(r,"hero",a.get("weapon","katana")); var x:=float(h[0]); var y:=float(h[1]); r.position=Vector3(x,w.h(x,-y)+.03,-y); r.rotation_degrees.y=float(h[2]); r.reset_springs(); r.play(h[3],PackedVector2Array(),.001,{"hold":true,"to":float(h[4])}); RenderingServer.global_shader_parameter_set("hero_pos",r.position)
-		if a.has("rim"): Cast.hero_lights(r)
+		if a.has("relax"): Cast.relaxed(r)
+	if a.has("dof"): var at:=CameraAttributesPractical.new(); at.dof_blur_far_enabled=true; at.dof_blur_far_distance=float(a.dof); at.dof_blur_far_transition=4.0; at.dof_blur_amount=.10; c.attributes=at
 	for v in a.at.split("|"):
 		var s:Array=v.split(";"); var p:Array=s[0].split(","); var q:Array=s[1].split(","); c.fov=float(s[2]) if s.size()>2 else 50.0; var P:=Vector3(float(p[0]),0,-float(p[1])); P.y=w.h(P.x,P.z)+float(p[2]); var Q:=Vector3(float(q[0]),0,-float(q[1])); Q.y=w.h(Q.x,Q.z)+float(q[2]); c.look_at_from_position(P,Q)
 		air.apply(-P.z if not a.has("y") else float(a.y),P,true); w.lt=0; var tf:=Time.get_ticks_msec(); await get_tree().create_timer(.05).timeout
