@@ -70,7 +70,7 @@ func props()->void:
 		var r:Array=rule[key.x]; var c:float=r[3]; var L:PackedInt32Array=groups[key]; var org:=Vector3((key.y+.5)*c,0,-(key.z+.5)*c); org.y=A[L[0]+3]
 		var mm:=multi(mesh(K[key.x]),L,A,org); var mi:=MultiMeshInstance3D.new(); mi.multimesh=mm; mi.position=org; mi.set_meta("kind",String(K[key.x])); add_child(mi); mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if r[2]: # тень бросает упрощённая сетка: её не видно, а стоит она вдесятеро дешевле
-			var kn:=String(K[key.x]); var bigk:=BIG.any(func(q): return kn.begins_with(q)); var far_sh:float=62.0 if bigk else 20.0+c*.5; var near_sh:float=14.0+c*.6 if r[4]!="" else far_sh
+			var kn:=String(K[key.x]); var bigk:=BIG.any(func(q): return kn.begins_with(q)); var far_sh:float=52.0 if bigk else 20.0+c*.5; var near_sh:float=14.0+c*.6 if r[4]!="" else far_sh
 			var sh:=shade(Mats.shadow(mesh(kn),.30,1.0),L,A,org); sh.visibility_range_end=near_sh; sh.layers=1|(1<<9 if LAMPSH.any(func(q): return kn.begins_with(q)) else 0)
 			if near_sh<far_sh: var s2:=shade(mesh(r[4]),L,A,org); s2.visibility_range_begin=near_sh; s2.visibility_range_end=far_sh
 		if r[1]>0: mi.visibility_range_end=r[1]+c*.7; mi.add_to_group("scatter"); mi.set_meta("end",mi.visibility_range_end)

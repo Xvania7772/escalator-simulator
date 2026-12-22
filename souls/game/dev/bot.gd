@@ -2,6 +2,7 @@ extends Node
 ## Проверяющий игрок. Нажимает те же действия ввода. bot=smoke|route|boss|tests|shots
 var g:Game; var h:Player; var mode:=""; var held:={}; var t:=0.0; var last_shot:=0; var shot_n:=0; var shot_t:=0.0; var bad:=0
 func _ready()->void:
+	if G.args.has("hq"): get_viewport().anisotropic_filtering_level=Viewport.ANISOTROPY_8X
 	mode=G.args.bot; if G.args.has("seed"): seed(int(G.args.seed))
 	process_priority=-10; process_mode=Node.PROCESS_MODE_ALWAYS; await get_tree().process_frame
 	while Game.me==null: await get_tree().process_frame
@@ -114,7 +115,7 @@ func budget()->void: # сколько треугольников и вызово
 	for q in P:
 		if G.args.has("at") and not q[0] in String(G.args.at).split(","): continue
 		g.place_hero(Vector3(q[1],0,-q[2]),deg_to_rad(q[3])); for f in g.foes.values(): f.hp=9e6
-		h.hp=9e6; await secs(1.2); var r:=[]; await info(); var base:=await info(); r.append("всё %dк/%d"%[base.x/1000,base.y])
+		h.hp=9e6; await secs(1.2); var r:=[]; await info(); var base:=await info(); r.append("всё %dк/%d"%[base.x/1000,base.y]); print(q[0]," ",r[-1])
 		var sets:={"тени":[],"лампы":[],"зелень":[],"земля":[],"люди":[]}
 		for m in g.w.get_children(): 
 			if m is MultiMeshInstance3D: sets["зелень"].append(m)
@@ -124,6 +125,7 @@ func budget()->void: # сколько треугольников и вызово
 		for f in Fighter.all: sets["люди"].append(f)
 		for id in g.orins: if g.orins[id].has("rig"): sets["люди"].append(g.orins[id].rig)
 		for k in (sets if not G.args.has("fast") else {}):
+			if G.args.has("k") and not k in String(G.args.k).split(","): continue
 			var v:=[]
 			if k=="тени":
 				for l in g.w.lamps: l.n.shadow_enabled=false
@@ -132,7 +134,7 @@ func budget()->void: # сколько треугольников и вызово
 				g.w.set_process(false)
 				for l in g.w.lamps: l.n.shadow_enabled=false
 			for m in sets[k]: v.append(m.visible); m.visible=false
-			await info(); var i:=await info(); r.append("%s %dк/%d"%[k,(base.x-i.x)/1000,base.y-i.y])
+			var i:=await info(); r.append("%s %dк/%d"%[k,(base.x-i.x)/1000,base.y-i.y]); print("  ",r[-1])
 			for n in v.size(): sets[k][n].visible=v[n]
 			if k in ["тени","лампы"]: g.w.set_process(true); g.w.lt=0; g.air.moon.shadow_enabled=true
 		print("БЮДЖЕТ ",q[0],": ",", ".join(r)); if G.args.has("pics"): await shot("b_"+str(P.find(q)))

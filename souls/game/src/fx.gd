@@ -20,7 +20,7 @@ static func sparks(p:Vector3,d:Vector3,n:=26,c:=Color(1,.62,.25))->void:
 	burst(p,{"n":n,"life":.45,"v":8.5,"dir":d+Vector3.UP*.4,"spread":48.0,"g":-14.0,"c":c*3.0,"mesh":q("spark",Vector2(.014,.22)),"align":true}); flash(p,c,2.6,.10)
 static func blood(p:Vector3,d:Vector3,n:=22,c:=Color(.20,.008,.006))->void: # тушь и кровь
 	burst(p,{"n":n,"life":.55,"v":5.0,"dir":d*1.2+Vector3.UP*.5,"spread":34.0,"g":-12.0,"c":c,"mesh":q("drop",Vector2(.05,.17)),"align":true}); burst(p,{"n":5,"life":.38,"v":1.4,"dir":d,"spread":40.0,"g":-1.0,"c":Color(c.r,c.g,c.b,.75),"s0":.7,"s1":1.5,"k0":.5,"k1":1.3,"fade":true,"spin":60,"mesh":q("ink",Vector2(.5,.5))})
-static func puff(p:Vector3,c:=Color(.45,.40,.36),s:=.7,n:=7)->void: burst(p+Vector3.UP*.08,{"n":n,"life":.8,"v":1.5*s,"spread":80.0,"g":.3,"damp":1.5,"c":Color(c.r,c.g,c.b,.30),"s0":.6*s,"s1":1.4*s,"k0":.4,"k1":1.3,"fade":true,"spin":40,"mesh":q("smoke",Vector2(1,1))})
+static func puff(p:Vector3,c:=Color(.45,.40,.36),s:=.7,n:=7)->void: burst(p+Vector3.UP*.12,{"n":n,"life":.9,"v":2.4*s,"spread":86.0,"g":.25,"damp":2.2,"box":.22*s,"c":Color(c.r*.55,c.g*.55,c.b*.55,.22),"s0":.7*s,"s1":1.7*s,"k0":.35,"k1":1.5,"fade":true,"spin":40,"mesh":q("smoke",Vector2(1,1))})
 static func splash(p:Vector3,k:=1.0)->void:
 	var y:=World.me.water if World.me else p.y; burst(Vector3(p.x,y+.02,p.z),{"n":int(8+16*k),"life":.55,"v":2.2+2.6*k,"spread":38.0,"g":-11.0,"c":Color(.34,.42,.45),"box":.10+.05*k,"k0":.15,"km":1.0,"s0":.4,"s1":1.0+k*.4,"mesh":q("drop",Vector2(.035,.11)),"align":true})
 static func leaves(p:Vector3,n:=10)->void: burst(p+Vector3.UP*.1,{"n":n,"life":1.5,"v":2.6,"spread":60.0,"g":-2.2,"damp":1.2,"spin":260,"ry":true,"k1":.8,"mesh":World.mesh("leaf"),"s0":.8,"s1":1.4})
