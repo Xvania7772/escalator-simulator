@@ -42,7 +42,7 @@ func _physics_process(d0:float)->void:
 	if gone or rig==null: return
 	var h:=hero(); if h==null: return
 	if kind=="archer": rig.bow_w=move_toward(rig.bow_w,1.0 if st=="atk" and cur.get("n","")=="shot" else 0.0,d0*4.0)
-	var D:=global_position.distance_to(h.global_position); dorm=D>58.0 and st=="rest"; rig.visible=D<(130.0 if boss else 75.0); if dorm: return
+	var D:=global_position.distance_to(h.global_position); dorm=D>58.0 and st=="rest"; rig.visible=D<(130.0 if boss else 75.0); rig.near_by(D); if dorm: return
 	skip+=1; acc+=d0; if D>22 and st=="rest" and skip%(3 if D<40 else 8)!=0: return
 	var dt:=base(acc if st=="rest" else d0); acc=0.0
 	if ally_t>0: ally_t-=dt; if ally_t<=0: alert()
@@ -88,8 +88,8 @@ func walk_to(p:Vector3,sp:float,dt:float,turn:=6.0)->void:
 	path_t-=dt; var goal:=p
 	if not Nav.line(global_position,p):
 		if path_t<=0 or path.is_empty(): path_t=.6; path=Nav.path(global_position,p)
-		while path.size()>1 and flat(path[0])<1.1: path.remove_at(0)
-		if path.size(): goal=path[0] if path.size()<3 or not Nav.line(global_position,path[2]) else path[2]
+		while path.size()>1 and flat(path[0])<.55: path.remove_at(0)
+		if path.size(): goal=path[0]
 	var dv:=goal-global_position; dv.y=0; face(goal,turn,dt); mv=mv.move_toward(dv.normalized()*sp*clampf(cos(minf(1.57,ang(goal))),.25,1.0),dt*18)
 func busy()->bool: return tokens>=(1 if G.s.lvl.hp+G.s.lvl.str<6 else 2)
 func chase(dt:float,h:Player,D:float)->void:

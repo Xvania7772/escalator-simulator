@@ -38,7 +38,7 @@ PATHS={
 AREAS=[ # x,y,r,h,имя
  (0,-3,6.5,0,'start'),(-10,55,6.8,3.2,'b1'),(10,64,14,4,'graves'),(46.5,111.5,5.5,14,'fork'),(64,119,5.5,13,'sec2'),(-12,100,6.5,20,'terrace'),(-9,146,7,31,'b2'),(8,171,13.5,35,'gate'),
  (-6,424,15.5,63,'court'),(0,500,21,84,'summit')]
-RECT=[(-32,34,227,270,29.0,'vil'),(-24,34,281,291,29.0,'vilN')]; ARENA3=(0,308.5,16.5,29.0)
+RECT=[(-32,34,227,270,29.25,'vil'),(-24,34,281,291,29.25,'vilN')]; ARENA3=(0,308.5,16.5,29.0)
 WATER=29.55
 for p in PATHS.values(): p['c']=curve(p['p'])
 C=np.concatenate([np.c_[p['c'],np.full(len(p['c']),p['w'])] for p in PATHS.values()])
@@ -74,7 +74,7 @@ H-=ss(480,560,GY)*ss(23,60,q)*40
 VB=(GX>-60)&(GX<60)&(GY>222)&(GY<330)
 # деревня: дно, канал, островки
 ISL=[(-12,250,5.4,29.86,'b3'),(-24,238,7.5,29.92,'smith'),(0,226,5,29.9,'in'),(0,292.5,3.6,29.84,'gate3'),(-17,287,3.,29.8,'n1'),(27,262,3.4,29.75,'e1'),(10,236,2.6,29.72,'h0'),(0,325,3.5,29.9,'out')]
-ch=(GY>270.6)&(GY<280.6)&(np.abs(GX)<40); H=np.where(VB&(d<0),29.0+.22*(fbm(GX*.2,GY*.2,3)-.5),H); chd=ss(0,2.,np.minimum(GY-270.2,281-GY)); H=np.where((np.abs(GX)<46)&(GY>268)&(GY<283),np.minimum(H,lerp(H,27.2,chd*ss(44,34,np.abs(GX)))),H)
+ch=(GY>270.6)&(GY<280.6)&(np.abs(GX)<40); H=np.where(VB&(d<0),np.where(GY>294,29.0,29.25)+.14*(fbm(GX*.2,GY*.2,3)-.5),H); chd=ss(0,2.,np.minimum(GY-270.2,281-GY)); H=np.where((np.abs(GX)<46)&(GY>268)&(GY<283),np.minimum(H,lerp(H,27.2,chd*ss(44,34,np.abs(GX)))),H)
 for x,y,r,h,n in ISL: q=np.hypot(GX-x,GY-y)+.8*(noise(GX*.5,GY*.5,8)-.5); H=np.maximum(H,np.where(q<r+4,h-ss(r-.6,r+2.6,q)*1.1,-99))
 H=np.where(VB&(d>0),np.maximum(H,29.0+ss(0,3,d)*1.6),H)
 H=gf(H,.8); H=np.where(VB&(d<4),H,lerp(H,gf(H,5),ss(3,14,d))) # без резких складок вдали от тропы

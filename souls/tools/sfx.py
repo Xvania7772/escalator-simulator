@@ -107,7 +107,7 @@ def _(i):
     d=2.4; t=T(d); f=620*(1+.35*np.sin(np.pi*np.minimum(1,t/1.2)))*(1-.25*np.clip(t-1.2,0,2))*(1+.018*np.sin(TAU*6.5*t)); y=0
     for k in range(4): ph=np.cumsum(f*(1+.012*syn.R.normal()))/SR; x=2*(ph%1)-1; y=y+x
     y=y+1.2*hp(ns(d),1500); y=sum(bp(y,c*.88,c*1.12,1)*g for c,g in((900,1.),(1500,.9),(3000,.6),(4200,.35))); return room(y*np.minimum(1,t/.12)*np.clip((d-t)/1.1,0,1),2.6,.7,6000)
-@snd('suzu',3)
+@snd('bubenec',3)
 def _(i): return room(mix(*[(mode(.5,np.array([3150,4420,5900,7300])*rv(.985,1.015),(.11,.08,.05,.03),(1,.6,.5,.3),7.),o+rv(0,.02),g) for o,g in((0,.7),(.085,1.),(.17,.5),(.30,.7),(.38,.35))]),1.6,.35,10000)
 @snd('pickup',1)
 def _(i): return room(mix((koto(587,1.6),0,.6),(koto(880,1.6),.09,.5),(cl(),0,.25)),1.,.3)

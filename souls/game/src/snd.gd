@@ -20,7 +20,7 @@ static func pick(n:String)->AudioStream:
 	var k:=randi()%P.size(); if P.size()>1 and k==last.get(n,-1): k=(k+1)%P.size()
 	last[n]=k; return P[k]
 static func at(n:String,p:Vector3,db:=0.0,low:=1.0)->void:
-	if root==null: return
+	if root==null or n=="none": return
 	var s:=pick(n); if s==null or DisplayServer.get_name()=="headless": return
 	var a:=AudioStreamPlayer3D.new(); a.stream=s; a.bus="Sfx"; a.volume_db=db; a.pitch_scale=randf_range(.93,1.07)/clampf(low,.7,1.5); a.unit_size=6.0; a.max_distance=60; a.attenuation_filter_cutoff_hz=9000; root.add_child(a); a.global_position=p; a.play(); a.finished.connect(a.queue_free)
 static func ui(n:String,db:=0.0,pitch:=1.0)->void:

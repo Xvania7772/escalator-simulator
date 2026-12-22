@@ -1,7 +1,7 @@
 class_name Game extends Node3D
 ## Ход игры: загрузка, жаровни, предметы, бой с боссами, смерть, сюжет, концовки.
 static var me:Game
-var w:World; var air:Air; var hero:Player; var cam:Cam; var ui:UI; var foes:={}; var bosses:={}; var mode:="load"; var in_fight:=false; var boss:Boss; var acts:=[]; var near_:Dictionary={}; var skip:=false; var braz:={}; var zone:=-1; var lost_n:Node3D; var wall:MeshInstance3D; var wallm:ShaderMaterial; var arena:=Vector3.ZERO; var arena_r:=0.0; var hints:=[]; var suzus:=[]; var secrets:=[]; var ghost:Rig; var bell_t:=3.0; var orins:={}; var gendzo:Rig; var gates:={}; var bell:Node3D; var bell_a:=0.0; var bell_v:=0.0; var t:=0.0; var ended:=false; var steps_n:=[]; var last_rig:Boss; var beam:Node3D; var calm:=0.0; var menu_cam:=0; signal said(n:String); signal ready_
+var w:World; var air:Air; var hero:Player; var cam:Cam; var ui:UI; var foes:={}; var bosses:={}; var mode:="load"; var in_fight:=false; var boss:Boss; var acts:=[]; var near_:Dictionary={}; var skip:=false; var braz:={}; var zone:=-1; var lost_n:Node3D; var wall:MeshInstance3D; var wallm:ShaderMaterial; var arena:=Vector3.ZERO; var arena_r:=0.0; var hints:=[]; var suzus:=[]; var secrets:=[]; var ghost:Rig; var bell_t:=3.0; var orins:={}; var gendzo:Rig; var gates:={}; var bell:Node3D; var bell_a:=0.0; var bell_v:=0.0; var t:=0.0; var ended:=false; var steps_n:=[]; var last_rig:Boss; var beam:Node3D; var calm:=0.0; var menu_cam:=0; var sitter:Rig; signal said(n:String); signal ready_
 static func ev(n:String,o:Dictionary)->void: if me: me.on_ev(n,o)
 func _ready()->void:
 	me=self; Fighter.all.clear(); Foe.tokens=0; ui=UI.new(); add_child(ui); Snd.setup(self); Fx.root=self; ui.loading(true); await frames(3); build(); await frames(2)
@@ -38,7 +38,7 @@ func thing(o:Dictionary)->void:
 			acts.append({"t":"brazier","p":p,"r":2.1,"id":o.id})
 		"item": 
 			var n:=Node3D.new(); add_child(n); n.position=p+Vector3.UP*.12; if vis: n.add_child(prop(o.item)); wisp(n)
-			acts.append({"t":"item","p":p,"r":1.7,"id":o.id,"item":o.item,"n":o.get("n",1),"node":n}); if o.item in ["naginata","twin","seed","doll","ribbon","sandal","hammer"]: secrets.append(acts[-1])
+			acts.append({"t":"item","p":p,"r":2.0,"id":o.id,"item":o.item,"n":o.get("n",1),"node":n}); if o.item in ["naginata","twin","seed","doll","ribbon","sandal","hammer"]: secrets.append(acts[-1])
 		"note": 
 			var n:=Node3D.new(); add_child(n); n.position=p; if vis and not o.note in ["grave","torii","names","snow"]: n.add_child(World.piece("scroll"))
 			acts.append({"t":"note","p":p,"r":1.8,"id":o.id,"note":o.note,"node":n,"need":o.get("need","")})
@@ -80,8 +80,8 @@ func set_gate(id:String,open:bool,anim:=false)->void:
 	if g.t=="bridge":
 		if g.col: g.col.get_child(0).disabled=open
 		if not g.has("dk"): var sb:=StaticBody3D.new(); sb.collision_layer=5; add_child(sb); var cs:=CollisionShape3D.new(); var b:=BoxShape3D.new(); b.size=Vector3(2.2,.24,12.4); cs.shape=b; sb.add_child(cs); sb.position=pp+Vector3(0,-.10,6.0); g.dk=sb
-		g.dk.get_child(0).disabled=not open; for k in 14: var q:=pp+Vector3(0,0,k); Nav.solid(q,0,not open)
-	else: g.col.get_child(0).disabled=open; for k in range(-2,3): Nav.solid(pp+Vector3(cos(o.yaw),0,-sin(o.yaw))*k*.8,0,not open)
+		g.dk.get_child(0).disabled=not open; for k in 14: var q:=pp+Vector3(0,0,k); Nav.solid(q,.5,not open)
+	else: g.col.get_child(0).disabled=open; for k in range(-2,3): Nav.solid(pp+Vector3(cos(o.yaw),0,-sin(o.yaw))*k*.8,.5,not open)
 	var goal:=1.0 if open else 0.0
 	if anim: var tw:=create_tween().set_trans(Tween.TRANS_SINE); tw.tween_method(func(v): gate_pose(g,v),1.0-goal,goal,2.4)
 	else: gate_pose(g,goal)
@@ -117,7 +117,8 @@ func setup_state()->void:
 	for id in braz: light(id,id in G.s.lit)
 	for id in bosses: bosses[id].renew(G.flag("dead_"+id))
 	for id in foes: foes[id].renew()
-	place_lost(); smith_state(); hero.equip(G.s.weapon); bell.visible=true
+	place_lost(); smith_state(); hero.equip(G.s.weapon); bell.visible=true; acts=acts.filter(func(a): return not a.t in ["bell","sit"])
+	if G.flag("dead_last"): choice_acts(bosses.last.home); if sitter==null: sitter=npc("last",bosses.last.home,0.0,"Sit_Floor_Idle"); sitter.st_idle=0.0; sitter.tick(.1)
 func place_hero(p:Vector3,y:float)->void: p.y=w.h(p.x,p.z)+.08; hero.revive(p,y); cam.yaw=y+PI; cam.pitch=-.10; cam.snap()
 func respawn_place()->void:
 	if braz.has(G.s.at): var o:Dictionary=braz[G.s.at].o; var p:=Vector3(o.sx,0,-o.sy); place_hero(p,atan2(o.x-o.sx,-(o.y-o.sy)))
@@ -131,7 +132,8 @@ func _physics_process(dt:float)->void:
 	if hero==null or air==null: return
 	if mode=="play": tick(dt)
 	if bell: bell_v+=(-bell_a*5.0-bell_v*.25)*dt; bell_a+=bell_v*dt; bell.rotation.x=bell_a*.16
-	for id in orins: if orins[id].has("rig"): orins[id].rig.tick(dt)
+	for id in orins: if orins[id].has("rig"): var R:Rig=orins[id].rig; var D:=R.global_position.distance_to(hero.global_position); R.near_by(D); if D<50: R.tick(dt)
+	if gendzo: gendzo.near_by(gendzo.global_position.distance_to(hero.global_position))
 	if gendzo and gendzo.visible and gendzo.position.distance_to(hero.global_position)<50: gendzo.tick(dt)
 	if ghost: ghost.tick(dt)
 func _process(dt:float)->void:
@@ -157,20 +159,20 @@ func zones(y:float)->void:
 	for i in Lore.ZONE.size(): if y>=Lore.ZONE[i][0]: k=i
 	if k!=zone:
 		var first:=zone==-1; zone=k; var key:="z%d"%k; if Lore.ZONE[k][1]!="" and (not G.flag(key) or not first): ui.zone(Lore.ZONE[k][1],Lore.ZONE[k][2]); G.setf(key)
-	if boss==null and not ended: Snd.music("z%d"%(k+1) if calm>-1 else "",4.0,-11.0)
+	if boss==null and not ended: Snd.music("choice" if G.flag("dead_last") and k==4 else "z%d"%(k+1),4.0,-9.0)
 func steps(dt:float,p:Vector3)->void: # подсказки, Судзу, бубенец
 	for h in hints: if G.cfg.hints and not G.flag("h_"+h.k) and h.p.distance_to(p)<h.r: G.setf("h_"+h.k); ui.hint(h.k)
 	for s in suzus:
 		if G.flag("suzu%d"%s.i): continue
 		var d:float=s.p.distance_to(p)
-		if d<17 and ghost==null and not in_fight: ghost=npc("suzu",s.p,atan2(p.x-s.p.x,p.z-s.p.z),"Idle"); ghost.set_param("ghost",1.0); ghost.set_meta("i",s.i); Snd.at("suzu",s.p,-2)
+		if d<17 and ghost==null and not in_fight: ghost=npc("suzu",s.p,atan2(p.x-s.p.x,p.z-s.p.z),"Idle"); ghost.set_param("ghost",1.0); ghost.set_meta("i",s.i); Snd.at("bubenec",s.p,-2)
 		if d<s.r and ghost and ghost.get_meta("i")==s.i: G.setf("suzu%d"%s.i); suzu_say(s.i)
 		elif d>24 and ghost and ghost.get_meta("i")==s.i: ghost.queue_free(); ghost=null
 	bell_t-=dt
 	if bell_t<=0:
 		bell_t=1.2; var b:=99.0; var q:Dictionary
 		for a in secrets: if not a.id in G.s.taken: var d:float=a.p.distance_to(p); if d<b: b=d; q=a
-		if b<13 and not in_fight: Snd.at("suzu",q.p+Vector3.UP*.5,lerpf(1,-9,b/13.0)); bell_t=lerpf(1.6,5.5,b/13.0)
+		if b<13 and not in_fight: Snd.at("bubenec",q.p+Vector3.UP*.5,lerpf(1,-9,b/13.0)); bell_t=lerpf(1.6,5.5,b/13.0)
 func suzu_say(i:int)->void:
 	ui.sub("Судзу",Lore.SUZU[i],4.2); Snd.ui("suzu_%d"%i,0); var g:=ghost; g.play("Cheer" if i in [1,6] else "Interact",PackedVector2Array(),.2); await wait(2.6)
 	if is_instance_valid(g): create_tween().tween_method(func(v): if is_instance_valid(g): g.set_param("dissolve",v),0.0,1.0,1.4); await wait(1.5); if is_instance_valid(g): g.queue_free()
@@ -362,7 +364,8 @@ func last_scene(b:Boss)->void: # он садится, выбор за игрок
 	b.dying_stop=true; await wait(1.6); if ended: return
 	b.rig.play("Sit_Floor_Down",PackedVector2Array(),.5,{"hold":true}); b.rig.st_act=0.0; await wait(1.6); ui.sub("Тот, кто остался","Тогда решай ты.",3.0); await wait(3.0); ui.sub("Судзу","Пап? Старик проснулся?",3.6); Snd.ui("suzu_6",0); await wait(2.0); choice()
 func choice()->void:
-	acts.append({"t":"bell","p":ground(0,511.6,0),"r":3.0,"lab":"Ударить в колокол"}); acts.append({"t":"sit","p":bosses["last"].global_position,"r":2.4,"lab":"Опустить клинок и сесть"}); G.setf("choice"); G.save(); Snd.music("choice",3.0,-8)
+	choice_acts(bosses["last"].global_position); G.setf("choice"); G.save(); Snd.music("choice",3.0,-8)
+func choice_acts(p:Vector3)->void: acts.append({"t":"bell","p":ground(0,511.6,0),"r":3.0,"lab":"Ударить в колокол"}); acts.append({"t":"sit","p":p,"r":2.4,"lab":"Опустить клинок и сесть"})
 func finish(k:String)->void:
 	if ended: return
 	ended=true; G.s.ended=k; mode="cut"; cine(true); near_={}; ui.prompt(""); G.save(); var c:=Vector3(0,0,-515); c.y=w.h(0,-511)+1.0
@@ -377,7 +380,8 @@ func finish(k:String)->void:
 		for r in gd: r.queue_free()
 		footprints(); ui.line(Lore.BELL[3]); air.over={"exp":1.45,"glow":Color(1,.6,.3),"hor":Color(1,.72,.5),"mid":Color(.45,.45,.6)}; create_tween().tween_property(air,"overw",1.0,4.0); await shot(ground(-4,494,2.2),ground(-3,489,7.0),ground(0,503,.2),ground(0,512,2.5),9.0,46,52); s.queue_free()
 	else:
-		var b:Boss=bosses["last"]; var p:=b.home; await ui.fade(1.0,1.0); b.visible=false; hero.global_position=p; hero.yaw=0.0; air.overw=0; hero.rig.st_act=0.0; hero.rig.play("Sit_Floor_Down",PackedVector2Array([Vector2(0,0),Vector2(3.0,1)]),.01,{"hold":true}); Snd.music("end_sit",1.5,-6); ui.fade(0,1.5); ui.line(Lore.SIT[0]); await shot(p+Vector3(2.6,1.7,4.2),p+Vector3(1.9,1.1,3.4),p+Vector3(0,1.2,0),p+Vector3(0,.8,0),5.5,44,40)
+		var b:Boss=bosses["last"]; var p:=b.home; await ui.fade(1.0,1.0); b.visible=false; if sitter: sitter.visible=false
+		hero.global_position=p; hero.yaw=0.0; air.overw=0; hero.rig.st_act=0.0; hero.rig.play("Sit_Floor_Down",PackedVector2Array([Vector2(0,0),Vector2(3.0,1)]),.01,{"hold":true}); Snd.music("end_sit",1.5,-6); ui.fade(0,1.5); ui.line(Lore.SIT[0]); await shot(p+Vector3(2.6,1.7,4.2),p+Vector3(1.9,1.1,3.4),p+Vector3(0,1.2,0),p+Vector3(0,.8,0),5.5,44,40)
 		var s:=npc("suzu",p+Vector3(.52,0,.10),-.25,"Sit_Floor_Idle"); s.st_idle=0.0; s.set_param("ghost",.35); ui.line(Lore.SIT[1]); await shot(p+Vector3(-1.6,1.0,2.6),p+Vector3(-1.1,.95,2.2),p+Vector3(.2,.7,0),p+Vector3(.2,.7,0),6.0,38,34); ui.line(Lore.SIT[2]); await shot(ground(-8,246,3.2),ground(-6,247,3.0),ground(4,262,2),ground(6,264,2),6.5,50,48)
 		hero.rig.play("Sit_Floor_Idle",PackedVector2Array(),.01,{"loop":true}); ui.line(Lore.SIT[3]); await shot(p+Vector3(0,2.6,9),p+Vector3(0,1.4,4.5),p+Vector3(0,1.4,-3),p+Vector3(0,1.0,0),9.0,50,40)
 	ui.line(""); await ui.fade(1.0,3.0); await ui.credits(k); get_tree().reload_current_scene()

@@ -16,7 +16,7 @@ def fix(ch,pad,adv=None):
     g.recalcBounds(gl); hm[n]=(a,int(pad*up))
 for o in list(range(0x410,0x450))+[0x401,0x451]: fix(chr(o),.045)
 for ch in '«»—–…„“•·×→№': fix(ch,.06)
-fix(' ',0,up*.27); print(len(done),'букв',up)
+[fix(ch,.055) for ch in '.,:;!?()']; fix(' ',0,up*.25); print(len(done),'букв',up)
 for t in ('GSUB','GPOS','kern','vhea','vmtx','VORG'):
     if t in f and t!='GSUB': del f[t]
 f.save(P)

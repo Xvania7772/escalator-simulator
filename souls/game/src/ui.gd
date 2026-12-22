@@ -46,19 +46,19 @@ func bar(c:CanvasItem,x:float,y:float,w:float,h:float,v:float,v2:float,col:Color
 	if v>0: c.draw_texture_rect_region(t,Rect2(x,y,w*v,h),Rect2(0,0,W*v,H),col)
 func draw_hud()->void:
 	if Game.me==null or Game.me.hero==null: return
-	var h:=Game.me.hero; var w:=360.0*h.hpmax/100.0; w=minf(w,900); var sw:=minf(300.0*G.stmax()/100.0,800); bar(hudn,70,58,w,20,clampf(h.hp/h.hpmax,0,1),hpv,Color(.68,.085,.055).lerp(Color(1,.25,.15),lowt)); bar(hudn,70,90,sw,11,clampf(h.stam/G.stmax(),0,1),stv,Color(.56,.66,.44) if h.stam>0 else Color(.4,.3,.25))
+	var h=Game.me.hero; var w=360.0*h.hpmax/100.0; w=minf(w,900); var sw:=minf(300.0*G.stmax()/100.0,800); bar(hudn,70,58,w,20,clampf(h.hp/h.hpmax,0,1),hpv,Color(.68,.085,.055).lerp(Color(1,.25,.15),lowt)); bar(hudn,70,90,sw,11,clampf(h.stam/G.stmax(),0,1),stv,Color(.56,.66,.44) if h.stam>0 else Color(.4,.3,.25))
 func draw_boss()->void: if bs: bar(bossn,4,58,1072,18,clampf(bs.hp/bs.hpmax,0,1),bhv,Color(.62,.075,.05)); if phase_mark: bossn.draw_texture_rect(T("lock"),Rect2(4+1072*.52-9,56,18,24),false,PAP)
 func refresh()->void:
 	if gl==null: return
 	gl.text=str(int(G.s.gourds)); wpi.texture=T(G.s.weapon); wpl.text=Lore.IT[G.s.weapon][0]+("  +%d"%G.s.up[G.s.weapon] if G.s.up[G.s.weapon]>0 else "")
 func _process(dt:float)->void:
-	var g:=Game.me; if g==null: return
+	var g=Game.me; if g==null: return
 	if load_n: load_n.queue_redraw()
 	bar_t.size.y=lerpf(bar_t.size.y,0,0)
 	if g.hero and hudon:
-		var h:=g.hero; hpv=maxf(h.hp/h.hpmax,move_toward(hpv,h.hp/h.hpmax,dt*.35)); stv=maxf(maxf(0,h.stam)/G.stmax(),move_toward(stv,maxf(0,h.stam)/G.stmax(),dt*.9)); lowt=(.5+.5*sin(Time.get_ticks_msec()*.006)) if h.hp/h.hpmax<.28 else 0.0; echov=lerpf(echov,G.s.echo,1-exp(-dt*7)); echol.text=str(roundi(echov)); egt-=dt; echog.modulate.a=clampf(egt,0,1); if egt<=0: egain=0
-		var L:=h.lock; lockr.visible=L!=null and is_instance_valid(L) and not L.dead
-		if lockr.visible: var c:=g.cam.c; var p:=L.chest(); lockr.visible=not c.is_position_behind(p); var q:=c.unproject_position(p)*root.size/get_viewport().get_visible_rect().size; lockr.position=q-Vector2(20,20)
+		var h=g.hero; hpv=maxf(h.hp/h.hpmax,move_toward(hpv,h.hp/h.hpmax,dt*.35)); stv=maxf(maxf(0,h.stam)/G.stmax(),move_toward(stv,maxf(0,h.stam)/G.stmax(),dt*.9)); lowt=(.5+.5*sin(Time.get_ticks_msec()*.006)) if h.hp/h.hpmax<.28 else 0.0; echov=lerpf(echov,G.s.echo,1-exp(-dt*7)); echol.text=str(roundi(echov)); egt-=dt; echog.modulate.a=clampf(egt,0,1); if egt<=0: egain=0
+		var L=h.lock; lockr.visible=L!=null and is_instance_valid(L) and not L.dead
+		if lockr.visible: var c=g.cam.c; var p=L.chest(); lockr.visible=not c.is_position_behind(p); var q=c.unproject_position(p)*root.size/get_viewport().get_visible_rect().size; lockr.position=q-Vector2(20,20)
 		hudn.queue_redraw()
 	red_a=move_toward(red_a,.42 if g.hero and g.mode=="play" and g.hero.hp/g.hero.hpmax<.28 else 0.0,dt*.9); red.modulate.a=red_a
 	if bs and is_instance_valid(bs): bossa=move_toward(bossa,1,dt*1.5); bhv=maxf(bs.hp/bs.hpmax,move_toward(bhv,bs.hp/bs.hpmax,dt*.18)); bossn.queue_redraw(); bd_t-=dt; bdl.modulate.a=clampf(bd_t,0,1); if bd_t<=0: bd=0
@@ -99,7 +99,7 @@ func say_end()->void: sayi=false; sub_t=0; hud_dim(false)
 func hud_dim(_v:bool)->void: promptl.text=""
 func line(t:String)->void:
 	var w:=tw(); w.tween_property(linel,"modulate:a",0.0,.35); w.tween_callback(func(): linel.text=t); if t!="": w.tween_property(linel,"modulate:a",1.0,.9)
-func build_zone()->void: zonen=Control.new(); root.add_child(zonen); place(zonen,.5,.34,1500,260); zonen.modulate.a=0; zonen.mouse_filter=Control.MOUSE_FILTER_IGNORE; var b:=img("ink",zonen,Color(1,1,1,.55)); full(b); b.offset_top=-40; b.offset_bottom=40; var s:=img("stroke",zonen,Color(.72,.12,.08,.95)); corner(s,0,0,420,148,660,14); zonel=label("",66); zonen.add_child(zonel); corner(zonel,0,0,0,50,1500,96); zones=label("",28,DIMC); zonen.add_child(zones); corner(zones,0,0,0,166,1500,50)
+func build_zone()->void: zonen=Control.new(); root.add_child(zonen); place(zonen,.5,.34,1500,260); zonen.modulate.a=0; zonen.mouse_filter=Control.MOUSE_FILTER_IGNORE; var b:=img("ink",zonen,Color(1,1,1,.55)); full(b); b.offset_top=-40; b.offset_bottom=40; var s:=img("stroke",zonen,Color(.72,.12,.08,.95)); corner(s,0,0,420,148,660,14); zonel=label("",62); zonel.autowrap_mode=TextServer.AUTOWRAP_OFF; zonen.add_child(zonel); corner(zonel,0,0,0,50,1500,96); zones=label("",28,DIMC); zonen.add_child(zones); corner(zones,0,0,0,166,1500,50)
 func zone(a:String,b:String)->void: zonel.text=a; zones.text=b; Snd.ui("zone",-8); var w:=tw(); w.tween_property(zonen,"modulate:a",1.0,1.2); w.tween_interval(2.6); w.tween_property(zonen,"modulate:a",0.0,1.4)
 func banner(t:String)->void: zone(t,""); Snd.ui("victory",0)
 func toast(t:String)->void:
@@ -223,11 +223,11 @@ func level()->void:
 	var e:=btn("Довольно",func(): close()); e.add_theme_color_override("font_color",INK); L.add_child(e); up.call(); open(c,B.hp)
 func no(u:Label,t:String)->void: Snd.ui("no_stam",-6); u.text=t
 func smith_do(w:String,u:Label,up:Callable)->void:
-	var r:=Game.me.can_up(w); if r!="": no(u,r); return
+	var r=Game.me.can_up(w); if r!="": no(u,r); return
 	Game.me.do_up(w); u.text="Клинок запел иначе"; up.call()
 func smith()->void:
 	var c:=Control.new(); shade(c,.5); var p:=sheet(c,940,520); var t:=label("",30,INK,HORIZONTAL_ALIGNMENT_CENTER,false); p.add_child(t); corner(t,0,0,40,36,860,60); var u:=label("",25,Color(.45,.08,.05),HORIZONTAL_ALIGNMENT_CENTER,false); p.add_child(u); corner(u,0,0,40,92,860,46); var L:=column(p,60,150,820,340,8); var B:={}; var fst:Button
-	var up:=func(): t.text="Тамахаганэ %d      Отголоски %d"%[G.s.ore,G.s.echo]; for w in B: var cc:=Game.me.up_cost(w); B[w].text="%s  +%d"%[Lore.IT[w][0],G.s.up[w]]+("    сталь %d, отголоски %d"%[cc[0],cc[1]] if cc.size() else "    лучше не станет")
+	var up:=func(): t.text="Тамахаганэ %d      Отголоски %d"%[G.s.ore,G.s.echo]; for w in B: var cc=Game.me.up_cost(w); B[w].text="%s  +%d"%[Lore.IT[w][0],G.s.up[w]]+("    сталь %d, отголоски %d"%[cc[0],cc[1]] if cc.size() else "    лучше не станет")
 	for w in G.s.weapons: B[w]=btn("",smith_do.bind(w,u,up)); L.add_child(B[w]); B[w].add_theme_color_override("font_color",INK); if fst==null: fst=B[w]
 	var e:=btn("Уйти",func(): close()); e.add_theme_color_override("font_color",INK); L.add_child(e); up.call(); open(c,fst)
 # ---------- загрузка, смерть, титры

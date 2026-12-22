@@ -15,6 +15,7 @@ func _enter_tree()->void:
 	process_mode=Node.PROCESS_MODE_ALWAYS; load_cfg(); for k in ACT: if not binds.has(k): binds[k]=[ACT[k][1],ACT[k][2]]
 	apply_binds()
 func _ready()->void:
+	if args.has("prof"): add_child((load("res://dev/prof.gd") as GDScript).new())
 	if args.has("bot") and ResourceLoader.exists("res://dev/bot.gd"): add_child((load("res://dev/bot.gd") as GDScript).new())
 func _input(e:InputEvent)->void:
 	if e is InputEventKey or e is InputEventMouseButton or (e is InputEventMouseMotion and e.relative.length()>2): pad=false

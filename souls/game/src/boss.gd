@@ -9,7 +9,7 @@ func setup(k:String,o:={})->Foe:
 	return self
 func renew(stay_dead:=false)->void:
 	super(stay_dead); started=false; guarding=false; healed=false; strikes=0; fire=false; dying_stop=false; rig.st_act=.22; if flameL: flameL.queue_free(); flameL=null; fmesh.queue_free(); fmesh=null
-	rig.set_param("blaze",0.0); if kind=="bride" and not stay_dead: hid=true; rig.set_param("dissolve",1.0); collision_layer=0
+	rig.set_param("fire",0.0); if kind=="bride" and not stay_dead: hid=true; rig.set_param("dissolve",1.0); collision_layer=0
 	else: hid=false
 	if kind=="last" and stay_dead: gone=true; dead=true; rig.visible=true; dying_stop=true; rig.idle="Sit_Floor_Idle"; rig.st_idle=0.0; for i in 3: rig.tick(.05)
 func start()->void: # сразу в бой (после выхода)
@@ -72,7 +72,7 @@ func turning(_dt:float,h:Player)->void:
 		if t>2.8: rig.stop(.3); to("chase"); cd=.2
 func ignite()->void:
 	fire=true; Snd.at("ignite",global_position,4); Game.me.storm(true); flameL=OmniLight3D.new(); flameL.light_color=Color(1,.42,.10); flameL.light_energy=4.0; flameL.omni_range=9; flameL.shadow_enabled=G.cfg.gfx>0; add_child(flameL)
-	fmesh=GPUParticles3D.new(); fmesh.amount=70; fmesh.lifetime=.55; fmesh.top_level=true; fmesh.local_coords=false; var m:=ParticleProcessMaterial.new(); m.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_BOX; m.emission_box_extents=Vector3(.01,.40,.01); m.gravity=Vector3(0,2.6,0); m.initial_velocity_max=.4; m.scale_min=.6; m.scale_max=1.4; m.color=Color(1,.45,.12)*2.6; fmesh.process_material=m; fmesh.draw_pass_1=Fx.q("flame",Vector2(.16,.26)); add_child(fmesh); rig.set_param("blaze",1.0)
+	fmesh=GPUParticles3D.new(); fmesh.amount=70; fmesh.lifetime=.55; fmesh.top_level=true; fmesh.local_coords=false; var m:=ParticleProcessMaterial.new(); m.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_BOX; m.emission_box_extents=Vector3(.01,.40,.01); m.gravity=Vector3(0,2.6,0); m.initial_velocity_max=.4; m.scale_min=.6; m.scale_max=1.4; m.color=Color(1,.45,.12)*2.6; fmesh.process_material=m; fmesh.draw_pass_1=Fx.q("flame",Vector2(.16,.26)); add_child(fmesh); rig.set_param("fire",1.0)
 func event(n:String)->void:
 	match n:
 		"gather": Snd.at("water_gather",global_position,0); for i in 3: World.me.ripple(global_position+Vector3(randf()-.5,0,randf()-.5)*3,1.8)

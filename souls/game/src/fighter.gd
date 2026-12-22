@@ -89,7 +89,18 @@ func gravity_move(dt:float)->void:
 			var n:=w.sdf_grad(p.x,p.z); var open:=not bound and w.cliff(p,-n)
 			if not open: var o:=v.dot(n); if o<0: v-=n*o
 			if not open and s<.15: v+=n*(.15-s)*9.0
-	velocity=Vector3(v.x,vy,v.z); move_and_slide(); if scale_k>0: rig.rotation.y=yaw
+	var on:=is_on_floor(); velocity=Vector3(v.x,vy,v.z); move_and_slide(); if scale_k>0: rig.rotation.y=yaw
+	if on and is_on_wall() and Vector2(mv.x,mv.z).length()>.4: step_up(Vector3(mv.x,0,mv.z).normalized())
+	if stepy!=0.0: stepy=0.0 if stepy>-.004 else stepy*exp(-dt*13.0); rig.position.y=stepy
+## Невысокий порог, край мостков: шагнуть наверх
+var stepy:=0.0
+const STEP:=.64
+func step_up(d:Vector3)->void:
+	var a:=global_transform; if test_move(a,Vector3.UP*STEP): return
+	a.origin.y+=STEP; if test_move(a,d*.28): return
+	a.origin+=d*.28; var c:=KinematicCollision3D.new(); if not test_move(a,Vector3.DOWN*(STEP+.1),c) or c.get_normal().y<.7: return
+	var r:=STEP-c.get_travel().length(); if r<.03 or r>STEP: return
+	global_position=a.origin-Vector3.UP*(STEP-r-.005); stepy=clampf(stepy-r,-STEP,0); rig.position.y=stepy; fall_y=global_position.y
 func landed()->void: pass
 func surface()->String:
 	var p:=global_position; if World.me==null: return "stone"

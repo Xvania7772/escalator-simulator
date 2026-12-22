@@ -1,6 +1,6 @@
 class_name Player extends Fighter
 ## Безымянный под управлением игрока.
-var stam:=100.0; var stam_t:=0.0; var cam:Cam; var lock:Fighter; var buf:=""; var buf_t:=0.0; var combo:=0; var combo_t:=0.0; var charge:=0.0; var charging:=false; var parry_t:=-1.0; var sprinting:=false; var dodge_dir:=Vector3.ZERO; var dodge_step:=false; var blocking:=false; var move_in:=Vector2.ZERO; var heal_done:=false; var crit_t:Fighter; var safe:=Vector3.ZERO; var hold_dodge:=0.0; var ctl:=true; var combat_t:=0.0; var last_hit:=""; var regen_k:=1.0; var flask_node:Node3D; var stat:={"dmg":0.0,"hits":0,"parry":0,"by":{}}
+var stam:=100.0; var stam_t:=0.0; var cam:Cam; var lock:Fighter; var buf:=""; var buf_t:=0.0; var combo:=0; var combo_t:=0.0; var charge:=0.0; var charging:=false; var parry_t:=-1.0; var sprinting:=false; var dodge_dir:=Vector3.ZERO; var dodge_step:=false; var blocking:=false; var move_in:=Vector2.ZERO; var heal_done:=false; var crit_t:Fighter; var safe:=Vector3.ZERO; var hold_dodge:=0.0; var ctl:=true; var combat_t:=0.0; var last_hit:=""; var regen_k:=1.0; var flask_node:Node3D; var stat:={"dmg":0.0,"hits":0,"parry":0,"by":{},"took":0.0,"tookn":0}
 const IFRAME:=[.05,.35]; const DODGE:=.60; const PARRY:=.18; const BUF:=.20
 func _init()->void: super(); tall=1.72; rad=.34; team=0; bound=false
 func setup()->Player:
@@ -10,7 +10,7 @@ func refresh(full:=false)->void:
 	hp=minf(hp,h); hpmax=h; poisemax=52; poise=poisemax; crack()
 func revive(p:Vector3,y:float)->void:
 	global_position=p; yaw=y; rig.rotation.y=y; dead=false; vy=0; mv=Vector3.ZERO; push=Vector3.ZERO; air_t=0; fall_y=p.y; lock=null; stop=0; inv=0; combat_t=0; unroll(); rig.act={}; rig.stop_up(); rig.add={}; to("move"); hp=hpmax; stam=G.stmax(); rig.set_param("blood",0.0); rig.set_param("dissolve",0.0); velocity=Vector3.ZERO; safe=p; rig.start_fade(.01); rig.reset_springs()
-func crack()->void: rig.set_param("crack",clampf(.18+.055*G.s.deaths,.18,1.0))
+func crack()->void: rig.set_param("age",clampf(.18+.055*G.s.deaths,.18,1.0))
 func equip(w:String)->void:
 	G.s.weapon=w
 	match w:
@@ -208,7 +208,7 @@ func critting(dt:float)->void:
 func struck(f:Fighter,r:String,h:Dictionary)->void:
 	super(f,r,h); if r=="hit": stat.dmg+=h.dmg; stat.hits+=1; if cam: cam.shake(.16 if h.kind=="light" else .34)
 	elif r=="deflect": stop=.09; if cam: cam.shake(.35)
-func harm(d:float)->void: hp=maxf(0,hp-d); Game.ev("harm",{"d":d})
+func harm(d:float)->void: stat.took+=d; stat.tookn+=1; hp=maxf(0,hp-d); Game.ev("harm",{"d":d})
 func hurt(h:Dictionary)->String:
 	if dead or inv>0 or st=="crit" or not ctl and st!="talk": last_hit="inv"; return "inv"
 	if rolling() and h.kind!="grab": last_hit="dodge"; if Game.me: Game.ev("dodged",{}); return "dodge"

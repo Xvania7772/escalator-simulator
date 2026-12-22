@@ -1,7 +1,15 @@
-extends Node3D
+extends Node
+## Замер: сколько миллисекунд на кадр уходит в деревне. --bot=… не нужен: сцена запускается с --prof
+var t0:=0
 func _ready()->void:
-	var w:=World.new(); add_child(w); var t:=Time.get_ticks_msec(); w.load_data(); print("data ",Time.get_ticks_msec()-t); t=Time.get_ticks_msec()
-	for k in w.j.kinds:
-		var t2:=Time.get_ticks_msec(); var m:=World.mesh(k); if m==null: print("NULL ",k)
-		if Time.get_ticks_msec()-t2>200: print(k," ",Time.get_ticks_msec()-t2)
-	print("mesh ",Time.get_ticks_msec()-t); t=Time.get_ticks_msec(); w.colliders(); print("col ",Time.get_ticks_msec()-t); t=Time.get_ticks_msec(); w.terrain(); print("ter ",Time.get_ticks_msec()-t); t=Time.get_ticks_msec(); w.props(); print("props ",Time.get_ticks_msec()-t); t=Time.get_ticks_msec(); w.lights(); print("li ",Time.get_ticks_msec()-t); get_tree().quit()
+	await get_tree().create_timer(2.0).timeout
+	var g:=Game.me
+	for m in ["всё","без пружин","без врагов вовсе"]:
+		if m=="без пружин": 
+			for r in g.find_children("Springs","",true,false): r.active=false
+		if m=="без врагов вовсе": 
+			for f in g.foes.values(): f.set_physics_process(false)
+		await get_tree().physics_frame; var a:=Time.get_ticks_usec()
+		for i in 180: await get_tree().physics_frame
+		print("ПРОФ ",m,": ",(Time.get_ticks_usec()-a)/180000.0," мс на кадр; физика ",Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0," процесс ",Performance.get_monitor(Performance.TIME_PROCESS)*1000.0)
+	get_tree().quit()

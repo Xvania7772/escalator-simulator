@@ -129,7 +129,7 @@ func tick(dt:float)->void:
 	for i in nb: pose[i]=tA[i]
 	straight=lerpf(straight,st_act if not act.is_empty() and act.c!=idle else lerpf(st_idle,st_move,mw),1.0-exp(-dt*10.0)) if dt<.5 else st_idle
 	hips=h
-	kickv+=(-kick*190.0-kickv*17.0)*dt; kick+=kickv*dt; apply()
+	var kd:=minf(dt,.034); kickv+=(-kick*190.0-kickv*17.0)*kd; kick+=kickv*kd; apply()
 ## Кувырок: тело сворачивается и поворачивается вокруг центра
 func spin(a:float,ax:Vector3,h:=.62)->void:
 	if a==0.0: mdl.transform=Transform3D.IDENTITY; return
@@ -177,6 +177,12 @@ func ik_left()->void: # левая кисть ложится на рукоять
 	B=sk.get_bone_global_pose(la).origin; C=sk.get_bone_global_pose(hd).origin; gset(la,Quaternion((C-B).normalized(),(A+d*L-B).normalized())*sk.get_bone_global_pose(la).basis.get_rotation_quaternion()); gset(hd,hq)
 func hit(dir:Vector3,f:=1.0)->void: var l:=global_basis.inverse()*dir; kickv+=Vector3(l.z,l.x,-l.x*.5)*240.0*f
 func bone_pos(b:String)->Vector3: return sk.global_transform*sk.get_bone_global_pose(sk.find_bone(b)).origin
+## Ткань и волосы считаются только рядом с героем: это самая дорогая часть кадра
+func near_by(d:float)->void:
+	if springs==null: return
+	var v:=d<24.0 and DisplayServer.get_name()!="headless"
+	if v!=springs.active:
+		springs.active=v; if v: springs.reset()
 func reset_springs()->void:
 	if springs: springs.reset()
 func visibility(r:float)->void:

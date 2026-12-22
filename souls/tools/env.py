@@ -438,7 +438,7 @@ def props():
 def build(only=None):
     fs=dict(torii0=lambda:torii('torii0',0),torii1=lambda:torii('torii1',5,small=True),torii2=lambda:torii('torii2',9,broken=1),shimenawa=shimenawa,lantern0=lambda:lantern('lantern0',0),lantern1=lambda:lantern('lantern1',4),lanternb=lambda:lantern('lanternb',7,True),graves=graves,brazier=brazier,
       cedars=lambda:[cedar_near('cedar_n%d'%i,i) for i in range(3)]+[cedar('cedar_f%d'%i,i+5,13+3*i,.24,1.6+i,Lb=2.6) for i in range(2)]+[cedar('pine_s%d'%i,i+8,8+4*i,.20,1.2,True,Lb=2.3) for i in range(2)],maples=lambda:[maple('maple0',1),maple('maple1',5,1.35),maple('maple2',11,.8),maple('maple3',17,1.7)],bamboo=lambda:[bamboo('bamboo%d'%i,i+1,(9,6,12)[i],(1.3,.8,1.8)[i]) for i in range(3)],dead=deadtree,
-      house0=lambda:house('house0',6.4,4.8,1,hole=(1.6,-1.,.9),ruin=1),house1=lambda:house('house1',8.0,4.8,2,ruin=1),house2=lambda:house('house2',4.8,4.8,3,door=0),smithy=lambda:house('smithy',6.4,4.8,4,front_open=1.5,smithy=True),boards=boards,walls=walls,paving=paving,gate=lambda:gate('gate'),tgate=lambda:gate('tgate',4.6,3.8,False),sidegate=sidegate,temple=temple,belltower=belltower,props=props)
+      house0=lambda:house('house0',6.4,4.8,1,hole=(1.6,-1.,.9),ruin=1),house1=lambda:house('house1',8.0,4.8,2,ruin=1),house2=lambda:house('house2',4.8,4.8,3),smithy=lambda:house('smithy',6.4,4.8,4,front_open=1.5,smithy=True),boards=boards,walls=walls,paving=paving,gate=lambda:gate('gate'),tgate=lambda:gate('tgate',4.6,3.8,False),sidegate=sidegate,temple=temple,belltower=belltower,props=props)
     from kit import GLB; import time
     names=only or list(fs); jp=G+'/../tools/out/kit.json'; js=json.load(open(jp)) if os.path.exists(jp) else {}
     for f in names:

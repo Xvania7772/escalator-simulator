@@ -1,32 +1,46 @@
 class_name Nav
-## Сетка проходимости 1 м: враги и бот обходят камни и стены.
-static var g:AStarGrid2D; static var ox:=0; static var oz:=0
+## Сетка проходимости 0.5 м по узлам рельефа: враги и бот обходят камни и стены.
+const S:=.5
+static var g:AStarGrid2D; static var ox:=0.0; static var oz:=0.0
 static func build(w:World)->void:
-	ox=int(w.x0); oz=int(w.z0); g=AStarGrid2D.new(); var W:=int((w.nx-1)*w.S); var H:=int((w.ny-1)*w.S); g.region=Rect2i(0,0,W,H); g.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES; g.default_estimate_heuristic=AStarGrid2D.HEURISTIC_OCTILE; g.update(); g.fill_solid_region(g.region,true)
-	for y in H: for x in W: var s:=w.sdf(ox+x+.5,-(oz+y+.5)); if s>.40: g.set_point_solid(Vector2i(x,y),false); if s<1.1: g.set_point_weight_scale(Vector2i(x,y),1.8)
+	ox=w.x0; oz=w.z0; g=AStarGrid2D.new(); var W:=w.nx; var H:=w.ny; g.region=Rect2i(0,0,W,H); g.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES; g.default_estimate_heuristic=AStarGrid2D.HEURISTIC_OCTILE; g.update(); g.fill_solid_region(g.region,true); var D:=w.SD
+	for y in H:
+		var k:=y*W
+		for x in W:
+			var s:=D[k+x]; if s<=134: continue # меньше .4 м до края
+			g.set_point_solid(Vector2i(x,y),false); if s<146: g.set_point_weight_scale(Vector2i(x,y),1.8)
 	for c in w.j.col:
-		var top:float=(c[3]+c[5]) if c[0]=="c" else c[3]+c[6]*.5; var cx:float=c[1]; var cy:float=c[2]; var gr:=w.h(cx,-cy); if top<gr+.45 or (c[0]=="b" and c[3]-c[6]*.5>gr+2.0): continue
-		var r:float=(c[4] if c[0]=="c" else Vector2(c[4],c[5]).length()*.5)+.36
-		for y in range(floori(cy-r)-oz,ceili(cy+r)-oz+1): for x in range(floori(cx-r)-ox,ceili(cx+r)-ox+1):
+		var top:float=(c[3]+c[5]) if c[0]=="c" else c[3]+c[6]*.5; var cx:float=c[1]; var cy:float=c[2]; var gr:=w.h(cx,-cy); if top<gr+.64 or (c[0]=="b" and c[3]-c[6]*.5>gr+2.0): continue
+		var r:float=(c[4] if c[0]=="c" else Vector2(c[4],c[5]).length()*.5)+.36; var a:=cell(Vector3(cx-r,0,-cy+r)); var b:=cell(Vector3(cx+r,0,-cy-r)); var hx:=0.0; var hy:=0.0; if c[0]=="b": hx=c[4]*.5+.36; hy=c[5]*.5+.36
+		for y in range(a.y,b.y+1): for x in range(a.x,b.x+1):
 			if not g.is_in_bounds(x,y): continue
-			var p:=Vector2(ox+x+.5-cx,oz+y+.5-cy); var in_:=false
-			if c[0]=="c": in_=p.length()<r
-			else: var q:=p.rotated(-c[7]); in_=absf(q.x)<c[4]*.5+.36 and absf(q.y)<c[5]*.5+.36
-			if in_: g.set_point_solid(Vector2i(x,y),true)
-static func cell(p:Vector3)->Vector2i: return Vector2i(floori(p.x)-ox,floori(-p.z)-oz)
-static func pos(c:Vector2i)->Vector3: var x:=ox+c.x+.5; var z:=-(oz+c.y+.5); return Vector3(x,World.me.h(x,z),z)
+			var p:=Vector2(ox+x*S-cx,oz+y*S-cy)
+			if c[0]=="c":
+				if p.length()<r: g.set_point_solid(Vector2i(x,y),true)
+			else: var q:=p.rotated(-c[7]); if absf(q.x)<hx and absf(q.y)<hy: g.set_point_solid(Vector2i(x,y),true)
+static func cell(p:Vector3)->Vector2i: return Vector2i(roundi((p.x-ox)/S),roundi((-p.z-oz)/S))
+static func pos(c:Vector2i)->Vector3: var x:=ox+c.x*S; var z:=-(oz+c.y*S); return Vector3(x,World.me.h(x,z),z)
 static func near(c:Vector2i)->Vector2i: # ближайшая свободная клетка
 	if g.is_in_boundsv(c) and not g.is_point_solid(c): return c
-	for r in range(1,8): for y in range(-r,r+1): for x in range(-r,r+1): if maxi(absi(x),absi(y))==r: var q:=c+Vector2i(x,y); if g.is_in_boundsv(q) and not g.is_point_solid(q): return q
+	for r in range(1,15): 
+		var best:=c; var bd:=1e9
+		for y in range(-r,r+1): for x in range(-r,r+1): if maxi(absi(x),absi(y))==r: var q:=c+Vector2i(x,y); if x*x+y*y<bd and g.is_in_boundsv(q) and not g.is_point_solid(q): bd=x*x+y*y; best=q
+		if bd<1e8: return best
 	return c
 static func line(a:Vector3,b:Vector3)->bool:
-	var n:=int(Vector2(a.x-b.x,a.z-b.z).length()*2.5)+1
+	var n:=int(Vector2(a.x-b.x,a.z-b.z).length()*4.0)+1
 	for i in n+1: var c:=cell(a.lerp(b,float(i)/n)); if not g.is_in_boundsv(c) or g.is_point_solid(c): return false
 	return true
-static func path(a:Vector3,b:Vector3)->PackedVector3Array:
+static func path(a:Vector3,b:Vector3)->PackedVector3Array: # срезаем углы, чтобы не шагать по клеткам
 	var o:=PackedVector3Array(); if g==null: return o
-	for c in g.get_id_path(near(cell(a)),near(cell(b)),true): o.append(pos(c))
+	var L:=g.get_id_path(near(cell(a)),near(cell(b)),true); if L.is_empty(): return o
+	var i:=0; o.append(pos(L[0]))
+	while i<L.size()-1:
+		var k:=mini(i+14,L.size()-1); var p:=pos(L[i])
+		while k>i+1 and not line(p,pos(L[k])): k-=1
+		i=k; o.append(pos(L[k]))
 	return o
 static func solid(p:Vector3,r:float,v:bool)->void:
 	if g==null: return
-	for y in range(-int(r),int(r)+1): for x in range(-int(r),int(r)+1): var c:=cell(p)+Vector2i(x,y); if g.is_in_boundsv(c): g.set_point_solid(c,v)
+	var n:=int(r/S); var c0:=cell(p)
+	for y in range(-n,n+1): for x in range(-n,n+1): var c:=c0+Vector2i(x,y); if g.is_in_boundsv(c): g.set_point_solid(c,v)

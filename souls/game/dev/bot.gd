@@ -58,13 +58,13 @@ func fight(f:Foe,dt:float)->void:
 	if h.hp<h.hpmax*.5 and G.s.gourds>0 and th>=99 and (d>3.5 or f.st in ["broken"] or f.st=="atk"):
 		if h.st=="move": halt(); tap("heal"); react=.2
 		return
-	if d>1.75+(.6 if G.s.weapon=="naginata" else 0.0): walk(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
+	if d>1.75+(.6 if G.s.weapon=="naginata" else 0.0): toward(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
 	elif safe and h.stam>32 and react<=0 and h.st=="move": walk(f.global_position); tap("light"); react=.36
 	elif safe and h.st=="atk" and h.combo<(3 if f.st in ["broken","downed"] or not f is Boss else 2) and h.stam>40 and react<=0: tap("light"); react=.32
 	elif h.stam<30 or not safe: var a:=(h.global_position-f.global_position).normalized(); walk(h.global_position+a.rotated(Vector3.UP,1.2*side)*2) if d<2.6 else halt()
 	else: halt()
 func boss()->void:
-	style=G.args.get("style","dodge"); var id:String=G.args.get("id","guard"); var b:Boss=g.bosses[id]; var o:Dictionary=b.get_meta("o"); var lv:=int(G.args.get("lvl",str({"guard":3,"bride":9,"last":14}[id]))); G.s.lvl={"hp":lv/3+lv%3,"st":lv/3,"str":lv/3}; G.s.up[G.s.weapon]=int(G.args.get("up",str({"guard":1,"bride":2,"last":4}[id]))); G.s.gourds={"guard":4,"bride":5,"last":6}[id]; h.equip(G.args.get("weapon","katana")); h.refresh(true); G.setf("seen_"+id)
+	style=G.args.get("style","dodge"); var id:String=G.args.get("id","guard"); var b:Boss=g.bosses[id]; var o:Dictionary=b.get_meta("o"); var lv:=int(G.args.get("lvl",str({"guard":3,"bride":9,"last":14}[id]))); G.s.lvl={"hp":lv/3+lv%3,"st":lv/3,"str":lv/3}; G.s.up[G.s.weapon]=int(G.args.get("up",str({"guard":1,"bride":2,"last":4}[id]))); G.s.gourds={"guard":4,"bride":5,"last":6}[id]; h.equip(G.args.get("weapon","katana")); h.refresh(true); if not G.args.has("intro"): G.setf("seen_"+id)
 	g.place_hero(Vector3(o.ax,0,-o.line+.4),PI); g.play(); await secs(.3); walk(b.global_position); var e:=0.0; var win:=false; var tm:=float(G.args.get("max","240")); var sh:=0.0
 	var ls:=""; var lh:=0.0
 	while e<tm:
@@ -78,16 +78,174 @@ func boss()->void:
 			var f:=foe_near(40); if b.started and f==null and b.hid: dark_step(b,dt)
 			elif f: fight(f,dt)
 			else: walk(b.global_position)
-	halt(); print("ИТОГ ",id," ",style," победа=",win," время=",snappedf(e,.1)," hp=",roundi(h.hp),"/",h.hpmax," босс=",roundi(b.hp),"/",b.hpmax," тыкв=",G.s.gourds," ударов по герою=",h.stat.hits," урон=",roundi(h.stat.dmg)," уклонений=",fight_log.get("dodge",0)," получил=",h.stat.by); await secs(.2); get_tree().quit()
+	halt(); print("ИТОГ ",id," ",style," победа=",win," время=",snappedf(e,.1)," hp=",roundi(h.hp),"/",h.hpmax," босс=",roundi(b.hp),"/",b.hpmax," тыкв=",G.s.gourds," пропустил ударов=",h.stat.tookn," урона=",roundi(h.stat.took)," уклонений=",fight_log.get("dodge",0)," получил=",h.stat.by); await secs(.2); get_tree().quit()
 func dark_step(b:Boss,dt:float)->void: # невеста во тьме: слушаем и уходим вбок
 	react-=dt; halt(); if b.st=="dark" and b.evi==1: h.cam.yaw=lerp_angle(h.cam.yaw,atan2(h.global_position.x-b.global_position.x,h.global_position.z-b.global_position.z),.2)
 func arena()->void: # один враг: k=foot
 	style=G.args.get("style","dodge"); var n:=0; var wins:=0
 	for k in String(G.args.get("k","foot,yari,hollow,archer")).split(","):
 		for q in g.foes: g.foes[q].renew(true)
-		h.refresh(true); h.stat={"dmg":0.0,"hits":0,"parry":0,"by":{}}; G.s.gourds=3; var f:=Foe.new(); g.add_child(f); f.setup(k,{}); g.foes["t%d"%n]=f; n+=1; g.place_hero(Vector3(8,0,-64),PI); f.place(Vector3(11,g.w.h(11,-69)+.05,-69),0); await secs(.2); f.alert(); var e:=0.0
+		h.refresh(true); h.stat={"dmg":0.0,"hits":0,"parry":0,"by":{},"took":0.0,"tookn":0}; G.s.gourds=3; var f:=Foe.new(); g.add_child(f); f.setup(k,{}); g.foes["t%d"%n]=f; n+=1; g.place_hero(Vector3(8,0,-64),PI); f.place(Vector3(11,g.w.h(11,-69)+.05,-69),0); await secs(.2); f.alert(); var e:=0.0
 		while e<90 and not h.dead and not f.dead: await get_tree().physics_frame; e+=1.0/60; if h.can_ctl(): fight(f,1.0/60)
-		halt(); print("БОЙ ",k," ",style," победа=",f.dead," время=",snappedf(e,.1)," hp=",roundi(h.hp)," враг=",roundi(f.hp)," по герою=",h.stat.hits); wins+=1 if f.dead else 0
+		halt(); print("БОЙ ",k," ",style," победа=",f.dead," время=",snappedf(e,.1)," hp=",roundi(h.hp)," враг=",roundi(f.hp)," пропустил=",h.stat.tookn); wins+=1 if f.dead else 0
 		if h.dead: break
 		await secs(1.5)
 	get_tree().quit()
+
+# ---------- вся дорога от меню до концовки, только нажатиями
+var tr:PackedVector3Array; var trg:=Vector3.INF; var trt:=0.0; var stuck_p:=Vector3.ZERO; var stuck_t:=0.0; var stucks:=0; var snapt:=0.0; var clockt:=0.0; var fails:=[]; var deaths:=[]; var fightt:=0.0; var fseen:=0.0
+func toward(p:Vector3,run:=0.0)->void:
+	if Nav.line(h.global_position,p): walk(p,run); return
+	trt-=1.0/60
+	if trt<=0 or trg.distance_to(p)>1.5: trt=.7; trg=p; tr=Nav.path(h.global_position,p)
+	while tr.size()>1 and (h.flat(tr[0])<.4 or (tr.size()>2 and Nav.line(h.global_position,tr[1]))): tr.remove_at(0)
+	walk(tr[0] if tr.size()>1 or (tr.size() and h.flat(tr[0])>.7) else p,run)
+func tick_()->void: # один кадр: снимок по расписанию
+	await get_tree().physics_frame; clockt+=1.0/60
+	if G.args.has("shots"):
+		snapt-=1.0/60
+		if snapt<=0: snapt=float(G.args.shots); await shot("r%05d"%int(clockt))
+func menu_pick(t:String)->bool: # стрелками до нужной строки и подтвердить
+	for i in 14:
+		var fo:=get_viewport().gui_get_focus_owner()
+		if fo is Button and fo.text.begins_with(t): await tap("ui_accept"); await phys(6); return true
+		await tap("ui_right" if i in [4,5,11] else "ui_down"); await phys(4)
+	print("МЕНЮ: не нашёл «",t,"»"); fails.append("меню "+t); return false
+func calm_ui()->void: # дочитать разговоры и записки
+	var n:=0
+	while (g.ui.sayi or g.ui.modal.size() or not h.ctl) and n<900 and g.mode=="play" and not h.dead:
+		n+=1; if n%50==25 and (g.ui.sayi or (g.ui.modal.size() and g.ui.modal[-1].has_meta("page"))): await tap("use")
+		elif g.ui.modal.size() and not g.ui.modal[-1].has_meta("page") and n%60==59: return
+		await tick_()
+func step_frame(p:Vector3,run:bool)->void: # кадр дороги: драться, лечиться или идти
+	var f:=foe_near(15.0); if f and (absf(f.global_position.y-h.global_position.y)>4 or f.st=="back"): f=null
+	if not h.can_ctl(): halt(); return
+	if f:
+		fightt+=1.0/60; fight(f,1.0/60); stuck_t=0
+		if fightt>45 and fmod(fightt,15.0)<1.0/60: print('ДОЛГИЙ БОЙ ',f.kind,' ',f.id,' ',f.st,' ',roundi(f.hp),' он ',f.global_position.snapped(Vector3.ONE*.1),' я ',h.global_position.snapped(Vector3.ONE*.1),' ',h.st,' дых ',roundi(h.stam),' путь ',tr.slice(0,2))
+		return
+	fightt=0; if h.lock: tap("lock")
+	if h.hp<h.hpmax*.55 and G.s.gourds>0 and h.st=="move": halt(); if react<=0: react=.6; tap("heal")
+	react-=1.0/60; if h.st!="heal": toward(p,1.0 if run and h.stam>25 and h.flat(p)>6 else 0.0)
+	if h.global_position.distance_to(stuck_p)>.6: stuck_p=h.global_position; stuck_t=0
+	else: stuck_t+=1.0/60
+	if stuck_t>2.5 and h.st=="move":
+		stucks+=1; print("ЗАСТРЯЛ у ",h.global_position.snapped(Vector3.ONE*.1)," цель ",p.snapped(Vector3.ONE*.1)," путь ",tr.slice(0,3)); stuck_t=0; var a:=randf()*TAU
+		for i in 40: walk(h.global_position+Vector3(sin(a),0,cos(a))); await tick_()
+func go(p:Vector3,r:=1.2,tmax:=150.0,act:={})->bool:
+	var e:=0.0; stuck_t=0; stucks=0
+	while e<tmax:
+		if g.mode=="cut": halt(); await tick_(); continue
+		if h.dead or g.mode!="play": halt(); return false
+		if g.boss: await bossfight(); if h.dead: return false
+		if foe_near(12.0)==null and (h.flat(p)<r or (not act.is_empty() and g.near_.get("t","")==act.t and g.near_.get("id","")==act.get("id",""))): halt(); return true
+		await step_frame(p,true); await tick_(); e+=1.0/60
+		if stucks>4: break
+	halt(); print("НЕ ДОШЁЛ ",p," стою ",h.global_position); fails.append("не дошёл %s"%p); return false
+func bossfight()->void:
+	var b:=g.boss; var e:=0.0; style="dodge"; halt(); print("  бой: ",b.id," ур.",G.level()," клинок +",G.s.up[G.s.weapon]," глотков ",G.s.gourds); var hp0:float=h.stat.took
+	while g.boss==b and not h.dead and not b.dead and e<420:
+		if h.can_ctl() and b.started:
+			var f:=foe_near(40)
+			if f==null and b.hid: dark_step(b,1.0/60)
+			elif f: fight(f,1.0/60)
+			else: halt()
+		else: halt()
+		await tick_(); e+=1.0/60
+	halt(); print("  ",b.id," победа=",b.dead," за ",roundi(e)," с, пропустил урона ",roundi(h.stat.took-hp0)," осталось у босса ",roundi(b.hp))
+func act_at(a:Dictionary,tmax:=150.0)->bool: # подойти и нажать «взаимодействие»
+	if not await go(a.p,maxf(.9,a.r*.62),tmax,a): return false
+	for i in 90:
+		if not g.near_.is_empty() and g.near_.get("id","")==a.get("id","") and g.near_.t==a.t: break
+		walk(a.p); await tick_()
+	halt(); await tick_()
+	if g.near_.is_empty() or g.near_.t!=a.t: fails.append("нет подсказки у %s %s"%[a.t,a.get("id","")]); print("НЕТ ДЕЙСТВИЯ ",a.t," ",a.get("id","")," рядом ",g.near_.get("t","-")); return false
+	await tap("use")
+	for i in 12: await tick_()
+	return true
+func find_act(t:String,id:="")->Dictionary:
+	for a in g.acts: if a.t==t and (id=="" or a.get("id","")==id): return a
+	return {}
+func rest_at(id:String,talk:=true)->bool:
+	if not await act_at(find_act("brazier",id)): return false
+	for i in 300:
+		if g.ui.modal.size(): break
+		await tick_()
+	await phys(20); if g.ui.modal.is_empty(): fails.append("нет меню жаровни "+id); return false
+	if talk and await menu_pick("Говорить"): await calm_ui(); await phys(20)
+	if G.s.echo>=G.cost() and await menu_pick("Вплести"):
+		await phys(12); var n:=0
+		while G.s.echo>=G.cost() and n<12: await menu_pick(["Жизнь","Сила","Жизнь","Дыхание"][(G.level()+n)%4]); n+=1; await tick_()
+		await menu_pick("Довольно"); await phys(12)
+	await menu_pick("Встать"); await phys(80); print("  отдых ",id," ур.",G.level()," жизнь ",h.hpmax," эхо ",G.s.echo); return true
+func done(q:Array)->bool:
+	match q[0]:
+		"item": return q[1] in G.s.taken
+		"note": return find_act("note",q[1]).get("note","") in G.s.notes
+		"light": return q[1] in G.s.lit
+		"rest": return G.flag("botr_"+q[2])
+		"open": return G.flag(q[1])
+		"boss": return G.flag("dead_"+q[1])
+		"smith": return G.flag("bots_"+q[1])
+	return false
+const ROUTE:=[["note","n_grave"],["item","i_suzu_2_9"],["light","b1"],["rest","b1","a"],["note","n_names"],["item","i_ore_18_72"],["item","i_seed_2_75"],["rest","b1","b"],["note","n_torii"],["item","i_naginata_66_121"],["note","n_nun"],["item","i_ore_22_122"],["item","i_ribbon_-8_96"],["note","n_draw"],["open","gateA"],["light","b2"],["rest","b2","c"],["note","n_oath"],["boss","guard"],["open","gate2"],["light","b3"],["rest","b3","d"],["smith","1"],["item","i_doll_-1_261"],["item","i_hammer_25_237"],["item","i_seed_28_257"],["item","i_ore_31_285"],["item","i_ore_14_288"],["note","n_wed"],["open","gateB"],["item","i_twin_-22_264"],["smith","2"],["rest","b3","e"],["boss","bride"],["item","i_sandal_20_352"],["item","i_ore_-1_375"],["light","b4"],["rest","b4","f"],["item","i_rope_-6_439"],["note","n_ringer"],["item","i_seed_-17_433"],["note","n_gen"],["item","i_ore_4_457"],["rest","b4","g"],["note","n_snow"],["boss","last"]]
+func do_step(q:Array)->bool:
+	match q[0]:
+		"item","note","open":
+			var a:=find_act(q[0],q[1]); if a.is_empty(): fails.append("нет %s"%q[1]); return false
+			if not await act_at(a): return false
+			await secs(.5); await calm_ui(); if q[0]=="open": await secs(2.2)
+			return done(q)
+		"light":
+			if not await act_at(find_act("brazier",q[1])): return false
+			await secs(1.6); return done(q)
+		"rest":
+			var ok:=await rest_at(q[1]); if ok: G.setf("botr_"+q[2]); return ok
+		"smith":
+			if not await act_at(find_act("gendzo")): return false
+			await calm_ui(); await phys(20); var n:=0
+			while g.can_up("katana")=="" and n<5: await menu_pick("Клинок"); n+=1; await phys(8)
+			await menu_pick("Уйти"); await phys(20); G.setf("bots_"+q[1]); print("  кузнец: клинок +",G.s.up.katana," сталь ",G.s.ore); return true
+		"boss":
+			var b:Boss=g.bosses[q[1]]; var o:Dictionary=b.get_meta("o"); await go(Vector3(o.ax,0,-o.ay+6),2.0); if G.flag("dead_"+q[1]): await secs(7.0); await calm_ui()
+			return done(q)
+	return false
+func route()->void:
+	var T0:=Time.get_ticks_msec(); await secs(2.0)
+	if G.args.has("start"):
+		var lv:=int(G.args.get("lvl","0")); G.s.lvl={"hp":lv/3+lv%3,"st":lv/3,"str":lv/3}; G.s.up.katana=int(G.args.get("up","0")); h.refresh(true)
+	elif G.args.has("cont"): await menu_pick("Продолжить")
+	else:
+		await menu_pick("Новая дорога"); await phys(20); if g.ui.modal.size()>1: await menu_pick("Да")
+	while g.mode!="play": await tick_()
+	print("НАЧАЛО ",roundi(clockt)," с"); await secs(1.5); var guard_:=0; var tries:={}
+	while guard_<400:
+		guard_+=1; var q:Array=[]
+		for s in ROUTE.slice(int(G.args.get("from","0"))): if not done(s) and tries.get(str(s),0)<(9 if s[0]=="boss" else 3): q=s; break
+		if q.is_empty(): break
+		if G.args.has("until") and q[0]=="boss" and q[1]==G.args.until: break
+		if tries.get(str(q),0)>0 and q[0]=="boss" and G.s.gourds<3: await rest_at(G.s.at,false)
+		print("[",int(clockt/60),":",("%02d"%(int(clockt)%60))," жизнь ",roundi(h.hp),"/",roundi(h.hpmax)," глотков ",G.s.gourds," эхо ",G.s.echo,"] ",q)
+		var ok:=await do_step(q); if not ok: tries[str(q)]=tries.get(str(q),0)+1
+		if h.dead or g.mode=="dead":
+			deaths.append("%s@%s"%[q[1],str(h.global_position.snapped(Vector3.ONE))]); print("  СМЕРТЬ ",deaths[-1]," от ",h.stat.by); h.stat.by={}
+			while g.mode!="play" or h.dead: await tick_()
+			await secs(1.0); if G.s.lost: await go(Vector3(G.s.lost.x,G.s.lost.y,G.s.lost.z),1.0,120); if not h.dead and g.near_.get("t","")=="lost": await tap("use"); await phys(10); print("  отголоски вернул: ",G.s.echo)
+		elif not ok: await calm_ui()
+		if G.args.has("maxt") and clockt>float(G.args.maxt): break
+	var left:=[]; for s in ROUTE: if not done(s): left.append(s)
+	print("ДОРОГА: ",roundi(clockt/60)," мин, смертей ",deaths.size()," ",deaths,", осталось ",left,", сбои ",fails," машинных секунд ",(Time.get_ticks_msec()-T0)/1000)
+	if G.flag("dead_last"):
+		await ending(G.args.get("end","bell"))
+		if G.args.has("both"): 
+			while Game.me==null: await get_tree().process_frame
+			await g.ready_; h=g.hero; await secs(2.5); await menu_pick("Продолжить"); while g.mode!="play": await tick_()
+			await secs(1.0); await ending("sit" if G.args.get("end","bell")=="bell" else "bell")
+	get_tree().quit()
+func ending(k:String)->void:
+	while find_act(k).is_empty() or g.ui.sayi: await tick_()
+	var g0:=g; if not await act_at(find_act(k)): fails.append("концовка "+k); print("НЕ ВЫШЛО: концовка ",k); return
+	var e:=0.0
+	while is_instance_valid(g0) and g0.is_inside_tree() and e<200: await tick_(); e+=1.0/60
+	print("КОНЦОВКА ",k," записано=",G.s.ended," длилась ",roundi(e)," с"); while Game.me==g0 or Game.me==null: await get_tree().process_frame
+	g=Game.me
