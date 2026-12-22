@@ -10,7 +10,7 @@ func _ready()->void:
 	layer=10; process_mode=Node.PROCESS_MODE_ALWAYS; f=load("res://font.ttf"); th=Theme.new(); th.default_font=f; th.default_font_size=28; styles(); root=Control.new(); add_child(root); root.theme=th; full(root); root.mouse_filter=Control.MOUSE_FILTER_IGNORE; G.changed.connect(refresh)
 	red=img("blood",root); full(red); red.modulate.a=0; build_hud(); build_sub()
 	bar_t=ColorRect.new(); bar_b=ColorRect.new(); for b in [bar_t,bar_b]: b.color=Color.BLACK; root.add_child(b); b.mouse_filter=Control.MOUSE_FILTER_IGNORE; b.anchor_right=1
-	bar_b.anchor_top=1; bar_b.anchor_bottom=1; bar_b.grow_vertical=Control.GROW_DIRECTION_BEGIN; black=ColorRect.new(); black.color=Color(.008,.008,.011,0); root.add_child(black); full(black); black.mouse_filter=Control.MOUSE_FILTER_IGNORE; linel=label("",36,PAP); root.add_child(linel); place(linel,.5,.945,1720,110); linel.modulate.a=0; build_zone(); toastn=VBoxContainer.new(); root.add_child(toastn); place(toastn,.5,.70,900,200); toastn.alignment=BoxContainer.ALIGNMENT_END
+	bar_b.anchor_top=1; bar_b.anchor_bottom=1; bar_b.grow_vertical=Control.GROW_DIRECTION_BEGIN; black=ColorRect.new(); black.color=Color(.008,.008,.011,0); root.add_child(black); full(black); black.mouse_filter=Control.MOUSE_FILTER_IGNORE; linel=label("",36,PAP); root.add_child(linel); place(linel,.5,.945,1720,110); linel.modulate.a=0; build_zone(); toastn=VBoxContainer.new(); root.add_child(toastn); place(toastn,.5,.655,900,200); toastn.alignment=BoxContainer.ALIGNMENT_END
 func styles()->void:
 	var e:=StyleBoxEmpty.new(); e.content_margin_left=34; e.content_margin_right=34; e.content_margin_top=7; e.content_margin_bottom=9; var b:=StyleBoxTexture.new(); b.texture=T("brush"); b.modulate_color=Color(RED.r,RED.g,RED.b,.92); b.content_margin_left=34; b.content_margin_right=34; b.content_margin_top=7; b.content_margin_bottom=9
 	for s in ["normal","disabled","pressed","hover"]: th.set_stylebox(s,"Button",e)
@@ -34,12 +34,12 @@ func tw()->Tween: return create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS
 # ---------- полосы и счётчики
 func build_hud()->void:
 	hudn=Control.new(); root.add_child(hudn); full(hudn); hudn.mouse_filter=Control.MOUSE_FILTER_IGNORE; hudn.modulate.a=0; hudn.draw.connect(draw_hud)
-	var gi:=icon("gourd",hudn,64); corner(gi,0,1,66,-132,64,64); gl=label("3",34); hudn.add_child(gl); corner(gl,0,1,122,-108,60,50); wpi=icon("katana",hudn,84); corner(wpi,0,1,190,-144,84,84); wpl=label("",20,DIMC,HORIZONTAL_ALIGNMENT_LEFT); hudn.add_child(wpl); corner(wpl,0,1,282,-112,420,40)
+	var gi:=icon("gourd",hudn,64); corner(gi,0,1,66,-132,64,64); gl=label("3",34); hudn.add_child(gl); corner(gl,0,1,122,-108,60,50); wpi=icon("katana",hudn,84); corner(wpi,0,1,190,-144,84,84); wpl=label("",24,Color(.80,.76,.68),HORIZONTAL_ALIGNMENT_LEFT); hudn.add_child(wpl); corner(wpl,0,1,282,-112,420,40)
 	var ei:=icon("echo",hudn,34,Color(.62,.82,1)); corner(ei,1,1,-250,-112,34,34); echol=label("0",34,PAP,HORIZONTAL_ALIGNMENT_RIGHT); hudn.add_child(echol); corner(echol,1,1,-220,-120,150,50); echog=label("",24,Color(.66,.85,1),HORIZONTAL_ALIGNMENT_RIGHT); hudn.add_child(echog); corner(echog,1,1,-270,-162,200,40); echog.modulate.a=0
 	lockr=icon("lock",hudn,40,Color(1,.93,.82)); lockr.visible=false
 	bossn=Control.new(); root.add_child(bossn); place(bossn,.5,.885,1080,120); bossn.modulate.a=0; bossn.mouse_filter=Control.MOUSE_FILTER_IGNORE; bossl=label("",32,PAP,HORIZONTAL_ALIGNMENT_LEFT); bossn.add_child(bossl); corner(bossl,0,0,8,4,760,44); bdl=label("",28,Color(1,.86,.66),HORIZONTAL_ALIGNMENT_RIGHT); bossn.add_child(bdl); corner(bdl,1,0,-208,4,200,44); bossn.draw.connect(draw_boss)
 	promptn=Control.new(); root.add_child(promptn); place(promptn,.5,.775,560,58); promptn.modulate.a=0; var pi:=img("brush2",promptn,Color(.03,.03,.035,.80)); full(pi); promptl=label("",27); promptn.add_child(promptl); full(promptl); promptn.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	hintn=Control.new(); root.add_child(hintn); place(hintn,.5,.155,1080,104); hintn.modulate.a=0; hintn.mouse_filter=Control.MOUSE_FILTER_IGNORE; var hi:=img("paper",hintn,Color(1,1,1,.95)); full(hi); hintl=label("",26,INK,HORIZONTAL_ALIGNMENT_CENTER,false); hintn.add_child(hintl); full(hintl); hintl.offset_left=46; hintl.offset_right=-46
+	hintn=Control.new(); root.add_child(hintn); place(hintn,.5,.155,1080,104); hintn.modulate.a=0; hintn.mouse_filter=Control.MOUSE_FILTER_IGNORE; var hi:=img("paper",hintn,Color(1,1,1,.95)); full(hi); hintl=label("",30,INK,HORIZONTAL_ALIGNMENT_CENTER,false); hintn.add_child(hintl); full(hintl); hintl.offset_left=46; hintl.offset_right=-46
 func bar(c:CanvasItem,x:float,y:float,w:float,h:float,v:float,v2:float,col:Color,back:=Color(.02,.02,.025,.78))->void:
 	var t:=T("bar"); c.draw_texture_rect(t,Rect2(x-5,y-4,w+10,h+8),false,back); var W:=t.get_width(); var H:=t.get_height()
 	if v2>v: c.draw_texture_rect_region(t,Rect2(x,y,w*v2,h),Rect2(0,0,W*v2,H),Color(.93,.80,.55,.75))
@@ -87,7 +87,7 @@ func boss_hit(d:float)->void: bd+=d; bd_t=1.6; bdl.text=str(roundi(bd))
 func boss_phase()->void: phase_mark=false
 # ---------- подписи
 func build_sub()->void:
-	subn=Control.new(); root.add_child(subn); place(subn,.5,.845,1180,150); subn.modulate.a=0; subn.mouse_filter=Control.MOUSE_FILTER_IGNORE; var b:=img("ink",subn,Color(1,1,1,.72)); full(b); b.offset_left=-160; b.offset_right=160; b.offset_top=-30; b.offset_bottom=30; subn_=label("",24,Color(.88,.46,.34)); subn.add_child(subn_); corner(subn_,0,0,0,0,1180,36); subl=label("",32); subn.add_child(subl); corner(subl,0,0,40,38,1100,104)
+	subn=Control.new(); root.add_child(subn); place(subn,.5,.845,1180,150); subn.modulate.a=0; subn.mouse_filter=Control.MOUSE_FILTER_IGNORE; var b:=img("ink",subn,Color(1,1,1,.72)); full(b); b.offset_left=-160; b.offset_right=160; b.offset_top=-30; b.offset_bottom=30; subn_=label("",24,Color(.88,.46,.34)); subn.add_child(subn_); corner(subn_,0,0,0,0,1180,36); subl=label("",34); subn.add_child(subl); corner(subl,0,0,40,38,1100,104)
 func sub(n:String,t:String,d:=3.5)->void: 
 	if sayi: return
 	subn_.text=n; subl.text=t; subl.visible_ratio=1; sub_t=d

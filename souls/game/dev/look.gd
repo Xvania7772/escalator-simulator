@@ -7,7 +7,9 @@ func _ready()->void:
 	if a.has("noshadow"): air.moon.shadow_enabled=false
 	var c:=Camera3D.new(); add_child(c); c.current=true; c.far=900; c.near=.08; var names:Array=a.get("names","shot").split(","); var k:=0; var r:Rig
 	if a.has("hero"):
-		var h:Array=a.hero.split(","); r=Rig.new(); add_child(r); r.setup(a.get("char","hero")); Cast.arm_rig(r,"hero",a.get("weapon","katana")); var x:=float(h[0]); var y:=float(h[1]); r.position=Vector3(x,w.h(x,-y)+.03,-y); r.rotation_degrees.y=float(h[2]); r.reset_springs(); r.play(h[3],PackedVector2Array(),.001,{"hold":true,"to":float(h[4])}); RenderingServer.global_shader_parameter_set("hero_pos",r.position)
+		var h:Array=a.hero.split(","); r=Rig.new(); add_child(r); r.setup(a.get("char","hero")); if a.get("char","")=="orin": r.biwa()
+		else: Cast.arm_rig(r,"hero",a.get("weapon","katana"))
+		var x:=float(h[0]); var y:=float(h[1]); r.position=Vector3(x,w.h(x,-y)+.03,-y); r.rotation_degrees.y=float(h[2]); r.reset_springs(); r.play(h[3],PackedVector2Array(),.001,{"hold":true,"to":float(h[4])}); RenderingServer.global_shader_parameter_set("hero_pos",r.position)
 		if a.has("relax"): Cast.relaxed(r)
 	if a.has("dof"): var at:=CameraAttributesPractical.new(); at.dof_blur_far_enabled=true; at.dof_blur_far_distance=float(a.dof); at.dof_blur_far_transition=4.0; at.dof_blur_amount=.10; c.attributes=at
 	for v in a.at.split("|"):

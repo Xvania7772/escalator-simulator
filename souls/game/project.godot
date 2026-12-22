@@ -45,3 +45,4 @@ wind={ "type": "vec4", "value": Vector4(1, 0.3, 0.6, 0) }
 snow={ "type": "float", "value": 0.0 }
 wetness={ "type": "float", "value": 0.0 }
 hero_pos={ "type": "vec3", "value": Vector3(0, 0, 0) }
+see={ "type": "vec4", "value": Vector4(0, 0, 0, 0) }

@@ -4,7 +4,11 @@ uniform vec3 tint:source_color=vec3(1.0); uniform vec3 edge:source_color=vec3(.5
 varying vec3 wp; varying vec3 wn; varying float seed;
 void vertex(){ wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; wn=normalize(mat3(MODEL_MATRIX)*NORMAL); seed=INSTANCE_CUSTOM.x+COLOR.a;
 	if(flex>0.0){ float w=COLOR.b*flex; float t=TIME*(1.2+wind.w); vec3 o=vec3(wind.x,0.0,wind.y)*wind.z*(.35+.35*sin(t*1.7+wp.y*3.0+seed*6.0)+.2*sin(t*4.3+wp.x*6.0+wp.z*5.0)); VERTEX+=(inverse(MODEL_MATRIX)*vec4(o*w*.25,0.0)).xyz; } }
-void fragment(){ vec3 a,r,nm; float n=fbm(wp.xz*.9+wp.y*.7), n2=vn(wp.xz*9.0+wp.y*7.0+seed);
+void fragment(){ vec3 a,r,nm;
+#ifdef SEE
+	if(!IN_SHADOW_PASS&&veil(wp,CAMERA_POSITION_WORLD,FRAGCOORD.xy)) discard;
+#endif
+	 float n=fbm(wp.xz*.9+wp.y*.7), n2=vn(wp.xz*9.0+wp.y*7.0+seed);
 #ifdef TRI
 	vec3 b=pow(abs(normalize(wn)),vec3(5.0)); b/=(b.x+b.y+b.z); vec3 q=wp*scale+seed*3.7; vec2 u1=q.zy,u2=q.xz,u3=q.xy; a=texture(alb,u1).rgb*b.x+texture(alb,u2).rgb*b.y+texture(alb,u3).rgb*b.z; r=texture(arm,u1).rgb*b.x+texture(arm,u2).rgb*b.y+texture(arm,u3).rgb*b.z;
 	vec3 t1=texture(nrm,u1).rgb*2.0-1.0,t2=texture(nrm,u2).rgb*2.0-1.0,t3=texture(nrm,u3).rgb*2.0-1.0; vec3 g=vec3(0.0,t1.y,t1.x)*b.x+vec3(t2.x,0.0,-t2.y)*b.y+vec3(t3.x,t3.y,0.0)*b.z; vec3 N=normalize(normalize(wn)+g*nstr*.9);

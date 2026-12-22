@@ -25,4 +25,4 @@ void fragment(){ vec2 uv=UV*scale; vec3 a=texture(alb,uv).rgb; vec3 r=texture(ar
 	ROUGHNESS=clamp(mix(mix(mix(r.g*rough,.42,e*.7),.92,d*.7),.22,wet*.75)*(1.0-.35*bl),.05,1.0); SPECULAR=mix(spec,.4,wet); AO=ao; AO_LIGHT_AFFECT=.45; BACKLIGHT=tint*back*ao;
 	if(sheen>0.0){ RIM=sheen; RIM_TINT=.6; }
 	EMISSION=vec3(1.0,.34,.07)*eg*7.0+flash.rgb*flash.a*(.25+pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),2.0)); 
-	if(ghost>0.0){ float ig=fract(52.9829189*fract(dot(FRAGCOORD.xy,vec2(.06711056,.00583715)))); if(ig<ghost*(.18+.82*smoothstep(.55,.0,op.y))) discard; ALBEDO=mix(ALBEDO,vec3(dot(ALBEDO,vec3(.33)))*vec3(.75,.9,1.15),ghost*.45); EMISSION+=ghost*(vec3(.10,.17,.30)*.35+vec3(.35,.55,.95)*1.3*pow(1.0-abs(dot(NORMAL,VIEW)),2.5)); } }
+	if(ghost>0.0){ float ig=fract(52.9829189*fract(dot(FRAGCOORD.xy,vec2(.06711056,.00583715)))); if(ig<ghost*(.18+.82*smoothstep(.55,.0,op.y))) discard; ALBEDO=mix(ALBEDO,vec3(dot(ALBEDO,vec3(.33)))*vec3(.75,.9,1.15),ghost*.45); EMISSION+=ghost*(vec3(.10,.17,.30)*.35+vec3(.35,.55,.95)*1.3*pow(max(1.0-abs(dot(NORMAL,VIEW)),0.001),2.5)); } }

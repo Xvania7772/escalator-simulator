@@ -73,6 +73,8 @@ func attach(m:Node3D,left:=false)->void:
 	else:
 		if weapon_r: weapon_r.get_parent().queue_free()
 		weapon_r=m
+func biwa()->void: # лютня на коленях сказительницы
+	var m:=World.piece("biwa"); add_child(m); m.layers=3; m.position=Vector3(-.20,.35,.27); m.rotation=Vector3(-.42,.10,-1.12)
 # ---------- выборка
 func sample(c:String,t:float,o:Array[Quaternion])->Vector3:
 	var d:Dictionary=CL[c]; var n:int=d.n; var q:Array=d.q; var h:PackedVector3Array=d.h

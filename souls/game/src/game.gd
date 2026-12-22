@@ -237,7 +237,7 @@ func light(id:String,on:bool)->void:
 	var b:Dictionary=braz[id]; if b.has("lamp"): b.lamp.on=1.0 if on else 0.0
 	if on and not b.has("fx") and DisplayServer.get_name()!="headless": b.fx=flame(b.p+Vector3.UP*1.02)
 	if b.has("fx"): b.fx.visible=on
-	if on and not orins[id].has("rig"): var r:=npc("orin",orins[id].p,orins[id].yaw,"Sit_Floor_Idle"); r.st_idle=0.0; orins[id].rig=r; r.attach(World.piece("biwa") if false else Node3D.new(),true)
+	if on and not orins[id].has("rig"): var r:=npc("orin",orins[id].p,orins[id].yaw,"Sit_Floor_Idle"); r.st_idle=0.0; orins[id].rig=r; r.biwa()
 	if orins[id].has("rig"): orins[id].rig.visible=on
 func flame(p:Vector3)->Node3D:
 	var g:=GPUParticles3D.new(); g.amount=46; g.lifetime=.9; g.preprocess=1; var m:=ParticleProcessMaterial.new(); m.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_SPHERE; m.emission_sphere_radius=.17; m.gravity=Vector3(0,1.7,0); m.initial_velocity_max=.35; m.scale_min=.6; m.scale_max=1.5; m.color=Color(1,.45,.12)*2.4; var c:=Curve.new(); c.add_point(Vector2(0,.5)); c.add_point(Vector2(.25,1)); c.add_point(Vector2(1,0)); var ct:=CurveTexture.new(); ct.curve=c; m.scale_curve=ct; g.process_material=m; g.draw_pass_1=Fx.q("flame",Vector2(.26,.42)); add_child(g); g.position=p; g.visibility_range_end=70; return g

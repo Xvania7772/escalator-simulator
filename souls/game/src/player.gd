@@ -90,7 +90,7 @@ func _physics_process(d0:float)->void:
 	if run or st in ["heal","cut","talk"]: footsteps(dt)
 	stance(); rig.look=Vector2(clampf(angle_difference(yaw,atan2((lock.global_position-global_position).x,(lock.global_position-global_position).z)),-1,1) if lock and is_instance_valid(lock) else 0.0,0); rig.lookw=move_toward(rig.lookw,.6 if lock and st=="move" else 0.0,dt*4); late(dt)
 	if cam: cam.tick(d0)
-	RenderingServer.global_shader_parameter_set("hero_pos",global_position)
+	RenderingServer.global_shader_parameter_set("hero_pos",global_position); RenderingServer.global_shader_parameter_set("see",Vector4(global_position.x,global_position.y+1.15,global_position.z,0.0 if Game.me==null or Game.me.mode!="play" or Game.me.cam.cine else 1.0))
 func falling()->void:
 	if air_t>.25 and st in ["move","dodge"] and vy<-5: to("fall"); rig.play("Jump_Idle",PackedVector2Array(),.2,{"loop":true})
 	if air_t>.7 and fall_y-global_position.y>7.0: die("fall"); return
