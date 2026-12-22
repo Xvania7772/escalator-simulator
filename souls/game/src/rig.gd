@@ -21,24 +21,30 @@ var idle:="Idle"; var walk:="Walking_A"; var run:="Running_A"; var back:="Walkin
 var act:={}; var at:=0.0; var up:={}; var upt:=0.0; var upw:=0.0; var freeze:=0.0; var tscale:=1.0
 # поправки
 var add:={}; var kick:=Vector3.ZERO; var kickv:=Vector3.ZERO; var look:=Vector2.ZERO; var lookw:=0.0; var twist:=0.0; var lean:=Vector2.ZERO; var tuck:=0.0; var roll:=0.0; var rollax:=Vector3.RIGHT
-var two:=false; var grip_off:=-.20; var grip_l:=.55; var grip_r:=1.0; var springs:SpringBoneSimulator3D; var weapon_r:Node3D; var weapon_l:Node3D; var idx:={}; var drive:=true; var lod_skip:=0; var stance:={}; var straight:=.0; var st_idle:=.62; var st_move:=.18; var st_act:=.22; var ground:=1.0; var foot0:=.09; var lb:PackedInt32Array; var lr:Array[Quaternion]=[]; var fl:=-1; var fr:=-1; var gy:=0.0
+var two:=false; var grip_off:=-.20; var grip_l:=.55; var grip_r:=1.0; var springs:SpringBoneSimulator3D; var weapon_r:Node3D; var weapon_l:Node3D; var idx:={}; var drive:=true; var lod_skip:=0; var stance:={}; var straight:=.0; var st_idle:=.62; var st_move:=.18; var st_act:=.22; var ground:=1.0; var foot0:=.09; var lb:PackedInt32Array; var lr:Array[Quaternion]=[]; var fl:=-1; var fr:=-1; var gy:=0.0; var tl:=-1; var tr_:=-1; var kl:=-1; var kr:=-1; var hb:=-1; var cb:=-1; var hd:=-1; var bulk:=1.0; var toe0:=0.0
 const UP:=["spine","chest","head","upperarm.l","lowerarm.l","wrist.l","hand.l","handslot.l","upperarm.r","lowerarm.r","wrist.r","hand.r","handslot.r"]; static var upm:PackedByteArray
 signal event(n:String)
 func setup(model:String)->Rig:
 	if not ResourceLoader.exists("res://models/%s.glb"%model): model="hero"
 	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); mdl=g; sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
 	for m in meshes_of(g):
+		m.lod_bias=.85 if model in ["hero","last","guard","bride"] else .5
 		m.layers=3; m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var sh:MeshInstance3D=m.duplicate(); sh.name=m.name+"_sh"; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.lod_bias=.10; m.get_parent().add_child(sh)
+		var sh:=MeshInstance3D.new(); sh.name=m.name+"_sh"; sh.skin=m.skin; sh.skeleton=m.skeleton; sh.transform=m.transform; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.mesh=Mats.shadow(m.mesh); sh.layers=3|1<<9; sh.add_to_group("shmesh"); sh.visibility_range_end=42.0; m.get_parent().add_child(sh)
 	meta=JSON.parse_string(FileAccess.get_file_as_string("res://models/%s.json"%model)); leg=meta.hipscale; nb=BN.size(); bi.resize(nb); pose.resize(nb); snap.resize(nb); tA.resize(nb); tB.resize(nb); upm.resize(nb)
 	for i in nb: var n:String=BN[i]; bi[i]=sk.find_bone(n.replace("handslot","grip")); idx[n]=i; upm[i]=1 if n in UP else 0
-	hips0=sk.get_bone_rest(bi[idx.hips]).origin; fl=sk.find_bone("foot.l"); fr=sk.find_bone("foot.r"); foot0=sk.get_bone_global_rest(fl).origin.y
+	hips0=sk.get_bone_rest(bi[idx.hips]).origin; fl=sk.find_bone("foot.l"); fr=sk.find_bone("foot.r"); foot0=sk.get_bone_global_rest(fl).origin.y; tl=sk.find_bone("toes.l"); tr_=sk.find_bone("toes.r"); kl=sk.find_bone("lowerleg.l"); kr=sk.find_bone("lowerleg.r"); hb=sk.find_bone("hips"); cb=sk.find_bone("chest"); hd=sk.find_bone("head"); bulk=meta.get("bulk",1.0)
+	var a0:=sk.get_bone_global_rest(fl).origin; var a1:=sk.get_bone_global_rest(tl).origin; toe0=(a1+(a1-a0).normalized()*.11).y
 	for b in ["upperleg.l","lowerleg.l","foot.l","upperleg.r","lowerleg.r","foot.r"]: lb.append(idx[b]); lr.append(sk.get_bone_rest(bi[idx[b]]).basis.get_rotation_quaternion())
 	_springs(); sample(idle,0,pose); return self
 static func meshes_of(n:Node)->Array: return n.find_children("*","MeshInstance3D",true,false)
 func meshes()->Array: return sk.find_children("*","MeshInstance3D",true,false)
 func set_param(n:String,v)->void:
-	for m in meshes(): m.set_instance_shader_parameter(n,v)
+	for m in meshes():
+		if m.is_in_group("shmesh"): # у тени своя простая сетка: она гаснет целиком на середине растворения
+			if n=="dissolve": m.visible=v<.45
+			elif n=="ghost": m.visible=v<.2
+		else: m.set_instance_shader_parameter(n,v)
 	for w in [weapon_r,weapon_l]:
 		if w: 
 			for m in w.find_children("*","MeshInstance3D",true,false): m.set_instance_shader_parameter(n,v)
@@ -153,8 +159,12 @@ func apply()->void:
 	if tuck>.001:
 		for s in [".l",".r"]: turn("upperleg"+s,X,-95*tuck); turn("lowerleg"+s,X,120*tuck); turn("upperarm"+s,X,-40*tuck)
 		turn("spine",X,38*tuck); turn("chest",X,30*tuck); turn("head",X,35*tuck)
-	if ground>.01: # подошвы на земле: сдвиг таза на высоту нижней стопы
-		var d:=minf(sk.get_bone_global_pose(fl).origin.y,sk.get_bone_global_pose(fr).origin.y)-foot0; gy=d if fade>=1.0 else lerpf(gy,d,.5); sk.set_bone_pose_position(bi[idx.hips],sk.get_bone_pose_position(bi[idx.hips])-Vector3(0,gy*ground,0))
+	if ground>.01: # опора на землю самой нижней частью тела: стопа, носок, колено, а у лежащего таз, грудь или голова
+		var up_y:=(sk.get_bone_global_pose(hd).origin-sk.get_bone_global_pose(hb).origin).normalized().y; var li:=smoothstep(.62,.25,up_y) # 1 — тело лежит
+		var d:=minf(under(fl,tl,kl),under(fr,tr_,kr))
+		if li>0: d=lerpf(d,minf(sk.get_bone_global_pose(hb).origin.y-.15*bulk,minf(sk.get_bone_global_pose(cb).origin.y-.18*bulk,sk.get_bone_global_pose(hd).origin.y-.10)),li)
+		gy=d if fade>=1.0 else lerpf(gy,d,.5); sk.set_bone_pose_position(bi[idx.hips],sk.get_bone_pose_position(bi[idx.hips])-Vector3(0,gy*ground,0))
+		if li>.05: raise_leg(fl,tl,kl,"upperleg.l"); raise_leg(fr,tr_,kr,"upperleg.r")
 	if two: ik_left()
 	if bow_w>0.0 and weapon_l: bow_up()
 	for s in ["l","r"]:
@@ -189,3 +199,13 @@ func reset_springs()->void:
 	if springs: springs.reset()
 func visibility(r:float)->void:
 	for m in meshes(): m.visibility_range_end=r
+## Насколько нижняя точка ноги (подошва, носок, колено) выше земли
+func under(f:int,t:int,k:int)->float:
+	var a:=sk.get_bone_global_pose(f).origin; var b:=sk.get_bone_global_pose(t).origin; var tip:=b+(b-a).normalized()*.11
+	return minf(minf(a.y-foot0,tip.y-toe0),sk.get_bone_global_pose(k).origin.y-.075)
+## Лежащему: поднять ногу от бедра, чтобы она легла на землю, а не ушла под неё
+func raise_leg(f:int,t:int,k:int,u:String)->void:
+	var d:=under(f,t,k); if d>=0.0: return
+	var ub:=bi[idx[u]]; var g:=sk.get_bone_global_pose(ub); var v:=sk.get_bone_global_pose(f).origin-g.origin; var ax:=v.cross(Vector3.UP); if ax.length()<.01: return
+	var par:=sk.get_bone_global_pose(sk.get_bone_parent(ub)); var q:=Basis(ax.normalized(),asin(clampf(-d/maxf(v.length(),.2),0,.8)))*g.basis
+	sk.set_bone_pose_rotation(ub,(par.basis.inverse()*q).get_rotation_quaternion())

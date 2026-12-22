@@ -157,3 +157,35 @@ static func dress(n:Node)->void:
 static func dress_mesh(m:Mesh)->Mesh:
 	for i in m.get_surface_count(): var q:=m.surface_get_material(i); m.surface_set_material(i,get_mat(q.resource_name if q and q.resource_name!="" else "stone"))
 	return m
+## Сетка только для тени: все глухие части слиты в одну и упрощены, листва оставлена своей (ей нужна прорезь). Один вызов вместо двадцати.
+static var shc:={}
+static func shadow(m:Mesh,tol:=.19,leaf:=.19)->Mesh:
+	if DisplayServer.get_name()=="headless": return m
+	if shc.has(m): return shc[m]
+	var out:=ArrayMesh.new(); var V:=PackedVector3Array(); var B:=PackedInt32Array(); var W:=PackedFloat32Array(); var I:=PackedInt32Array(); var fl:=0
+	var sz:=m.get_aabb().get_longest_axis_size(); tol=minf(tol,sz*.13); leaf=minf(leaf,sz*.12); var leafs:=[]
+	for i in m.get_surface_count():
+		var mt:=m.surface_get_material(i); var a:=m.surface_get_arrays(i); var ix:PackedInt32Array=a[Mesh.ARRAY_INDEX]; var d:=RenderingServer.mesh_get_surface(m.get_rid(),i); var lf:bool=mt is ShaderMaterial and mt.shader.resource_path.get_file() in ["leaf.gdshader","grass.gdshader"]
+		for l in d.get("lods",[]):
+			if l.edge_length>(leaf if lf else tol): break
+			var raw:PackedByteArray=l.index_data
+			if d.vertex_count>65536: ix=raw.to_int32_array()
+			else:
+				ix=PackedInt32Array(); ix.resize(raw.size()/2)
+				for k in ix.size(): ix[k]=raw.decode_u16(k*2)
+		if lf: a[Mesh.ARRAY_INDEX]=ix; leafs.append([a,mt]); continue
+		var v:PackedVector3Array=a[Mesh.ARRAY_VERTEX]; var re:=PackedInt32Array(); re.resize(v.size()); re.fill(-1); var nw:=0
+		if a[Mesh.ARRAY_BONES]!=null: nw=a[Mesh.ARRAY_BONES].size()/v.size(); fl=Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if nw==8 else 0
+		for q in ix:
+			if re[q]<0:
+				re[q]=V.size(); V.append(v[q])
+				for b in nw: B.append(a[Mesh.ARRAY_BONES][q*nw+b]); W.append(a[Mesh.ARRAY_WEIGHTS][q*nw+b])
+			I.append(re[q])
+	if I.size():
+		var a:=[]; a.resize(Mesh.ARRAY_MAX); a[Mesh.ARRAY_VERTEX]=V; a[Mesh.ARRAY_INDEX]=I
+		if B.size()==V.size()*4 or B.size()==V.size()*8: a[Mesh.ARRAY_BONES]=B; a[Mesh.ARRAY_WEIGHTS]=W
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a,[],{},fl); var pm:Material=cache.get("_sh")
+		if pm==null: pm=StandardMaterial3D.new(); (pm as StandardMaterial3D).cull_mode=BaseMaterial3D.CULL_DISABLED; cache["_sh"]=pm
+		out.surface_set_material(0,pm)
+	for l in leafs: out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,l[0]); out.surface_set_material(out.get_surface_count()-1,l[1])
+	shc[m]=out; return out

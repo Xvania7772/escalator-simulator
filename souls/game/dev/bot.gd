@@ -98,13 +98,20 @@ func arena()->void: # один враг: k=foot
 
 func budget()->void: # сколько треугольников и вызовов в кадре по точкам, с разбивкой
 	var P:=[["старт",0,4,180],["кладбище",10,50,190],["тории",35,78,170],["терраса",-12,100,90],["жаровня2",-10,142,150],["площадь",8,162,180],["деревня",0,228,180],["деревня2",10,250,240],["невеста",0,296,180],["подъём",8,340,190],["двор",-6,412,180],["вершина",0,486,180]]
+	# считаем так, будто экран 1080 строк: на малом окне порог упрощения сеток уменьшаем во столько же раз, тяжёлые экранные эффекты на счёт сеток не влияют
+	var vp:=get_viewport(); vp.mesh_lod_threshold*=vp.get_visible_rect().size.y/1080.0*(DisplayServer.window_get_size().y/vp.get_visible_rect().size.y)
+	if not G.args.has("pics"): for e in ["ssao_enabled","ssil_enabled","ssr_enabled","volumetric_fog_enabled","glow_enabled"]: g.air.e.set(e,false)
+	print("порог сеток ",vp.mesh_lod_threshold)
 	for q in P:
 		if G.args.has("at") and not q[0] in String(G.args.at).split(","): continue
-		g.place_hero(Vector3(q[1],0,-q[2]),deg_to_rad(q[3])); await secs(1.2); var r:=[]; await info(); var base:=await info(); r.append("всё %dк/%d"%[base.x/1000,base.y])
-		var sets:={"тени":[],"зелень":[],"земля":[],"люди":[]}
+		g.place_hero(Vector3(q[1],0,-q[2]),deg_to_rad(q[3])); for f in g.foes.values(): f.hp=9e6
+		h.hp=9e6; await secs(1.2); var r:=[]; await info(); var base:=await info(); r.append("всё %dк/%d"%[base.x/1000,base.y])
+		var sets:={"тени":[],"лампы":[],"зелень":[],"земля":[],"люди":[]}
 		for m in g.w.get_children(): 
 			if m is MultiMeshInstance3D: sets["зелень"].append(m)
 			elif m is MeshInstance3D: sets["земля"].append(m)
+		if G.args.has("kinds"):
+			for k in ["m:fern","grass","susuki","cedar","bamboo","pine","maple","higan","m:weed","m:rock","slab","leaf","ДАЛЬ","torii","lantern"]: sets[k]=g.w.get_children().filter(func(m): return String(m.get_meta("kind","-")).begins_with(k))
 		for f in Fighter.all: sets["люди"].append(f)
 		for id in g.orins: if g.orins[id].has("rig"): sets["люди"].append(g.orins[id].rig)
 		for k in (sets if not G.args.has("fast") else {}):
@@ -112,10 +119,13 @@ func budget()->void: # сколько треугольников и вызово
 			if k=="тени":
 				for l in g.w.lamps: l.n.shadow_enabled=false
 				g.w.set_process(false); g.air.moon.shadow_enabled=false
+			if k=="лампы":
+				g.w.set_process(false)
+				for l in g.w.lamps: l.n.shadow_enabled=false
 			for m in sets[k]: v.append(m.visible); m.visible=false
 			await info(); var i:=await info(); r.append("%s %dк/%d"%[k,(base.x-i.x)/1000,base.y-i.y])
 			for n in v.size(): sets[k][n].visible=v[n]
-			if k=="тени": g.w.set_process(true); g.w.lt=0; g.air.moon.shadow_enabled=true
+			if k in ["тени","лампы"]: g.w.set_process(true); g.w.lt=0; g.air.moon.shadow_enabled=true
 		print("БЮДЖЕТ ",q[0],": ",", ".join(r)); if G.args.has("pics"): await shot("b_"+str(P.find(q)))
 	get_tree().quit()
 func info()->Vector2i:
@@ -140,7 +150,7 @@ func menu_pick(t:String)->bool: # стрелками до нужной стро�
 		var fo:=get_viewport().gui_get_focus_owner()
 		if fo is Button and fo.text.begins_with(t): await tap("ui_accept"); await phys(6); return true
 		await tap("ui_right" if i in [4,5,11] else "ui_down"); await phys(4)
-	print("МЕНЮ: не нашёл «",t,"»"); fails.append("меню "+t); return false
+	var fo2:=get_viewport().gui_get_focus_owner(); print("МЕНЮ: не нашёл «",t,"» фокус ",fo2.text if fo2 is Button else str(fo2)," окон ",g.ui.modal.size()," режим ",g.mode," уровень ",G.level()," эхо ",G.s.echo); fails.append("меню "+t); return false
 func calm_ui()->void: # дочитать разговоры и записки
 	var n:=0
 	while (g.ui.sayi or g.ui.modal.size() or not h.ctl) and n<900 and g.mode=="play" and not h.dead:
@@ -189,7 +199,7 @@ func act_at(a:Dictionary,tmax:=150.0)->bool: # подойти и нажать «
 		if not g.near_.is_empty() and g.near_.get("id","")==a.get("id","") and g.near_.t==a.t: break
 		walk(a.p); await tick_()
 	halt(); await tick_()
-	if g.near_.is_empty() or g.near_.t!=a.t: fails.append("нет подсказки у %s %s"%[a.t,a.get("id","")]); print("НЕТ ДЕЙСТВИЯ ",a.t," ",a.get("id","")," рядом ",g.near_.get("t","-")); return false
+	if g.near_.is_empty() or g.near_.t!=a.t: fails.append("нет подсказки у %s %s"%[a.t,a.get("id","")]); print("НЕТ ДЕЙСТВИЯ ",a.t," ",a.get("id","")," рядом ",g.near_.get("t","-")," в бою ",g.in_fight," я ",h.global_position.snapped(Vector3.ONE*.1)," до цели ",snappedf(h.flat(a.p),.01)," управление ",h.can_ctl()); return false
 	await tap("use")
 	for i in 12: await tick_()
 	return true
@@ -205,7 +215,7 @@ func rest_at(id:String,talk:=true)->bool:
 	if talk and await menu_pick("Говорить"): await calm_ui(); await phys(20)
 	if G.s.echo>=G.cost() and await menu_pick("Вплести"):
 		await phys(12); var n:=0
-		while G.s.echo>=G.cost() and n<12: await menu_pick(["Жизнь","Сила","Жизнь","Дыхание"][(G.level()+n)%4]); n+=1; await tick_()
+		while G.s.echo>=G.cost() and n<12: await menu_pick(["Жизнь","Сила","Жизнь","Дыхание"][G.level()%4]); n+=1; await tick_()
 		await menu_pick("Довольно"); await phys(12)
 	await menu_pick("Встать"); await phys(80); print("  отдых ",id," ур.",G.level()," жизнь ",h.hpmax," эхо ",G.s.echo); return true
 func done(q:Array)->bool:

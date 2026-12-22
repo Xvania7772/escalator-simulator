@@ -38,7 +38,7 @@ func terrain()->void:
 	hi.set_data(nx,ny,false,Image.FORMAT_RF,by); hmap=ImageTexture.create_from_image(hi); rect=Vector4(x0-.25,-(z0+(ny-1)*S)-.25,1.0/W,1.0/D)
 	var T:=func(p): var i:=Image.new(); i.load_png_from_buffer(FileAccess.get_file_as_bytes(p)); i.flip_y(); return ImageTexture.create_from_image(i)
 	ground_mat=Mats.sm("ground",{"hmap":hmap,"nmap":T.call("res://data/nrm.dat"),"splat":T.call("res://data/splat.dat"),"rect":rect,"la":Mats.tex("forest_leaves_03_diff"),"ln":Mats.tex("forest_leaves_03_nor"),"ma":Mats.tex("brown_mud_leaves_01_diff"),"mn":Mats.tex("brown_mud_leaves_01_nor"),"pa":Mats.tex("rocky_trail_diff"),"pn":Mats.tex("rocky_trail_nor"),"ra":Mats.tex("rock_pitted_mossy_diff"),"rn":Mats.tex("rock_pitted_mossy_nor"),"sn_":Mats.tex("snow_02_nor"),"lit":Mats.tex("litter_diff"),"litn":Mats.tex("litter_nor")})
-	var lod:=[patch(1),patch(2),patch(4),patch(8)]; var C:=32.0; var ends:=[56.0,110.0,200.0,0.0]
+	var lod:=[patch(1),patch(2),patch(4),patch(8)]; var C:=32.0; var ends:=[44.0,92.0,180.0,0.0]
 	for a in int((nx-1)*S/C): for b in int((ny-1)*S/C):
 		var lo:=1e9; var hi_:=-1e9
 		for u in range(0,65,4): for v in range(0,65,4): var q:=H[(b*64+v)*nx+a*64+u]; lo=minf(lo,q); hi_=maxf(hi_,q)
@@ -52,8 +52,10 @@ func patch(st:int)->ArrayMesh:
 	for a in n+2: for b in n+2: var k:=a*w+b; I.append_array([k,k+w,k+1,k+1,k+w,k+w+1])
 	var A:=[]; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX]=V; A[Mesh.ARRAY_INDEX]=I; var m:=ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,A); return m
 # [начало имени, дальность, тень, ячейка, запасная дальняя модель]
-const RULE:=[["lantern",0,0,24,""],["brazier",0,0,24,""],["leaf",30,0,16,""],["slab",120,0,24,""],["grass",38,0,16,""],["higan",48,0,16,""],["susuki",60,0,24,""],["reed",60,0,24,""],["m:fern",55,0,20,""],["m:weed",30,0,16,""],["candles",40,0,24,""],["cedar_n",0,1,48,""],["cedar_f",52,1,24,"cedar_l1"],["pine_s",52,1,24,"pine_l0"],["bamboo",42,1,24,"bamboo_l"],["maple",62,1,24,"maple_l"],["cedar_l",0,0,64,""],["pine_l",0,0,64,""],["m:rock",90,1,24,""],["torii",0,1,24,""],["pier",130,1,48,""]]
-const SHLOD:=.12
+const RULE:=[["lantern",150,0,48,""],["brazier",0,0,24,""],["leaf",30,0,24,""],["slab",110,0,48,""],["grass",38,0,24,""],["higan",48,0,16,""],["susuki",60,0,24,""],["reed",60,0,24,""],["m:fern",55,0,20,""],["m:weed",30,0,16,""],["candles",40,0,24,""],["cedar_n",150,1,48,"cedar_l1"],["cedar_f",45,1,24,"cedar_l1"],["pine_s",45,1,24,"pine_l0"],["bamboo",36,1,24,"bamboo_l"],["maple",54,1,24,"maple_l"],["cedar_l",0,0,128,""],["pine_l",0,0,128,""],["m:rock",90,1,24,""],["torii",0,1,48,""],["pier",130,1,48,""]]
+const FARC:=64.0
+const LAMPSH:=["torii","house","hall","belltower","gate","tgate","smithy","twall","retwall","grave","altar"] # что отбрасывает тень от фонарей и жаровен
+const BIG:=["cedar","pine","bamboo","maple","torii","house","hall","belltower","gate","tgate","smithy","twall","retwall","deadtree"]
 func props()->void:
 	var A:=FileAccess.get_file_as_bytes("res://data/inst.bin").to_float32_array(); var groups:={}; var K:Array=j.kinds; var rule:=[]
 	for k in K:
@@ -63,19 +65,29 @@ func props()->void:
 	for i in int(j.n):
 		var o:=i*12; var k:=int(A[o]); var c:float=rule[k][3]; var key:=Vector3i(k,floori(A[o+1]/c),floori(A[o+2]/c)); if not groups.has(key): groups[key]=PackedInt32Array()
 		groups[key].append(o)
+	var fars:={}
 	for key in groups:
 		var r:Array=rule[key.x]; var c:float=r[3]; var L:PackedInt32Array=groups[key]; var org:=Vector3((key.y+.5)*c,0,-(key.z+.5)*c); org.y=A[L[0]+3]
-		var mm:=multi(mesh(K[key.x]),L,A,org); var mi:=MultiMeshInstance3D.new(); mi.multimesh=mm; mi.position=org; add_child(mi); mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mm:=multi(mesh(K[key.x]),L,A,org); var mi:=MultiMeshInstance3D.new(); mi.multimesh=mm; mi.position=org; mi.set_meta("kind",String(K[key.x])); add_child(mi); mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if r[2]: # тень бросает упрощённая сетка: её не видно, а стоит она вдесятеро дешевле
-			var sh:=MultiMeshInstance3D.new(); sh.multimesh=mm; sh.position=org; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.lod_bias=SHLOD; sh.visibility_range_end=85.0; add_child(sh); sh.add_to_group("shadow")
+			var kn:=String(K[key.x]); var bigk:=BIG.any(func(q): return kn.begins_with(q)); var far_sh:float=62.0 if bigk else 20.0+c*.5; var near_sh:float=14.0+c*.6 if r[4]!="" else far_sh
+			var sh:=shade(Mats.shadow(mesh(kn),.30,1.0),L,A,org); sh.visibility_range_end=near_sh; sh.layers=1|(1<<9 if LAMPSH.any(func(q): return kn.begins_with(q)) else 0)
+			if near_sh<far_sh: var s2:=shade(mesh(r[4]),L,A,org); s2.visibility_range_begin=near_sh; s2.visibility_range_end=far_sh
 		if r[1]>0: mi.visibility_range_end=r[1]+c*.7; mi.add_to_group("scatter"); mi.set_meta("end",mi.visibility_range_end)
-		if r[4]!="":
-			mi.visibility_range_end_margin=0; var f:=MultiMeshInstance3D.new(); f.multimesh=multi(mesh(r[4]),L,A,org); f.position=org; f.visibility_range_begin=mi.visibility_range_end; f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(f); f.set_meta("begin",1); mi.set_meta("far",f)
+		if r[4]!="": # дальний план: одна партия на крупную клетку, общая для всех похожих деревьев
+			var e:float=mi.visibility_range_end; var fk:=[r[4],floori(org.x/FARC),floori(org.z/FARC),r[1]]
+			if not fars.has(fk): fars[fk]=PackedInt32Array()
+			fars[fk].append_array(L); mi.set_meta("e0",e)
+	for fk in fars:
+		var org:=Vector3((fk[1]+.5)*FARC,0,(fk[2]+.5)*FARC); org.y=A[fars[fk][0]+3]
+		var f:=MultiMeshInstance3D.new(); f.multimesh=multi(mesh(fk[0]),fars[fk],A,org); f.position=org; f.visibility_range_begin=maxf(4.0,float(fk[3])-FARC*.42); f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(f); f.add_to_group("far"); f.set_meta("kind","ДАЛЬ"); f.set_meta("begin",f.visibility_range_begin)
+func shade(m:Mesh,L:PackedInt32Array,A:PackedFloat32Array,org:Vector3)->MultiMeshInstance3D:
+	var s:=MultiMeshInstance3D.new(); s.multimesh=multi(m,L,A,org); s.position=org; s.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; add_child(s); s.add_to_group("shadow"); return s
 ## Дальность мелочи по уровню графики
 func range_k(k:float)->void:
 	for m in get_tree().get_nodes_in_group("scatter"):
 		var e:float=m.get_meta("end")*k; m.visibility_range_end=e
-		if m.has_meta("far"): m.get_meta("far").visibility_range_begin=e
+	for f in get_tree().get_nodes_in_group("far"): f.visibility_range_begin=f.get_meta("begin")*k
 func multi(m:Mesh,L:PackedInt32Array,A:PackedFloat32Array,org:Vector3)->MultiMesh:
 	var mm:=MultiMesh.new(); mm.transform_format=MultiMesh.TRANSFORM_3D; mm.use_custom_data=true; mm.mesh=m; mm.instance_count=L.size()
 	for i in L.size():
@@ -85,8 +97,8 @@ func multi(m:Mesh,L:PackedInt32Array,A:PackedFloat32Array,org:Vector3)->MultiMes
 const LC:={"fire":Color(1,.52,.20),"brazier":Color(1,.46,.15),"lamp":Color(1,.42,.14),"bride":Color(1,.40,.15)}
 func lights()->void:
 	for l in j.lamps:
-		var o:=OmniLight3D.new(); o.position=Vector3(l.p[0],l.p[2],-l.p[1]); o.light_color=LC[l.c]; o.light_energy=l.e*2.7; o.omni_range=l.r*1.25; o.omni_attenuation=1.5; o.light_volumetric_fog_energy=.55*l.fog; o.light_size=.10; o.light_specular=.6; o.distance_fade_enabled=true; o.distance_fade_begin=42; o.distance_fade_length=14; o.shadow_bias=.05; add_child(o); lamps.append({"n":o,"e":o.light_energy,"c":l.c,"s":randf()*99,"on":1.0})
-var lt:=0.0; var near:=[]; var shadow_n:=3
+		var o:=OmniLight3D.new(); o.position=Vector3(l.p[0],l.p[2],-l.p[1]); o.light_color=LC[l.c]; o.light_energy=l.e*2.7; o.omni_range=l.r*1.25; o.omni_attenuation=1.5; o.light_volumetric_fog_energy=.55*l.fog; o.light_size=.10; o.light_specular=.6; o.distance_fade_enabled=true; o.distance_fade_begin=42; o.distance_fade_length=14; o.shadow_bias=.05; o.shadow_caster_mask=1<<9; o.omni_shadow_mode=OmniLight3D.SHADOW_DUAL_PARABOLOID; add_child(o); lamps.append({"n":o,"e":o.light_energy,"c":l.c,"s":randf()*99,"on":1.0})
+var lt:=0.0; var near:=[]; var shadow_n:=2
 func _process(dt:float)->void:
 	if lamps.is_empty(): return
 	var c:=get_viewport().get_camera_3d(); if c==null: return

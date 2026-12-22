@@ -39,7 +39,7 @@ environment/volumetric_fog/volume_depth=80
 textures/default_filters/anisotropic_filtering_level=3
 textures/vram_compression/import_etc2_astc=false
 occlusion_culling/use_occlusion_culling=false
-mesh_lod/lod_change/threshold_pixels=1.0
+mesh_lod/lod_change/threshold_pixels=2.0
 [shader_globals]
 wind={ "type": "vec4", "value": Vector4(1, 0.3, 0.6, 0) }
 snow={ "type": "float", "value": 0.0 }

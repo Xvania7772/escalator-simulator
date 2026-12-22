@@ -1,7 +1,7 @@
 class_name Game extends Node3D
 ## Ход игры: загрузка, жаровни, предметы, бой с боссами, смерть, сюжет, концовки.
 static var me:Game
-var w:World; var air:Air; var hero:Player; var cam:Cam; var ui:UI; var foes:={}; var bosses:={}; var mode:="load"; var in_fight:=false; var boss:Boss; var acts:=[]; var near_:Dictionary={}; var skip:=false; var braz:={}; var zone:=-1; var lost_n:Node3D; var wall:MeshInstance3D; var wallm:ShaderMaterial; var arena:=Vector3.ZERO; var arena_r:=0.0; var hints:=[]; var suzus:=[]; var secrets:=[]; var ghost:Rig; var bell_t:=3.0; var orins:={}; var gendzo:Rig; var gates:={}; var bell:Node3D; var bell_a:=0.0; var bell_v:=0.0; var t:=0.0; var ended:=false; var steps_n:=[]; var last_rig:Boss; var beam:Node3D; var calm:=0.0; var menu_cam:=0; var sitter:Rig; signal said(n:String); signal ready_
+var w:World; var air:Air; var hero:Player; var cam:Cam; var ui:UI; var foes:={}; var bosses:={}; var mode:="load"; var in_fight:=false; var hot:=false; var boss:Boss; var acts:=[]; var near_:Dictionary={}; var skip:=false; var braz:={}; var zone:=-1; var lost_n:Node3D; var wall:MeshInstance3D; var wallm:ShaderMaterial; var arena:=Vector3.ZERO; var arena_r:=0.0; var hints:=[]; var suzus:=[]; var secrets:=[]; var ghost:Rig; var bell_t:=3.0; var orins:={}; var gendzo:Rig; var gates:={}; var bell:Node3D; var bell_a:=0.0; var bell_v:=0.0; var t:=0.0; var ended:=false; var steps_n:=[]; var last_rig:Boss; var beam:Node3D; var calm:=0.0; var menu_cam:=0; var sitter:Rig; signal said(n:String); signal ready_
 static func ev(n:String,o:Dictionary)->void: if me: me.on_ev(n,o)
 func _ready()->void:
 	me=self; Fighter.all.clear(); Foe.tokens=0; ui=UI.new(); add_child(ui); Snd.setup(self); Fx.root=self; ui.loading(true); await frames(3); build(); await frames(2)
@@ -9,15 +9,15 @@ func frames(n:int)->void: for i in n: await get_tree().process_frame
 func build()->void:
 	var t0:=Time.get_ticks_msec(); w=World.new(); add_child(w); w.build(DisplayServer.get_name()!="headless"); await frames(1); ui.loadp(.45)
 	air=Air.new(); add_child(air)
-	air.setup(w); air.bright=G.cfg.bright; Nav.build(w); await frames(1); ui.loadp(.6)
+	air.setup(w); air.bright=G.cfg.bright; print("  мир ",Time.get_ticks_msec()-t0); Nav.build(w); print("  тропы ",Time.get_ticks_msec()-t0); await frames(1); ui.loadp(.6)
 	cam=Cam.new(); add_child(cam); hero=Player.new(); hero.cam=cam; add_child(hero); hero.setup(); cam.who=hero; var i:=0
 	for o in w.j.obj: thing(o); i+=1; if i%12==0: await frames(1); ui.loadp(.6+.35*i/w.j.obj.size())
-	mist_wall(); gfx(); print("загрузка ",Time.get_ticks_msec()-t0," мс"); ui.loadp(1.0); hero.position=Vector3(0,.1,0); hero.ctl=false; hero.set_physics_process(false); air.apply(0,Vector3.ZERO,true); await frames(2); ui.loading(false); ready_.emit()
+	print("  жители ",Time.get_ticks_msec()-t0); mist_wall(); gfx(); print("загрузка ",Time.get_ticks_msec()-t0," мс"); ui.loadp(1.0); hero.position=Vector3(0,.1,0); hero.ctl=false; hero.set_physics_process(false); air.apply(0,Vector3.ZERO,true); await frames(2); ui.loading(false); ready_.emit()
 	if G.args.has("start"): var a:Array=G.args.start.split(","); G.reset(); begin_at(Vector3(float(a[0]),0,-float(a[1])),deg_to_rad(float(a[2])) if a.size()>2 else PI)
 	elif G.args.has("play"): new_game(G.args.play=="fast")
 	elif not G.args.has("nomenu"): menu()
 func gfx()->void:
-	var q:int=G.cfg.gfx; air.quality(q); air.bright=G.cfg.bright; air.cur.h=0; w.shadow_n=[1,2,3][q]; w.range_k([.6,.85,1.0][q]); var vp:=get_viewport(); vp.msaa_3d=[Viewport.MSAA_DISABLED,Viewport.MSAA_2X,Viewport.MSAA_4X][q]; vp.scaling_3d_scale=[.77,1.0,1.0][q]; vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR if q==0 else Viewport.SCALING_3D_MODE_BILINEAR
+	var q:int=G.cfg.gfx; air.quality(q); air.bright=G.cfg.bright; air.cur.h=0; w.shadow_n=[1,2,2][q]; w.range_k([.6,.85,1.0][q]); var vp:=get_viewport(); vp.msaa_3d=[Viewport.MSAA_DISABLED,Viewport.MSAA_2X,Viewport.MSAA_4X][q]; vp.scaling_3d_scale=[.77,1.0,1.0][q]; vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR if q==0 else Viewport.SCALING_3D_MODE_BILINEAR
 	if q==0: vp.screen_space_aa=Viewport.SCREEN_SPACE_AA_FXAA
 	else: vp.screen_space_aa=Viewport.SCREEN_SPACE_AA_DISABLED
 # ---------- расстановка
@@ -145,7 +145,7 @@ func _brd(p:Vector3)->float:
 	for id in braz: if id in G.s.lit: d=minf(d,p.distance_to(braz[id].p))
 	return d
 func tick(dt:float)->void:
-	G.s.time+=dt; var p:=hero.global_position; var y:=-p.z; in_fight=boss!=null; for id in foes: var f:Foe=foes[id]; if f.active and not f.dead and f.st!="back" and f.global_position.distance_to(p)<24: in_fight=true; break
+	G.s.time+=dt; var p:=hero.global_position; var y:=-p.z; in_fight=boss!=null; hot=in_fight; for id in foes: var f:Foe=foes[id]; if f.active and not f.dead and f.st!="back": var D:=f.global_position.distance_to(p); if D<24: in_fight=true; if D<11: hot=true
 	calm=0.0 if in_fight else calm+dt; zones(y); near_act(); steps(dt,p)
 	if arena_r>0 and boss: var o:=p-arena; o.y=0; if o.length()>arena_r-hero.rad: hero.push+=-o.normalized()*(o.length()-arena_r+hero.rad)*8.0
 	for id in bosses:
@@ -189,11 +189,11 @@ func near_act()->void:
 func usable(a:Dictionary)->bool:
 	match String(a.t):
 		"item","note": return not a.id in G.s.taken and a.node.visible
-		"orin": return a.id in G.s.lit and not in_fight
-		"brazier": return not in_fight
+		"orin": return a.id in G.s.lit and not hot
+		"brazier": return not hot
 		"open": return not gates[a.id].open and (a.get("need","")=="" or G.flag("dead_"+a.need))
 		"locked": return not gates[a.id].open
-		"gendzo": return gendzo.visible and not in_fight
+		"gendzo": return gendzo.visible and not hot
 		"end": return ended==false
 	return true
 func label(a:Dictionary)->String:

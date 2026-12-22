@@ -116,8 +116,11 @@ func fade(v:float,d:float)->void:
 func dim(v:float,d:float)->void: await fade(v,d)
 # ---------- окна
 func busy()->bool: return not modal.is_empty() or sayi
+func loop_focus(c:Control)->void: # с последней строки вниз — на первую, и наоборот
+	var L:=c.find_children("*","Control",true,false).filter(func(q): return (q is Button or q is HSlider) and q.focus_mode==Control.FOCUS_ALL)
+	if L.size()>1: L[-1].focus_neighbor_bottom=L[-1].get_path_to(L[0]); L[0].focus_neighbor_top=L[0].get_path_to(L[-1])
 func open(c:Control,focus:Control=null,pause_:=false)->void:
-	root.add_child(c); full(c); modal.append(c); G.frozen=true; Input.mouse_mode=Input.MOUSE_MODE_VISIBLE; if pause_: get_tree().paused=true
+	root.add_child(c); full(c); modal.append(c); loop_focus(c); G.frozen=true; Input.mouse_mode=Input.MOUSE_MODE_VISIBLE; if pause_: get_tree().paused=true
 	c.set_meta("pause",pause_); c.modulate.a=0; tw().tween_property(c,"modulate:a",1.0,.18); if focus: focus.grab_focus.call_deferred()
 func close()->void:
 	if modal.is_empty(): return
@@ -242,5 +245,5 @@ func death()->void:
 	var w:=tw(); w.tween_interval(1.1); w.tween_property(c,"modulate:a",1.0,1.3); w.parallel().tween_property(e,"rotation",.35,3.6); w.tween_interval(1.5); w.tween_property(black,"color:a",1.0,.9); await w.finished; c.queue_free()
 func credits(k:String)->void:
 	Snd.music("credits",1.0,-6); var c:=Control.new(); root.add_child(c); full(c); var s:=label("",34); c.add_child(s); place(s,.5,.5,1200,600)
-	var m:=int(G.s.time/60); for q in ["Безмолвный колокол\n\n"+("Колокол ударил" if k=="bell" else "Колокол молчит"),"Дорога заняла %d мин.\nСмертей: %d.   Отголосков собрано: %d."%[m,G.s.deaths,G.s.echo_total],"Текстуры и растения: Poly Haven\nДвижения: набор KayKit\nШрифт: Yuji Syuku\nДвижок: Godot","Судзу, О-Рин, Гэндзо, Дзёкан,\nневеста и тот, кто остался","Спасибо, что поднялся."]:
+	var m:=int(G.s.time/60); for q in ["Безмолвный колокол\n\n"+("Колокол ударил" if k=="bell" else "Колокол молчит"),"Дорога заняла %d мин.\nСмертей: %d.   Отголосков собрано: %d."%[m,G.s.deaths,G.s.echo_total],"Текстуры и растения: Poly Haven\nДвижения: набор KayKit\nГолоса: RHVoice\nШрифт: Yuji Syuku\nДвижок: Godot","Судзу, О-Рин, Гэндзо, Дзёкан,\nневеста и тот, кто остался","Спасибо, что поднялся."]:
 		s.text=q; var w:=tw(); w.tween_property(s,"modulate:a",1.0,1.2).from(0.0); w.tween_interval(3.0); w.tween_property(s,"modulate:a",0.0,1.0); await w.finished
