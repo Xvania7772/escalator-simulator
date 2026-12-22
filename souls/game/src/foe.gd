@@ -98,20 +98,21 @@ func chase(dt:float,h:Player,D:float)->void:
 		lost_t+=dt
 		if lost_t>2.0 and not boss: to("back"); return
 	else: lost_t=0
-	if D<d.pref+1.2 and D>d.get("keep",0.0): to("circle"); return
+	if D<d.pref+1.2 and (D>d.get("keep",0.0) or ret_t>1.2): to("circle"); return
 	if D<d.get("keep",0.0):
-		retreat(dt,h,D)
+		ret_t+=dt; retreat(dt,h,D) # пятится недолго, иначе его не догнать
 		if cd<=0: pick(h,D);
 	else: walk_to(h.global_position,d.speed,dt,8.0); 
 	if cd<=0 and D<9 and st=="chase": pick(h,D)
+var ret_t:=0.0
 func retreat(dt:float,h:Player,_D:float)->void:
 	face(h.global_position,7,dt); var o:=(global_position-h.global_position); o.y=0; o=o.normalized(); if World.me.sdf(global_position.x+o.x,global_position.z+o.z)<.6: o=o.rotated(Vector3.UP,1.3*side)
-	mv=mv.move_toward(o*d.walk*1.5,dt*12)
+	mv=mv.move_toward(o*d.walk*1.35,dt*12)
 func circle(dt:float,h:Player,D:float)->void:
 	if h.dead: to("back"); return
-	face(h.global_position,6.5,dt); side_t-=dt; if side_t<=0: side_t=randf_range(1.0,2.6); side=-side if randf()<.6 else side
+	ret_t=maxf(0,ret_t-dt*.45); face(h.global_position,6.5,dt); side_t-=dt; if side_t<=0: side_t=randf_range(1.0,2.6); side=-side if randf()<.6 else side
 	var to_:=(h.global_position-global_position); to_.y=0; var f:=to_.normalized(); var r:=Vector3(-f.z,0,f.x)*side; var v=r*d.walk*.8; if D>d.pref+.4: v+=f*d.walk*1.2
-	elif D<d.pref-.7: v-=f*d.walk
+	elif D<d.pref-.7 and ret_t<.6: v-=f*d.walk
 	var q=global_position+v.normalized()*.9; if World.me.sdf(q.x,q.z)<.5: side=-side; v=f*.2
 	mv=mv.move_toward(v,dt*9); if D>d.pref+2.4 or not Nav.line(global_position,h.global_position): to("chase"); return
 	if cd<=0: pick(h,D)

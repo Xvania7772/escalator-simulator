@@ -53,6 +53,7 @@ func patch(st:int)->ArrayMesh:
 	var A:=[]; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX]=V; A[Mesh.ARRAY_INDEX]=I; var m:=ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,A); return m
 # [начало имени, дальность, тень, ячейка, запасная дальняя модель]
 const RULE:=[["lantern",0,0,24,""],["brazier",0,0,24,""],["leaf",30,0,16,""],["slab",120,0,24,""],["grass",38,0,16,""],["higan",48,0,16,""],["susuki",60,0,24,""],["reed",60,0,24,""],["m:fern",55,0,20,""],["m:weed",30,0,16,""],["candles",40,0,24,""],["cedar_n",0,1,48,""],["cedar_f",52,1,24,"cedar_l1"],["pine_s",52,1,24,"pine_l0"],["bamboo",42,1,24,"bamboo_l"],["maple",62,1,24,"maple_l"],["cedar_l",0,0,64,""],["pine_l",0,0,64,""],["m:rock",90,1,24,""],["torii",0,1,24,""],["pier",130,1,48,""]]
+const SHLOD:=.12
 func props()->void:
 	var A:=FileAccess.get_file_as_bytes("res://data/inst.bin").to_float32_array(); var groups:={}; var K:Array=j.kinds; var rule:=[]
 	for k in K:
@@ -64,7 +65,9 @@ func props()->void:
 		groups[key].append(o)
 	for key in groups:
 		var r:Array=rule[key.x]; var c:float=r[3]; var L:PackedInt32Array=groups[key]; var org:=Vector3((key.y+.5)*c,0,-(key.z+.5)*c); org.y=A[L[0]+3]
-		var mm:=multi(mesh(K[key.x]),L,A,org); var mi:=MultiMeshInstance3D.new(); mi.multimesh=mm; mi.position=org; add_child(mi); mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[2] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mm:=multi(mesh(K[key.x]),L,A,org); var mi:=MultiMeshInstance3D.new(); mi.multimesh=mm; mi.position=org; add_child(mi); mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if r[2]: # тень бросает упрощённая сетка: её не видно, а стоит она вдесятеро дешевле
+			var sh:=MultiMeshInstance3D.new(); sh.multimesh=mm; sh.position=org; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.lod_bias=SHLOD; sh.visibility_range_end=85.0; add_child(sh); sh.add_to_group("shadow")
 		if r[1]>0: mi.visibility_range_end=r[1]+c*.7; mi.add_to_group("scatter"); mi.set_meta("end",mi.visibility_range_end)
 		if r[4]!="":
 			mi.visibility_range_end_margin=0; var f:=MultiMeshInstance3D.new(); f.multimesh=multi(mesh(r[4]),L,A,org); f.position=org; f.visibility_range_begin=mi.visibility_range_end; f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(f); f.set_meta("begin",1); mi.set_meta("far",f)

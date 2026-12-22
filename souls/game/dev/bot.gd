@@ -46,11 +46,11 @@ func fight(f:Foe,dt:float)->void:
 	var th:=99.0; var tf:Foe=f
 	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<(9.0 if q is Boss else 6.0): var x:=threat(q); if x<th: th=x; tf=q
 	var shotv:=false
-	for s in g.get_children(): if s is Shot and not s.done: var r:Vector3=h.chest()-s.global_position; var v:Vector3=s.v; var ti:=(r.length()-(.8 if s.kind!="arrow" else 0.0))/maxf(1,v.length()); if v.normalized().dot(r.normalized())>.8 and ti<.28: shotv=true
+	for s in g.get_children(): if s is Shot and not s.done: var r:Vector3=h.chest()-s.global_position; var v:Vector3=s.v; var ti:=(r.length()-(.8 if s.kind!="arrow" else 0.0))/maxf(1,v.length()); if v.normalized().dot(r.normalized())>.8 and ti<.25: shotv=true
 	var key:=str(tf.get_instance_id())+str(tf.atk.get("c",""))+str(snappedf(tf.t,.0)) if false else ""
 	if key=="x": return
 	react-=dt
-	if h.st in ["move","atk","heal"] and ((th<.17 and th>-.02) or shotv) and react<=0 and h.stam>0:
+	if h.st in ["move","atk","heal"] and ((th<.17 and th>-.02 and react<=0) or shotv) and h.stam>0:
 		var a:=tf.global_position-h.global_position; a.y=0; a=a.normalized(); side=-side if randf()<.3 else side; var dir:=(a.rotated(Vector3.UP,PI*.5*side)+a*.55) if tf.atk.get("kind","")!="grab" else -a+a.rotated(Vector3.UP,1.5)
 		if h.global_position.distance_to(g.arena)>g.arena_r-3 and g.arena_r>0: dir=(g.arena-h.global_position).normalized()+a.rotated(Vector3.UP,PI*.5*side)
 		walk(h.global_position+dir*3); tap("dodge"); react=.30; fight_log.dodge=fight_log.get("dodge",0)+1; return
@@ -59,7 +59,7 @@ func fight(f:Foe,dt:float)->void:
 	if h.hp<h.hpmax*.5 and G.s.gourds>0 and th>=99 and (d>3.5 or f.st in ["broken"] or f.st=="atk"):
 		if h.st=="move": halt(); tap("heal"); react=.2
 		return
-	if d>1.75+(.6 if G.s.weapon=="naginata" else 0.0): toward(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
+	if d>1.5+(.6 if G.s.weapon=="naginata" else 0.0): toward(f.global_position,1.0 if d>6 and h.stam>40 else 0.0)
 	elif safe and h.stam>32 and react<=0 and h.st=="move": walk(f.global_position); tap("light"); react=.36
 	elif safe and h.st=="atk" and h.combo<(3 if f.st in ["broken","downed"] or not f is Boss else 2) and h.stam>40 and react<=0: tap("light"); react=.32
 	elif h.stam<30 or not safe: var a:=(h.global_position-f.global_position).normalized(); walk(h.global_position+a.rotated(Vector3.UP,1.2*side)*2) if d<2.6 else halt()
@@ -83,16 +83,44 @@ func boss()->void:
 func dark_step(b:Boss,dt:float)->void: # невеста во тьме: слушаем и уходим вбок
 	react-=dt; halt(); if b.st=="dark" and b.evi==1: h.cam.yaw=lerp_angle(h.cam.yaw,atan2(h.global_position.x-b.global_position.x,h.global_position.z-b.global_position.z),.2)
 func arena()->void: # один враг: k=foot
-	style=G.args.get("style","dodge"); var n:=0; var wins:=0
+	await secs(2.5); style=G.args.get("style","dodge"); var n:=0; var wins:=0
 	for k in String(G.args.get("k","foot,yari,hollow,archer")).split(","):
 		for q in g.foes: g.foes[q].renew(true)
 		h.refresh(true); h.stat={"dmg":0.0,"hits":0,"parry":0,"by":{},"took":0.0,"tookn":0}; G.s.gourds=3; var f:=Foe.new(); g.add_child(f); f.setup(k,{}); g.foes["t%d"%n]=f; n+=1; g.place_hero(Vector3(8,0,-64),PI); f.place(Vector3(11,g.w.h(11,-69)+.05,-69),0); await secs(.2); f.alert(); var e:=0.0
-		while e<90 and not h.dead and not f.dead: await get_tree().physics_frame; e+=1.0/60; if h.can_ctl(): fight(f,1.0/60)
+		while e<90 and not h.dead and not f.dead:
+			await get_tree().physics_frame; e+=1.0/60
+			if h.can_ctl(): fight(f,1.0/60)
+			if G.args.has("trace") and int(e*60)%15==0: print(snappedf(e,.01)," ",f.st," ",snappedf(f.t,.01)," cd ",snappedf(f.cd,.1)," хп ",roundi(f.hp)," | ",h.st," дых ",roundi(h.stam)," дист ",snappedf(h.flat(f.global_position),.1)," угроза ",snappedf(threat(f),.01)," линия ",Nav.line(h.global_position,f.global_position)," ",f.global_position.snapped(Vector3.ONE*.1))
 		halt(); print("БОЙ ",k," ",style," победа=",f.dead," время=",snappedf(e,.1)," hp=",roundi(h.hp)," враг=",roundi(f.hp)," пропустил=",h.stat.tookn); wins+=1 if f.dead else 0
 		if h.dead: break
 		await secs(1.5)
 	get_tree().quit()
 
+func budget()->void: # сколько треугольников и вызовов в кадре по точкам, с разбивкой
+	var P:=[["старт",0,4,180],["кладбище",10,50,190],["тории",35,78,170],["терраса",-12,100,90],["жаровня2",-10,142,150],["площадь",8,162,180],["деревня",0,228,180],["деревня2",10,250,240],["невеста",0,296,180],["подъём",8,340,190],["двор",-6,412,180],["вершина",0,486,180]]
+	for q in P:
+		if G.args.has("at") and not q[0] in String(G.args.at).split(","): continue
+		g.place_hero(Vector3(q[1],0,-q[2]),deg_to_rad(q[3])); await secs(1.2); var r:=[]; await info(); var base:=await info(); r.append("всё %dк/%d"%[base.x/1000,base.y])
+		var sets:={"тени":[],"зелень":[],"земля":[],"люди":[]}
+		for m in g.w.get_children(): 
+			if m is MultiMeshInstance3D: sets["зелень"].append(m)
+			elif m is MeshInstance3D: sets["земля"].append(m)
+		for f in Fighter.all: sets["люди"].append(f)
+		for id in g.orins: if g.orins[id].has("rig"): sets["люди"].append(g.orins[id].rig)
+		for k in (sets if not G.args.has("fast") else {}):
+			var v:=[]
+			if k=="тени":
+				for l in g.w.lamps: l.n.shadow_enabled=false
+				g.w.set_process(false); g.air.moon.shadow_enabled=false
+			for m in sets[k]: v.append(m.visible); m.visible=false
+			await info(); var i:=await info(); r.append("%s %dк/%d"%[k,(base.x-i.x)/1000,base.y-i.y])
+			for n in v.size(): sets[k][n].visible=v[n]
+			if k=="тени": g.w.set_process(true); g.w.lt=0; g.air.moon.shadow_enabled=true
+		print("БЮДЖЕТ ",q[0],": ",", ".join(r)); if G.args.has("pics"): await shot("b_"+str(P.find(q)))
+	get_tree().quit()
+func info()->Vector2i:
+	RenderingServer.render_loop_enabled=true; for i in 3: await RenderingServer.frame_post_draw
+	var v:=Vector2i(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)); RenderingServer.render_loop_enabled=false; return v
 func tests()->void: var T:=(load("res://dev/tests.gd") as GDScript).new() as Node; T.set("B",self); add_child(T); await T.call("all"); get_tree().quit()
 # ---------- вся дорога от меню до концовки, только нажатиями
 var tr:PackedVector3Array; var trg:=Vector3.INF; var trt:=0.0; var stuck_p:=Vector3.ZERO; var stuck_t:=0.0; var stucks:=0; var snapt:=0.0; var clockt:=0.0; var fails:=[]; var deaths:=[]; var fightt:=0.0; var fseen:=0.0

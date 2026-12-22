@@ -27,7 +27,9 @@ signal event(n:String)
 func setup(model:String)->Rig:
 	if not ResourceLoader.exists("res://models/%s.glb"%model): model="hero"
 	load_db(); var g:Node3D=(load("res://models/%s.glb"%model) as PackedScene).instantiate(); add_child(g); mdl=g; sk=g.find_children("*","Skeleton3D",true,false)[0]; Mats.dress(g)
-	for m in meshes_of(g): m.layers=3
+	for m in meshes_of(g):
+		m.layers=3; m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sh:MeshInstance3D=m.duplicate(); sh.name=m.name+"_sh"; sh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY; sh.lod_bias=.10; m.get_parent().add_child(sh)
 	meta=JSON.parse_string(FileAccess.get_file_as_string("res://models/%s.json"%model)); leg=meta.hipscale; nb=BN.size(); bi.resize(nb); pose.resize(nb); snap.resize(nb); tA.resize(nb); tB.resize(nb); upm.resize(nb)
 	for i in nb: var n:String=BN[i]; bi[i]=sk.find_bone(n.replace("handslot","grip")); idx[n]=i; upm[i]=1 if n in UP else 0
 	hips0=sk.get_bone_rest(bi[idx.hips]).origin; fl=sk.find_bone("foot.l"); fr=sk.find_bone("foot.r"); foot0=sk.get_bone_global_rest(fl).origin.y
