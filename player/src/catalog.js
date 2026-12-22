@@ -258,7 +258,7 @@ const fastQ = [];
 // Тяжёлые записи (быстрый формат, готовая сборка) — строго по одной и только в покое: плеер на виду, 8 с без касаний и
 // 20 с после возврата в приложение. Раньше обе стартовали разом через 5 с после возврата из фона, поверх потока новой
 // песни, — на iPhone плеер в этот момент закрылся (лог 22.12, 01:26). На время записи в localStorage `heavy` лежит
-// пометка; осталась после запуска — телефон закрыл плеер во время неё: второй раз подряд — до новой версии не пишем.
+// пометка; осталась после запуска — телефон закрыл плеер во время неё: до новой версии её больше не делаем (запуск чуть дольше, зато без сбоя).
 const HV = 'heavy';
 let heavyT = null, heavyBusy = false, shownAt = 0;
 const heavyOf = () => { try { return JSON.parse(localStorage.getItem(HV)) || {}; } catch (e) { return {}; } };
@@ -271,7 +271,7 @@ const heavySet = (o) => { try { if (Object.keys(o).length) localStorage.setItem(
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) shownAt = Date.now(); });
 async function heavyRun(what, f) {
   const o = heavyOf(), v = String(window.APP_VER || '');
-  if (((o.bad || {})[what] || 0) >= 2) return;
+  if (((o.bad || {})[what] || 0) >= 1) return;
   heavySet({ ...o, v, now: what });
   try { await f(); } catch (e) { log(what + ': не записалось (' + e.message + ')'); }
   const o2 = heavyOf(), bad = { ...o2.bad }; delete bad[what];
@@ -1302,11 +1302,12 @@ async function bcSave() {
   const K = new Int32Array(SRCS.reduce((x, src) => x + C.byKey.m[src].size, 0)), OV = [];
   let nK = 0;
   for (const src of SRCS) {
-    for (const [id, v] of C.byKey.m[src]) {
+    // forEach, а не for…of: тот создаёт пару на каждый из ~700 тыс. ключей (+90 МБ мусора, замер в WebKit)
+    C.byKey.m[src].forEach((v, id) => {
       if (nK < K.length) K[nK] = SI[src] * 268435456 + id;
       if (v.src !== src || v.id !== id) OV.push(nK, codeOf(v));
       nK++;
-    }
+    });
     await pause();
   }
   if (nK !== K.length) return; // каталог менялся по ходу
