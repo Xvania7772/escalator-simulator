@@ -69,8 +69,8 @@ func has_save()->bool: return FileAccess.file_exists(path())
 func save()->void: var f:=FileAccess.open(path()+".tmp",FileAccess.WRITE); f.store_string(JSON.stringify(s)); f.close(); DirAccess.rename_absolute(ProjectSettings.globalize_path(path()+".tmp"),ProjectSettings.globalize_path(path()))
 func load_save()->bool:
 	if not has_save(): return false
-	var j=JSON.parse_string(FileAccess.get_file_as_string(path()))
-	if not j is Dictionary: return false
+	var js:=JSON.new(); if js.parse(FileAccess.get_file_as_string(path()))!=OK or not js.data is Dictionary: return false
+	var j:Dictionary=js.data
 	s=NEW.duplicate(true); s.merge(j,true); return true
 func reset()->void: s=NEW.duplicate(true)
 func flag(k:String)->bool: return s.flags.get(k,false)
@@ -79,4 +79,4 @@ func hpmax()->float: return 100.0+14.0*s.lvl.hp
 func stmax()->float: return 100.0+6.0*s.lvl.st
 func dmgk()->float: return (1.0+.075*s.lvl.str)*(1.0+.16*s.up[s.weapon])
 func level()->int: return int(1+s.lvl.hp+s.lvl.st+s.lvl.str)
-func cost()->int: return int(90+45*(level()-1)+9*pow(level()-1,2))
+func cost()->int: return int(80+34*(level()-1)+6*pow(level()-1,2))

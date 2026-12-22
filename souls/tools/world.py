@@ -69,17 +69,17 @@ H+=ss(3,30,d)*((fbm(GX*.045,GY*.045,5)-.42)*15)+ss(0,6,d)*(fbm(GX*.16,GY*.16,6)-
 H+=ss(26,75,np.abs(GX-8)-24)*(11+9*fbm(GX*.05,GY*.05,8)) # борта долины
 CL=[(-27,101,9,16,16),(58,99,10,14,14),(27,128,9,8,10),(-32,128,9,20,16),(24,171,9,20,16),(-10,172,8,18,14),(33,352,13,26,20),(-30,384,13,24,20),(-28,424,11,30,20),(20,424,10,20,18),(30,447,12,26,20),(-15,466,13,30,20)] # обрывы: x,y,r,глубина,спад
 for x,y,r,dp,fa in CL: q=np.hypot(GX-x,GY-y); H-=dp*(1-ss(r*.35,r+fa*.5,q))*ss(.3,5,d)
-q=np.hypot(GX,GY-500); rim=ss(21,24,q); H=np.where(GY>455,H-rim*ss(21.5,40,q)*34*ss(486,494,GY)*1.0,H) # вершина обрывается в облака
+q=np.hypot(GX,GY-500); rim=ss(21,24,q); H=np.where(GY>455,H-ss(20.9,22.5,q)*(9+ss(22,29,q)*17+ss(27,44,q)*12)*ss(486,494,GY),H) # вершина обрывается в облака
 H-=ss(480,560,GY)*ss(23,60,q)*40
 VB=(GX>-60)&(GX<60)&(GY>222)&(GY<330)
 # деревня: дно, канал, островки
 ISL=[(-12,250,5.4,29.86,'b3'),(-24,238,7.5,29.92,'smith'),(0,226,5,29.9,'in'),(0,292.5,3.6,29.84,'gate3'),(-17,287,3.,29.8,'n1'),(27,262,3.4,29.75,'e1'),(10,236,2.6,29.72,'h0'),(0,325,3.5,29.9,'out')]
-ch=(GY>270.6)&(GY<280.6)&(np.abs(GX)<40); H=np.where(VB&(d<0),np.where(GY>294,29.0,29.25)+.14*(fbm(GX*.2,GY*.2,3)-.5),H); chd=ss(0,2.,np.minimum(GY-270.2,281-GY)); H=np.where((np.abs(GX)<46)&(GY>268)&(GY<283),np.minimum(H,lerp(H,27.2,chd*ss(44,34,np.abs(GX)))),H)
+ch=(GY>270.6)&(GY<280.6)&(np.abs(GX)<40); nn=ss(323.5,330,GY); H=np.where(VB&(d<0),lerp(np.where(GY>294,29.0,29.25)+.14*(fbm(GX*.2,GY*.2,3)-.5),near,nn),H); chd=ss(0,2.,np.minimum(GY-270.2,281-GY)); H=np.where((np.abs(GX)<46)&(GY>268)&(GY<283),np.minimum(H,lerp(H,27.2,chd*ss(44,34,np.abs(GX)))),H)
 for x,y,r,h,n in ISL: q=np.hypot(GX-x,GY-y)+.8*(noise(GX*.5,GY*.5,8)-.5); H=np.maximum(H,np.where(q<r+4,h-ss(r-.6,r+2.6,q)*1.1,-99))
-H=np.where(VB&(d>0),np.maximum(H,29.0+ss(0,3,d)*1.6),H)
+H=np.where(VB&(d>0),np.maximum(H,lerp(29.0,near,nn)+ss(0,3,d)*1.6),H)
 H=gf(H,.8); H=np.where(VB&(d<4),H,lerp(H,gf(H,5),ss(3,14,d))) # без резких складок вдали от тропы
 hz=ss(-.2,-1.2,d) # внутри тропы держим ровную опорную высоту
-H=np.where(VB,H,lerp(H,near+.035*(fbm(GX*1.3,GY*1.3,2)-.5),hz))
+Hn=lerp(H,near+.035*(fbm(GX*1.3,GY*1.3,2)-.5),hz); H=np.where(VB,lerp(H,Hn,nn),Hn) # выход с арены невесты плавно переходит в подъём
 def _bil(M,x,y):
     if np.ndim(x)==0 and np.ndim(y)==0:
         u=min(max((x-X0)/S,0),NX-1.001); v=min(max((y-Y0)/S,0),NY-1.001); i=int(v); j=int(u); u-=j; v-=i; return float((M[i,j]*(1-u)+M[i,j+1]*u)*(1-v)+(M[i+1,j]*(1-u)+M[i+1,j+1]*u)*v)

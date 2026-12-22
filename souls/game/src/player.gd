@@ -9,7 +9,7 @@ func refresh(full:=false)->void:
 	var h:=G.hpmax(); if full: hp=h; stam=G.stmax(); 
 	hp=minf(hp,h); hpmax=h; poisemax=52; poise=poisemax; crack()
 func revive(p:Vector3,y:float)->void:
-	global_position=p; yaw=y; rig.rotation.y=y; dead=false; vy=0; mv=Vector3.ZERO; push=Vector3.ZERO; air_t=0; fall_y=p.y; lock=null; stop=0; inv=0; combat_t=0; unroll(); rig.act={}; rig.stop_up(); rig.add={}; to("move"); hp=hpmax; stam=G.stmax(); rig.set_param("blood",0.0); rig.set_param("dissolve",0.0); velocity=Vector3.ZERO; safe=p; rig.start_fade(.01); rig.reset_springs()
+	global_position=p; yaw=y; rig.rotation.y=y; dead=false; vy=0; mv=Vector3.ZERO; push=Vector3.ZERO; air_t=0; fall_y=p.y; lock=null; stop=0; inv=0; combat_t=0; combo=0; combo_t=0; buf=""; charge=0; charging=false; unroll(); rig.act={}; rig.stop_up(); rig.add={}; to("move"); hp=hpmax; stam=G.stmax(); rig.set_param("blood",0.0); rig.set_param("dissolve",0.0); velocity=Vector3.ZERO; safe=p; rig.start_fade(.01); rig.reset_springs()
 func crack()->void: rig.set_param("age",clampf(.18+.055*G.s.deaths,.18,1.0))
 func equip(w:String)->void:
 	G.s.weapon=w
@@ -69,7 +69,7 @@ func switch_lock(dt:float)->void:
 func _physics_process(d0:float)->void:
 	if rig==null: return
 	var dt:=base(d0); buf_t-=d0; combo_t-=dt; combat_t-=dt; stam_t-=dt; if stam_t<=0 and not charging: stam=minf(G.stmax(),stam+40.0*dt*(.45 if blocking else 1.0)*regen_k)
-	switch_lock(d0); tgt=lock; if Game.me and Game.me.in_fight: combat_t=2.5
+	switch_lock(d0); tgt=lock if lock or st!="atk" or not is_instance_valid(tgt) else tgt; if Game.me and Game.me.in_fight: combat_t=2.5
 	var w:=wish(); var run:=false; blocking=false
 	match st:
 		"move": run=true; ground(dt,w)
@@ -106,7 +106,9 @@ func ground(dt:float,w:Vector3)->void:
 	var bl:=Input.is_action_pressed("block") and can_ctl(); sprinting=want_sprint and m>.5 and stam>0 and not bl
 	if take("parry"): parry_t=PARRY; combat_t=4.0; rig.play_up("Block",PackedVector2Array([Vector2(0,0),Vector2(.07,.45),Vector2(.3,.55)]),{"hold":true,"fin":.05}); Snd.at("cloth",global_position,-10)
 	parry_t-=dt; blocking=bl and parry_t<PARRY-.05
-	if bl: combat_t=3.0; if rig.up.is_empty(): rig.play_up("Blocking",PackedVector2Array(),{"hold":true,"fin":.08})
+	if bl:
+		combat_t=3.0
+		if rig.up.is_empty(): rig.play_up("Blocking",PackedVector2Array(),{"hold":true,"fin":.08})
 	elif parry_t<=0 and not rig.up.is_empty(): rig.stop_up()
 	var sp:=lerpf(1.7,4.4,smoothstep(.35,.95,m)) if m>.1 else 0.0
 	if bl: sp=minf(sp,2.0)
@@ -143,10 +145,13 @@ func attack(dt:float,w:Vector3)->void:
 	if charging: # заряд: поза замаха держится, пока держат кнопку
 		var hold:float=atk.wind*.58
 		if t>=hold:
-			if Input.is_action_pressed("heavy") and can_ctl() and charge<1.0: charge=minf(1.0,charge+dt/.95); t=hold; rig.at=hold; rig.kick.x=charge*-3.0+sin(Time.get_ticks_msec()*.05)*charge*.5; if lock: face(lock.global_position,6,dt)
+			if Input.is_action_pressed("heavy") and can_ctl() and charge<1.0:
+				charge=minf(1.0,charge+dt/.95); t=hold; rig.at=hold; rig.kick.x=charge*-3.0+sin(Time.get_ticks_msec()*.05)*charge*.5
+				if lock: face(lock.global_position,6,dt)
 			else: 
 				charging=false; if charge>=1.0: Fx.glint(tip(),Color(1,.8,.5),1.1); Snd.at("charge",global_position,-6)
 	tick_atk(dt); if st!="atk": return
+	if charging: mv=Vector3.ZERO # на заряде стоим, рывок — после
 	if w.length()>.3 and t<atk.wind*.5 and not lock: yaw=rotate_toward(yaw,atan2(w.x,w.z),dt*5)
 	if t>=atk.next and buf_t>0 and (buf=="light" or buf=="heavy"): if act(w): return
 	if t>=atk.cancel and act(w): return

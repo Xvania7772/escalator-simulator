@@ -94,10 +94,14 @@ func walk_to(p:Vector3,sp:float,dt:float,turn:=6.0)->void:
 func busy()->bool: return tokens>=(1 if G.s.lvl.hp+G.s.lvl.str<6 else 2)
 func chase(dt:float,h:Player,D:float)->void:
 	if h.dead: to("back"); return
-	if D>28 or home.distance_to(global_position)>34: lost_t+=dt; if lost_t>2.0 and not boss: to("back"); return
+	if D>28 or home.distance_to(global_position)>34:
+		lost_t+=dt
+		if lost_t>2.0 and not boss: to("back"); return
 	else: lost_t=0
 	if D<d.pref+1.2 and D>d.get("keep",0.0): to("circle"); return
-	if D<d.get("keep",0.0): retreat(dt,h,D); if cd<=0: pick(h,D); 
+	if D<d.get("keep",0.0):
+		retreat(dt,h,D)
+		if cd<=0: pick(h,D);
 	else: walk_to(h.global_position,d.speed,dt,8.0); 
 	if cd<=0 and D<9 and st=="chase": pick(h,D)
 func retreat(dt:float,h:Player,_D:float)->void:
@@ -161,7 +165,7 @@ func hurt(h:Dictionary)->String:
 	var ink:=kind in ["hollow","archer"]; Snd.at("armor" if kind in ["hollow","guard"] else "wood" if kind=="archer" else "flesh",h.pos,0,scale_k); push=h.dir*h.push*(.35 if boss else .55 if d.get("hyper",false) else 1.0)
 	if ink: Fx.sparks(h.pos,h.dir,12); Fx.puff(h.pos,Color(.10,.09,.10),.5,5)
 	else: Fx.blood(h.pos,h.dir,20,Color(.05,.07,.08) if kind=="bride" else Color(.20,.008,.006))
-	rig.set_param("flash",Color(1,.92,.8,.28)); get_tree().create_timer(.07).timeout.connect(func(): if is_instance_valid(rig): rig.set_param("flash",Color(0,0,0,0))); rig.hit(h.dir,.55 if boss else 1.0); rig.set_param("blood",clampf((1.0-hp/hpmax)*.9,0,.7)); Game.ev("foe_hit",{"f":self,"d":h.dmg})
+	rig.set_param("flash",Color(1,.92,.8,.28)); get_tree().create_timer(.07).timeout.connect(rig.set_param.bind("flash",Color(0,0,0,0))); rig.hit(h.dir,.55 if boss else 1.0); rig.set_param("blood",clampf((1.0-hp/hpmax)*.9,0,.7)); Game.ev("foe_hit",{"f":self,"d":h.dmg})
 	if hp<=0: hp=0; die(); return "hit"
 	if h.kind=="crit": to("downed"); rig.play("Hit_B",PackedVector2Array([Vector2(0,.15),Vector2(.35,.45),Vector2(1.1,.6),Vector2(1.7,1)]),.05); return "hit"
 	if poise<=0 and st!="broken": crumble(); return "hit"

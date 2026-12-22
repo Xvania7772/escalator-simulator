@@ -31,7 +31,8 @@ func foe_near(r:=18.0)->Foe:
 	return o
 func threat(f:Foe)->float: # через сколько секунд ударит; 99 — не бьёт
 	if f.st!="atk" or f.atk.is_empty(): return 99.0
-	for w in f.atk.on: if f.t<w[1]: return w[0]-f.t
+	if f.atk.get("w","")!="none" or f.atk.has("body"):
+		for w in f.atk.on: if f.t<w[1]: return w[0]-f.t
 	for e in f.atk.get("ev",[]): if e[1] in ["quake","fire","emerge"] and f.t<e[0]+.05: return e[0]-f.t
 	if f.part+1<f.cur.s.size(): return maxf(.05,f.atk.next+.1-f.t)+f.cur.s[f.part+1].wind
 	return 99.0
@@ -45,7 +46,7 @@ func fight(f:Foe,dt:float)->void:
 	var th:=99.0; var tf:Foe=f
 	for q in Fighter.all: if q is Foe and q.active and not q.dead and h.flat(q.global_position)<(9.0 if q is Boss else 6.0): var x:=threat(q); if x<th: th=x; tf=q
 	var shotv:=false
-	for s in g.get_children(): if s is Shot and not s.done: var r:Vector3=h.chest()-s.global_position; var v:Vector3=s.v; var ti:=r.length()/maxf(1,v.length()); if v.normalized().dot(r.normalized())>.8 and ti<.28: shotv=true
+	for s in g.get_children(): if s is Shot and not s.done: var r:Vector3=h.chest()-s.global_position; var v:Vector3=s.v; var ti:=(r.length()-(.8 if s.kind!="arrow" else 0.0))/maxf(1,v.length()); if v.normalized().dot(r.normalized())>.8 and ti<.28: shotv=true
 	var key:=str(tf.get_instance_id())+str(tf.atk.get("c",""))+str(snappedf(tf.t,.0)) if false else ""
 	if key=="x": return
 	react-=dt
@@ -92,6 +93,7 @@ func arena()->void: # один враг: k=foot
 		await secs(1.5)
 	get_tree().quit()
 
+func tests()->void: var T:=(load("res://dev/tests.gd") as GDScript).new() as Node; T.set("B",self); add_child(T); await T.call("all"); get_tree().quit()
 # ---------- вся дорога от меню до концовки, только нажатиями
 var tr:PackedVector3Array; var trg:=Vector3.INF; var trt:=0.0; var stuck_p:=Vector3.ZERO; var stuck_t:=0.0; var stucks:=0; var snapt:=0.0; var clockt:=0.0; var fails:=[]; var deaths:=[]; var fightt:=0.0; var fseen:=0.0
 func toward(p:Vector3,run:=0.0)->void:
@@ -213,7 +215,16 @@ func do_step(q:Array)->bool:
 func route()->void:
 	var T0:=Time.get_ticks_msec(); await secs(2.0)
 	if G.args.has("start"):
-		var lv:=int(G.args.get("lvl","0")); G.s.lvl={"hp":lv/3+lv%3,"st":lv/3,"str":lv/3}; G.s.up.katana=int(G.args.get("up","0")); h.refresh(true)
+		var lv:=int(G.args.get("lvl","0")); G.s.lvl={"hp":lv/3+lv%3,"st":lv/3,"str":lv/3}; G.s.up.katana=int(G.args.get("up","0"))
+		for q in ROUTE.slice(0,int(G.args.get("from","0"))): # состояние, как будто прошлые шаги пройдены
+			match q[0]:
+				"light": if not q[1] in G.s.lit: G.s.lit.append(q[1]); G.s.at=q[1]
+				"open": G.setf(q[1])
+				"boss": G.setf("dead_"+q[1])
+				"item": G.s.taken.append(q[1]); if "seed" in q[1]: G.s.flags["seeds"]=int(G.s.flags.get("seeds",0))+1; G.s.items["seed"]=int(G.s.items.get("seed",0))+1
+				"rest": G.setf("botr_"+q[2])
+				"smith": G.setf("bots_"+q[1])
+		var at:=h.global_position; g.setup_state(); g.place_hero(at,PI); h.refresh(true); G.s.gourds=g.gourd_max()
 	elif G.args.has("cont"): await menu_pick("Продолжить")
 	else:
 		await menu_pick("Новая дорога"); await phys(20); if g.ui.modal.size()>1: await menu_pick("Да")

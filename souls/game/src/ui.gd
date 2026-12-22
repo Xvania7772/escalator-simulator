@@ -61,7 +61,9 @@ func _process(dt:float)->void:
 		if lockr.visible: var c=g.cam.c; var p=L.chest(); lockr.visible=not c.is_position_behind(p); var q=c.unproject_position(p)*root.size/get_viewport().get_visible_rect().size; lockr.position=q-Vector2(20,20)
 		hudn.queue_redraw()
 	red_a=move_toward(red_a,.42 if g.hero and g.mode=="play" and g.hero.hp/g.hero.hpmax<.28 else 0.0,dt*.9); red.modulate.a=red_a
-	if bs and is_instance_valid(bs): bossa=move_toward(bossa,1,dt*1.5); bhv=maxf(bs.hp/bs.hpmax,move_toward(bhv,bs.hp/bs.hpmax,dt*.18)); bossn.queue_redraw(); bd_t-=dt; bdl.modulate.a=clampf(bd_t,0,1); if bd_t<=0: bd=0
+	if bs and is_instance_valid(bs):
+		bossa=move_toward(bossa,1,dt*1.5); bhv=maxf(bs.hp/bs.hpmax,move_toward(bhv,bs.hp/bs.hpmax,dt*.18)); bossn.queue_redraw(); bd_t-=dt; bdl.modulate.a=clampf(bd_t,0,1)
+		if bd_t<=0: bd=0
 	else: bossa=move_toward(bossa,0,dt*.7)
 	bossn.modulate.a=bossa if hudon else 0.0
 	hint_t-=dt; hintn.modulate.a=move_toward(hintn.modulate.a,1.0 if hint_t>0 and hudon else 0.0,dt*3)

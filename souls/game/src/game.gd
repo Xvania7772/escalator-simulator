@@ -175,7 +175,7 @@ func steps(dt:float,p:Vector3)->void: # подсказки, Судзу, бубе
 		if b<13 and not in_fight: Snd.at("bubenec",q.p+Vector3.UP*.5,lerpf(1,-9,b/13.0)); bell_t=lerpf(1.6,5.5,b/13.0)
 func suzu_say(i:int)->void:
 	ui.sub("Судзу",Lore.SUZU[i],4.2); Snd.ui("suzu_%d"%i,0); var g:=ghost; g.play("Cheer" if i in [1,6] else "Interact",PackedVector2Array(),.2); await wait(2.6)
-	if is_instance_valid(g): create_tween().tween_method(func(v): if is_instance_valid(g): g.set_param("dissolve",v),0.0,1.0,1.4); await wait(1.5); if is_instance_valid(g): g.queue_free()
+	if is_instance_valid(g): g.create_tween().tween_method(func(v): g.set_param("dissolve",v),0.0,1.0,1.4); await wait(1.5); if is_instance_valid(g): g.queue_free()
 	if ghost==g: ghost=null
 func near_act()->void:
 	near_={}; if hero.dead or not hero.ctl or in_fight and boss: ui.prompt(""); return
@@ -266,11 +266,13 @@ func talk_orin(id:String)->void:
 	if k=="": var n:=int(G.s.flags.get("o_n",0)); k="again%d"%(n%3+1); G.s.flags["o_n"]=n+1
 	else: G.setf("o_"+k)
 	await talk(Lore.ORIN[k],"v_orin")
-func smith_state()->void: if gendzo: gendzo.visible=not (G.flag("smith") and G.flag("dead_bride")); if not G.flag("smith") and "b4" in G.s.lit: G.setf("smith_lost")
+func smith_state()->void:
+	for a in acts: if a.get("need","")=="smith" and a.has("node"): a.node.visible=not a.id in G.s.taken and G.flag("smith")
+	if gendzo: gendzo.visible=not (G.flag("smith") and G.flag("dead_bride")); if not G.flag("smith") and "b4" in G.s.lit: G.setf("smith_lost")
 func talk_gendzo()->void:
 	var k:="wait"
 	if G.flag("smith_lost"): k="lost"
-	elif G.s.items.has("hammer") and not G.flag("smith"): k="hammer"; G.setf("smith"); G.s.ore+=2
+	elif G.s.items.has("hammer") and not G.flag("smith"): k="hammer"; G.setf("smith"); G.s.ore+=2; smith_state()
 	elif G.flag("smith"): k="after"
 	elif not G.flag("g_first"): k="first"; G.setf("g_first")
 	await talk(Lore.GEN[k],"v_gen"); G.save(); if k!="lost": ui.smith()
@@ -293,12 +295,13 @@ func on_ev(n:String,o:Dictionary)->void:
 		"harm": ui.hurt(o.d)
 func on_kill(f:Foe)->void:
 	var e:int=f.d.echo; if e>0: G.s.echo+=e; G.s.echo_total+=e; ui.echo_gain(e); soul(f)
-	if f.kind=="hollow" and not "o_"+f.id in G.s.taken: G.s.taken.append("o_"+f.id); get_tree().create_timer(1.6,false).timeout.connect(func(): give("ore"))
+	if f.kind=="hollow" and not "o_"+f.id in G.s.taken: G.s.taken.append("o_"+f.id); get_tree().create_timer(1.6,false).timeout.connect(give.bind("ore"))
 	if f is Boss: boss_dead(f)
 	G.changed.emit()
 func soul(f:Foe)->void: # отголосок летит к герою
-	var m:=MeshInstance3D.new(); m.mesh=Fx.q("dot",Vector2(.16,.16)); m.material_override=Mats.sm("fx_glint",{"col":Color(.5,.78,1),"t":.35}); add_child(m); var a:=f.chest(); m.global_position=a; var tw:=create_tween(); tw.tween_interval(.35); tw.tween_method(func(v:float): if is_instance_valid(m): m.global_position=a.lerp(hero.chest(),v*v)+Vector3.UP*sin(v*PI)*.9,0.0,1.0,.8); tw.tween_callback(func(): m.queue_free(); Snd.ui("echo",-10))
+	var m:=MeshInstance3D.new(); m.mesh=Fx.q("dot",Vector2(.16,.16)); m.material_override=Mats.sm("fx_glint",{"col":Color(.5,.78,1),"t":.35}); add_child(m); var a:=f.chest(); m.global_position=a; var tw:=m.create_tween(); tw.tween_interval(.35); tw.tween_method(func(v:float): if is_instance_valid(m): m.global_position=a.lerp(hero.chest(),v*v)+Vector3.UP*sin(v*PI)*.9,0.0,1.0,.8); tw.tween_callback(func(): m.queue_free(); Snd.ui("echo",-10))
 func on_death(why:String)->void:
+	while mode=="cut" and not ended: skip=true; await get_tree().process_frame # погиб во время сцены: досматриваем её мгновенно
 	if mode!="play": return
 	mode="dead"; G.s.deaths+=1; hero.crack(); var p:=hero.safe if why in ["fall","water"] else hero.global_position; if hero.safe==Vector3.ZERO: p=hero.global_position
 	G.s.lost={"x":p.x,"y":p.y,"z":p.z,"n":int(G.s.echo)} if G.s.echo>0 else null; G.s.echo=0; G.save(); Snd.music("",1.0); Snd.ui("death_bell",0); ui.prompt(""); await ui.death(); await reborn()
@@ -342,7 +345,9 @@ func shot(a:Vector3,b:Vector3,la:Vector3,lb:Vector3,d:float,f0:=48.0,f1:=48.0)->
 func cine(on:bool)->void:
 	skip=false; cam.cine=on; hero.ctl=not on; hero.lock=null; ui.bars(on); ui.hud(not on)
 	if on: hero.to("cut"); hero.mv=Vector3.ZERO; hero.rig.stop(.2)
-	else: hero.to("move"); cam.c.transform=Transform3D(); cam.snap()
+	else:
+		if not hero.dead: hero.to("move")
+		cam.c.transform=Transform3D(); cam.snap()
 func ground(x:float,y:float,h:float)->Vector3: return Vector3(x,w.h(x,-y)+h,-y)
 func intro()->void:
 	mode="cut"; hero.visible=true; hero.set_physics_process(true); cine(true); ui.fade(1.0,0); Snd.music("intro",1.0,-6)

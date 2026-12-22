@@ -17,7 +17,9 @@ func start()->void: # сразу в бой (после выхода)
 func think(dt:float,h:Player,D:float)->void:
 	dodge_cd-=dt; press=maxf(0,press-dt*.55); if h.st=="heal" and st in ["chase","circle"] and cd>.15: cd=.15
 	if hid and st=="dark": dark(dt,h); return
-	if st=="sidestep": mv=mv.move_toward(Vector3.ZERO,dt*13); face(h.global_position,8,dt); if t>.55: to("chase"); cd=minf(cd,.15)
+	if st=="sidestep":
+		mv=mv.move_toward(Vector3.ZERO,dt*13); face(h.global_position,8,dt)
+		if t>.55: to("chase"); cd=minf(cd,.15)
 	elif st=="heal": mv=Vector3.ZERO; if t>1.05 and not healed: healed=true; hp=minf(hpmax,hp+hpmax*.16); Snd.at("drink",global_position); Fx.embers(chest(),30)
 	if st=="heal" and t>1.4: to("chase"); cd=.3
 	if st=="turn2": mv=Vector3.ZERO; inv=.3; turning(dt,h); return
@@ -79,7 +81,7 @@ func event(n:String)->void:
 		"wave": 
 			Snd.at("wave",global_position,3); for a in [-.42,0.0,.42] if phase==2 else [0.0]: Shot.mk(self,"wave",global_position+fwd()*1.4,fwd().rotated(Vector3.UP,a)*10.5,24.0,{"w":1.5,"life":1.9})
 		"sink": hid=true; Snd.at("sink",global_position,2); Fx.splash(global_position,3.0); World.me.ripple(global_position,3.0); fade(true)
-		"mark": var h:=hero(); mark=h.global_position+h.mv*.35; mark=keep(mark); global_position=Vector3(mark.x,World.me.h(mark.x,mark.z)+.02,mark.z); Snd.at("bell_low",mark,0); for i in 4: get_tree().create_timer(i*.17).timeout.connect(func(): if is_instance_valid(self): World.me.ripple(mark,2.6); Fx.ring(Vector3(mark.x,World.me.water,mark.z),2.5,Color(.5,.75,.85),.5))
+		"mark": var h:=hero(); mark=h.global_position+h.mv*.35; mark=keep(mark); global_position=Vector3(mark.x,World.me.h(mark.x,mark.z)+.02,mark.z); Snd.at("bell_low",mark,0); for i in 4: get_tree().create_timer(i*.17).timeout.connect(marked)
 		"emerge":
 			hid=false; fade(false); Snd.at("emerge",global_position,4); Fx.splash(global_position,4.0); Fx.ring(Vector3(global_position.x,World.me.water,global_position.z),3.0,Color(.7,.9,1),.5); near_shake(global_position,.7); done.clear(); face(hero().global_position,99,1)
 			for f in foes(): if flat(f.global_position)<2.5: f.hurt({"from":self,"dmg":32.0,"poise":60.0,"pos":f.chest(),"dir":(f.global_position-global_position).normalized(),"kind":"heavy","push":5.0,"gb":0.0})
@@ -88,6 +90,7 @@ func event(n:String)->void:
 		"arc": Snd.at("fire_arc",global_position,3); Shot.mk(self,"arc",global_position+fwd()*1.2+Vector3.UP*.9,fwd()*13.0,24.0,{"w":1.35,"life":1.5,"roll":.35 if randf()<.5 else -.35})
 		"fire": quake(3.1,true)
 		_: super(n)
+func marked()->void: World.me.ripple(mark,2.6); Fx.ring(Vector3(mark.x,World.me.water,mark.z),2.5,Color(.5,.75,.85),.5)
 func to(s:String)->void:
 	if s!="atk": guarding=false
 	if hid and s in ["chase","circle","broken","hit","parried"]: hid=false; fade(false)
