@@ -29,19 +29,28 @@ class AlbumMap extends Map {
 // Старые ключи — в alt (для «♥ В любимом») и albums.alias (для поиска по ключу).
 const ALB_RANK = { c: 0, m: 1, a: 2, h: 3, g: 9 };
 // Трек по ключу «c123»: по таблице на источник с числовыми ключами — на 680 тыс. треков заполняется
-// в разы быстрее, чем одна таблица со строковыми ключами. Нужны только get (и set при сборке)
+// в разы быстрее, чем одна таблица со строковыми ключами. Нужны только get (и set при сборке).
+// Для каналов таблицы нет вовсе: почти каждый ключ ведёт к самой записи, а записи и так лежат по номерам в raw —
+// здесь только исключения (копия → основной трек) и скрытые. Вторая таблица на 680 тыс. ключей занимала половину
+// раскладки готовой сборки при запуске и ~30 МБ памяти. Группа (маленькая, её записи перечитываются) — таблицей, как раньше
 class KeyMap {
-  constructor() { this.m = Object.create(null); for (const s of SRCS) this.m[s] = new Map(); }
-  set(k, v) { this.m[k[0]].set(+k.slice(1), v); return this; }
-  setT(t, v) { this.m[t.src].set(t.id, v); }
-  get(k) {
-    if (typeof k !== 'string') return undefined;
-    const m = this.m[k[0]];
-    return m ? m.get(+k.slice(1)) : undefined;
+  constructor() { this.m = Object.create(null); this.no = Object.create(null); for (const s of SRCS) this.m[s] = new Map(); }
+  setT(t, v) { if (t !== v || t.src === 'g') this.m[t.src].set(t.id, v); }
+  hide(src, ids) { this.no[src] = new Set(ids); } // удалённые посты на момент сборки
+  at(src, id) {
+    const v = this.m[src].get(id);
+    if (v !== undefined || src === 'g') return v;
+    const r = raw[src].audio.get(id);
+    if (!r || r.s > MAX_TRACK_BYTES || (this.no[src] && this.no[src].has(id))) return undefined;
+    return r.key === undefined ? makeTrack(src, r) : r;
   }
+  get(k) { return typeof k === 'string' && this.m[k[0]] ? this.at(k[0], +k.slice(1)) : undefined; }
   has(k) { return this.get(k) !== undefined; }
-  get size() { let n = 0; for (const s of SRCS) n += this.m[s].size; return n; }
-  *[Symbol.iterator]() { for (const s of SRCS) for (const [id, v] of this.m[s]) yield [s + id, v]; }
+  // все ключи источника: f(трек, номер поста)
+  each(src, f) {
+    if (src === 'g') { this.m.g.forEach(f); return; }
+    raw[src].audio.forEach((r, id) => { const v = this.at(src, id); if (v !== undefined) f(v, id); });
+  }
 }
 const albFold = (s) => norm(s).replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '');
 function mergeSameAlbums(albums, alArr) {
@@ -207,6 +216,7 @@ async function parseIndex(blob, src, name) {
   const rd = blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', head = null, nA = 0, nP = 0, n = 0, nG = 0;
   const A = raw[src].audio, P = raw[src].photo;
+  const pre = A.size < 20000 ? new Set(A.keys()) : A; let lastId = -1; // см. parseFast
   const row = (line) => { if (line) rec(JSON.parse(line)); };
   const rec = (r) => {
     if (!head) {
@@ -217,7 +227,8 @@ async function parseIndex(blob, src, name) {
       return;
     }
     if (r.length === 2) { if (!P.has(r[0]) || (stubKeys.size && stubKeys.delete('p' + src + r[0]))) { P.set(r[0], { id: r[0], cap: r[1], tp: 0 }); nP++; } return; }
-    if (A.has(r[0])) { if (stubKeys.size && stubKeys.delete(src + r[0])) fillStub(A.get(r[0]), r); return; }
+    if (pre.has(r[0]) || (pre !== A && r[0] <= lastId && A.has(r[0]))) { if (stubKeys.size && stubKeys.delete(src + r[0])) fillStub(A.get(r[0]), r); return; }
+    if (r[0] > lastId) lastId = r[0];
     // сразу со всеми полями трека: объект не перестраивается при сборке (быстрее и меньше памяти)
     const ai = artInfo(r[1]);
     // tn: 0 — «как в нижнем регистре»: считается лениво (tnOf), при запуске не нужно
@@ -255,7 +266,7 @@ async function parseIndex(blob, src, name) {
 // Хранится в той же записи kv `cidx:<имя>`: {fmt: 3, head, lens, nA, nP, blob}. На компьютере читается в ~2 раза быстрее, на iPhone 1,9–2,3 → 1,7 с.
 const FAST_V = 3;
 const fastQ = [];
-// Тяжёлые записи (быстрый формат, готовая сборка) — строго по одной и только в покое: плеер на виду, 8 с без касаний и
+// Тяжёлые записи (быстрый формат, готовая сборка) — строго по одной и только в покое: плеер на виду, 5 с без касаний и
 // 20 с после возврата в приложение. Раньше обе стартовали разом через 5 с после возврата из фона, поверх потока новой
 // песни, — на iPhone плеер в этот момент закрылся (лог 22.12, 01:26). На время записи в localStorage `heavy` лежит
 // пометка; осталась после запуска — телефон закрыл плеер во время неё: до новой версии её больше не делаем (запуск чуть дольше, зато без сбоя).
@@ -277,7 +288,7 @@ async function heavyRun(what, f) {
   const o2 = heavyOf(), bad = { ...o2.bad }; delete bad[what];
   heavySet(Object.keys(bad).length ? { v, bad } : {});
 }
-function heavyLater(ms = 8000) {
+function heavyLater(ms = 5000) {
   if (heavyBusy || typeof CompressionStream === 'undefined' || (!fastQ.length && !bstash)) return;
   clearTimeout(heavyT);
   const due = Date.now() + ms;
@@ -285,7 +296,7 @@ function heavyLater(ms = 8000) {
     heavyT = null;
     lateWake(due);
     const now = Date.now();
-    if (!C.full || building || stubKeys.size || document.hidden || busy.loading || now - touchedAt < 8000 || now - shownAt < 20000) { heavyLater(4000); return; }
+    if (!C.full || building || stubKeys.size || document.hidden || busy.loading || now - touchedAt < 5000 || now - shownAt < 20000) { heavyLater(4000); return; }
     heavyBusy = true;
     try {
       if (bstash && bstash.tracks !== C.tracks) bstash = null;
@@ -335,14 +346,18 @@ async function parseFast(x, src) {
     if (!P.has(id) || (stubKeys.size && stubKeys.delete('p' + src + id))) { P.set(id, { id, cap: PC[j], tp: 0 }); nP++; }
   }
   const AIs = new Array(ARTS.length);
+  // что уже было до этого файла (снимок, новые посты) — маленьким списком: искать каждый из 680 тыс. в растущей
+  // таблице вдвое дольше. Внутри файла номера идут по порядку, без повторов — на случай повтора проверяем соседний
+  const pre = A.size < 20000 ? new Set(A.keys()) : A; let lastId = -1;
   for (let i = 0, k = 0; i < I.length; i++) {
     const id = I[i];
     let tn;
     if (k < TI.length && TI[k] === i) tn = TN[k++];
-    if (A.has(id)) {
+    if (pre.has(id) || (pre !== A && id <= lastId && A.has(id))) {
       if (stubKeys.size && stubKeys.delete(src + id)) fillStub(A.get(id), [id, ARTS[AI2[i]], TT[i], D[i], S[i], TH[i], DT[i], tn === undefined ? 0 : tn]);
       continue;
     }
+    if (id > lastId) lastId = id;
     const ai = AIs[AI2[i]] || (AIs[AI2[i]] = artInfo(ARTS[AI2[i]]));
     A.set(id, { id, a: ai.a, t: TT[i], d: D[i], s: S[i], tp: 0, th: !!TH[i], dt: DT[i],
       key: src + id, src, tn, _ft: undefined, ai, an: ai.an, arn: ai.arn, ars: ai.ars, pa: ai.ars[0], al: null, tps: null });
@@ -359,7 +374,7 @@ async function parseFast(x, src) {
 // Теперь записи этих треков (не больше SNAP_MAX) и фото их альбомов лежат отдельно и кладутся в каталог
 // до чтения файлов канала. Файл канала потом записывает точные данные в те же объекты (их уже держит очередь),
 // а чего в нём не нашлось — убирается.
-const SNAP_MAX = 150;
+const SNAP_MAX = 400;
 const stubKeys = new Set(); // 'c123' — трек из снимка, 'pc120' — фото из снимка; ещё не подтверждены файлом канала
 let snapKeys = null, snapSig = '';
 export function setSnapKeys(fn) { snapKeys = fn; }
@@ -885,6 +900,7 @@ async function rebuildOnce(background) {
   for (const src of SRCS) {
     // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
     const gone = goneIds(src);
+    byKey.hide(src, gone);
     const photos = [...raw[src].photo.values()].filter((p) => !gone.has(p.id)).sort((a, b) => a.id - b.id);
     await pause();
     // огромные файлы каналов (WAV/hi-res по 0,5–1 ГБ) iPhone не удержит в памяти — их не показываем
@@ -1299,18 +1315,19 @@ async function bcSave() {
   arList.forEach((a, i) => { if (first.get(a.an) !== a.name) names.push([i, a.name]); });
   if (first.size !== arList.length) bad++;
   // все ключи каталога (по порядку) и куда ведут те, что не к самим себе
-  const K = new Int32Array(SRCS.reduce((x, src) => x + C.byKey.m[src].size, 0)), OV = [];
+  const K0 = new Int32Array(SRCS.reduce((x, src) => x + raw[src].audio.size, 0)), OV = [];
   let nK = 0;
   for (const src of SRCS) {
     // forEach, а не for…of: тот создаёт пару на каждый из ~700 тыс. ключей (+90 МБ мусора, замер в WebKit)
-    C.byKey.m[src].forEach((v, id) => {
-      if (nK < K.length) K[nK] = SI[src] * 268435456 + id;
+    C.byKey.each(src, (v, id) => {
+      if (nK < K0.length) K0[nK] = SI[src] * 268435456 + id;
       if (v.src !== src || v.id !== id) OV.push(nK, codeOf(v));
       nK++;
     });
     await pause();
   }
-  if (nK !== K.length) return; // каталог менялся по ходу
+  if (nK > K0.length) return; // каталог менялся по ходу
+  const K = K0.subarray(0, nK);
   if (bad) { log('готовая сборка: не сходится (' + bad + ') — не записываю'); bstash = null; return; }
   const parts = [delta(T), delta(AL), delta(S.AC.slice()), ALN, delta(ALT), delta(K), Int32Array.from(OV)];
   const lens = parts.map((x) => x.length);
@@ -1353,14 +1370,20 @@ async function bcLoad(pgSig) {
   for (let i = 0; i < n; i++) { const t = byCode(T[i]); if (!t) return miss('нет трека'); tracks[i] = t; }
   mark('треки');
   const byKey = new KeyMap();
+  for (const s of SRCS) byKey.hide(s, gone[s]);
+  // ключи, которые ведут не к своей записи, и вся группа; остальные — сама запись (см. KeyMap)
+  const GI = SI.g, anyGone = SRCS.map((s) => gone[s].size > 0);
   for (let i = 0, b = 0; i < K.length; i++) {
-    const r = byCode(K[i]);
+    const c = K[i], s = Math.floor(c / 268435456);
+    if (anyGone[s] && gone[SRCS[s]].has(c % 268435456)) return miss('удалённый пост');
+    const ov = b < OV.length && OV[b] === i;
+    if (!ov && s !== GI) continue;
+    const r = byCode(c);
     if (!r) return miss('нет трека');
-    if (gone[r.src].size && gone[r.src].has(r.id)) return miss('удалённый пост');
     let v = r;
-    if (b < OV.length && OV[b] === i) { v = byCode(OV[b + 1]); b += 2; if (!v) return miss('нет трека'); }
+    if (ov) { v = byCode(OV[b + 1]); b += 2; if (!v) return miss('нет трека'); }
     byKey.setT(r, v);
-    if ((i & 16383) === 0) await pause();
+    if ((b & 4095) === 0) await pause();
   }
   mark('ключи');
   const own = [];
@@ -1437,7 +1460,7 @@ async function bcLoad(pgSig) {
 export function catalogDump() {
   const L = [], K = (t) => (t ? t.key : '-');
   for (const t of C.tracks) L.push('T' + t.key + '|' + t.ars.join(',') + '|' + t.arn.join(',') + '|' + t.pa + '|' + (t.al ? t.al.key : '') + '|' + (t.tps ? [...t.tps].join(',') : '') + '|' + (t.pk || ''));
-  for (const [k, v] of C.byKey) L.push('B' + k + '>' + K(v));
+  for (const s of SRCS) { const B = []; C.byKey.each(s, (v, id) => B.push([id, v])); B.sort((a, b) => a[0] - b[0]); for (const [id, v] of B) L.push('B' + s + id + '>' + K(v)); }
   for (const al of C.albums.values()) L.push('A' + al.key + '|' + al.ark + '|' + al.tracks.map((t) => K(t) + (t.pk ? '*' + t.ars.join(',') + '/' + (t.al ? t.al.key : '') + '/' + (t.tps ? [...t.tps].join(',') : '') : '')).join(',') + '|' + ALB_F.map((f) => JSON.stringify(al[f])).join('|'));
   for (const [a, b] of C.albums.alias) L.push('a' + a + '>' + b);
   for (const ar of C.artists.values()) L.push('R' + ar.an + '|' + ar.name + '|' + ar.mine + '|' + ar.solo + '|' + ar.main + '|' + ar.tracks.map(K).join(',') + '|' + ar.albums.map((a) => a.key).join(','));

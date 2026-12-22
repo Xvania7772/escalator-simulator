@@ -2,8 +2,8 @@ import { bootFrom, refreshLater, offlineShell, updateOnReturn } from './boot.js'
 import { $, tg, log, sleep, store, UID, fsOn, ukey, APP, isIOS, isStandalone } from './util.js';
 import * as real from './tg.js';
 import * as mock from './mock.js';
-import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, trackByKey, C } from './catalog.js';
-import { setPlayerBackend, restore, warmRestored, recent, audio, checkHandoff } from './player.js';
+import { setBackend, loadLocal, sync, setStage, setOwner, ownerNow, covCheck, setSnapKeys, saveSnap, trackByKey, likedTracks, C } from './catalog.js';
+import { setPlayerBackend, restore, warmRestored, recent, audio, checkHandoff, prepWave, waveNextKey, catalogReady } from './player.js';
 import { startRemoteLog } from './rlog.js';
 import { levelAfter } from './level.js';
 import { loadLib } from './cloud.js';
@@ -107,6 +107,7 @@ window.alert = (m) => log('alert: ' + m);
     const keys = [];
     const ps = store.json(ukey('pstate'), null);
     if (ps && ps.q) keys.push(...ps.q);
+    const wn = waveNextKey(); if (wn) keys.push(wn);
     for (const t of recent(15)) keys.push(t.key);
     const albumOf = (k) => { const al = k && C.albums.get(k); if (al && al.tracks[0]) keys.push(al.tracks[0].key); };
     for (const n of ['home', 'genres']) {
@@ -114,6 +115,7 @@ window.alert = (m) => log('alert: ' + m);
       if (p && p.list) for (const x of p.list) { const a = x.an && C.artists.get(x.an); if (a && a.tracks[0]) keys.push(a.tracks[0].key); albumOf(x.cov); }
     }
     for (const an of myTopArtists(15)) { const a = C.artists.get(an.an || an); if (a && a.tracks[0]) keys.push(a.tracks[0].key); if (a && a.albums[0]) albumOf(a.albums[0].key); }
+    for (const t of likedTracks()) keys.push(t.key); // «Любимое» — сразу целиком (сколько влезет)
     return keys;
   });
   const lib0 = loadLib(), off0 = loadOffline();
@@ -133,6 +135,7 @@ window.alert = (m) => log('alert: ' + m);
   })();
   conn.catch(() => {}); // ошибку разбираем ниже, после загрузки каталога
   await local;
+  catalogReady();
   startTasteSync();
   // открыли по ссылке «поделиться» (трек, альбом, артист)
   // Параметр берём из данных Telegram, а если их нет — из адреса (tgWebAppStartParam) или ?share=.
@@ -172,6 +175,7 @@ window.alert = (m) => log('alert: ' + m);
     return;
   }
   startRemoteLog(backend, () => !audio.paused);
+  setTimeout(() => { const f = () => { try { if (prepWave()) saveSnap(); } catch (e) { log('волна наготове: ' + e.message); } }; f(); setInterval(f, 15000); }, 12000);
   setTimeout(() => resumeDownloads(trackByKey), 12000);
   setTimeout(() => startLibSync(backend, () => checkHandoff(true)).catch((e) => log('сверка лайков: ' + e.message)), APP ? 500 : 6000);
   if (tg && impl.appLinkWipe) setTimeout(() => impl.appLinkWipe().catch(() => {}), 60000);

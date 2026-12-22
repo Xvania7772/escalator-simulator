@@ -268,7 +268,7 @@ export function waveSet(n) {
       if (!t) break;
       P.queue.push({ t, manual: false });
       if (have.has(t.key) || isGone(t.key) || off.isPinned(t.key)) continue;
-      have.add(t.key); out.push(t);
+      have.add(t.key); out.push(t); out.part = pickedPart;
     }
   } finally { P.queue = save.q; P.qi = save.qi; P.ctx = save.ctx; pickedPart = undefined; }
   return out;
@@ -306,28 +306,77 @@ function autoContinue() {
   ensureAhead();
 }
 
+// ---------- волна наготове ----------
+// Первый трек следующей «Моей волны» выбран и скачан заранее: ▶ играет сразу после открытия плеера — не ждёт ни
+// каталога, ни связи с Telegram, ни загрузки файла. Хранится localStorage `wnext` {k: ключ, p: часть волны, m: режим},
+// сам файл — в обычном кеше музыки (в его лимите). Сыграл — выбирается следующий
+const WN = 'wnext';
+function waveNext() {
+  const o = store.json(ukey(WN), null);
+  if (!o || !o.k || o.m !== waveMode() || isGone(o.k) || hist.slice(-60).includes(o.k)) return null;
+  const t = trackByKey(o.k);
+  return t && !isBanned(t) ? { t, part: o.p } : null;
+}
+export const waveNextKey = () => (store.json(ukey(WN), null) || {}).k;
+let wnKey = ''; // готовится или готов в этом запуске — cleanup его не трогает
+// true — выбран новый трек (снимок для быстрого старта надо пересохранить). Качается экономно и только когда
+// запас текущей музыки уже скачан
+export function prepWave() {
+  if (!C.full || document.hidden || P.loading || busy.loading || noNet() || off.job.active || off.limitMB() <= 0 || store.get('prefetch') === '0') return false;
+  if (P.ctx && P.ctx.type === 'wave' && !audio.paused && P.queue.length - P.qi < 2) return false;
+  if (!audio.paused) for (let j = 0; j <= ahead(); j++) { const x = P.queue[P.qi + j], e = x && cache.get(x.t.key); if (x && !(e && e.done)) return false; }
+  let w = waveNext(), fresh = false;
+  if (!w) {
+    const l = waveSet(1);
+    if (!l.length) return false;
+    w = { t: l[0], part: l.part }; fresh = true;
+    store.setJson(ukey(WN), { k: w.t.key, p: w.part, m: waveMode() });
+  }
+  if (wnKey !== w.t.key && !(off.isCached(w.t.key) && (off.isLevelled(w.t.key) || !levelOn()))) {
+    wnKey = w.t.key;
+    const ent = entry(w.t, false);
+    if (!ent.done) ent.patient = true;
+    ent.p.then(() => log('волна наготове: «' + w.t.t + '»'), () => { if (wnKey === w.t.key) wnKey = ''; });
+  }
+  return fresh;
+}
+// каталог дочитан: то, что включили раньше него (выбор был из группы и снимка), — пересобрать по полному
+let earlyCtx = null;
+export function catalogReady() {
+  const c = earlyCtx; earlyCtx = null;
+  if (!c || P.ctx !== c) return;
+  if (MIX_TYPES.includes(c.type)) { refreshMix(); warmWave(refreshMix).catch(() => {}); return; }
+  if (c.type === 'search' || c.type === 'list') return;
+  const r = resolveCtx(c);
+  if (r.list.length > c.list.length) { c.list = r.list; c._k = undefined; if (P.shuffle) repickAhead(); }
+}
+
 // Начать играть контекст. start — трек, с которого начать (или null)
 const MIX_TYPES = ['wave', 'amix', 'gmix', 'radio'];
 export function playContext(desc, start, opts = {}) {
   const r = resolveCtx(desc);
-  const list = r.list;
-  if (!list.length) return;
+  const wn = desc.type === 'wave' && !start ? waveNext() : null;
+  const rdy = wn && readyNow(wn.t) ? wn : null;
+  const list = r.list.length || !rdy ? r.list : [rdy.t];
+  if (!list.length) { if (!C.full) notice('Каталог ещё открывается — пара секунд'); return; }
   if (noNet()) {
     if (start && !readyNow(start)) { notice('Нет сети — этот трек не скачан'); return; }
-    if (!start && !list.some(readyNow)) { notice(anyReady() ? 'Нет сети, а отсюда ничего не скачано. Скачанное — в Медиатеке' : 'Нет сети, а скачанной музыки ещё нет'); return; }
+    if (!start && !rdy && !list.some(readyNow)) { notice(anyReady() ? 'Нет сети, а отсюда ничего не скачано. Скачанное — в Медиатеке' : 'Нет сети, а скачанной музыки ещё нет'); return; }
   }
   if (MIX_TYPES.includes(desc.type) && opts.shuffle == null) opts.shuffle = true; // миксы всегда перемешаны
   if (opts.shuffle != null) { P.shuffle = opts.shuffle; store.set(ukey('shuffle'), P.shuffle ? '1' : '0'); }
   P.ctx = { ...desc, list, parts: r.parts, hits: r.hits };
+  if (!C.full) earlyCtx = P.ctx;
   if (MIX_TYPES.includes(desc.type)) warmWave(refreshMix).catch(() => {});
   if (P.shuffle) {
     P.queue = P.queue.slice(Math.max(0, P.qi - 30), P.qi + 1); // хвост истории для «назад»
     P.qi = P.queue.length - 1;
     pickedPart = undefined;
     const inMem = onlyReady();
-    const first = start || (r.first && (!inMem || readyNow(r.first)) && r.first) || (r.parts ? pickParts(r.parts) : pick(list));
+    if (rdy) { log('волна: первый трек был наготове'); store.del(ukey(WN)); }
+    const first = start || (rdy && rdy.t) || (r.first && (!inMem || readyNow(r.first)) && r.first) || (r.parts ? pickParts(r.parts) : pick(list));
     if (!first) { P.qi = P.queue.length - 1; notice('Здесь нечего играть'); return; }
-    P.queue.push({ t: first, manual: false, part: start ? undefined : partOf() });
+    P.queue.push({ t: first, manual: false, part: start ? undefined : rdy ? rdy.part : partOf() });
     if (desc.type === 'wave' && r.parts) log('волна: ' + partsInfo(r.parts));
     P.qi = P.queue.length - 1;
     ensureAhead();
@@ -577,6 +626,7 @@ function cleanup() {
   const cur = current();
   if (cur) keep.add(cur.key);
   if (pend) keep.add(pend.t.key);
+  if (wnKey && wnKey === waveNextKey()) keep.add(wnKey);
   for (let j = 1; j <= Math.max(1, ahead()); j++) { const x = P.queue[P.qi + j]; if (x) keep.add(x.t.key); }
   for (const [k, v] of cache) {
     if (!keep.has(k)) {

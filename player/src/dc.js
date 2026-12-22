@@ -93,7 +93,7 @@ export function attachDc(client, log) {
       drop(dc);
       dropSenders(client, dc, 'ключ дата-центра обновляется');
     },
-    hasKey: (dc) => dc === main() || ready.has(dc),
+    hasKey: (dc) => dc === main() || ready.has(dc) || !!saved()[dc], // при запуске ключи ещё готовятся (loading), но уже есть
   };
 }
 
