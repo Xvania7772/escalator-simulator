@@ -14,6 +14,15 @@ func _enter_tree()->void:
 	if args.has("slot"): slot=args.slot
 	process_mode=Node.PROCESS_MODE_ALWAYS; load_cfg(); for k in ACT: if not binds.has(k): binds[k]=[ACT[k][1],ACT[k][2]]
 	apply_binds()
+func _init()->void: ## в сборке модели и текстуры лежат рядом с игрой в отдельных файлах
+	if OS.has_feature("editor") and not OS.has_feature("template"):
+		if FileAccess.file_exists("res://models/hero.json"): return
+	var d:=OS.get_executable_path().get_base_dir(); var no:=[]
+	for a in OS.get_cmdline_user_args(): if a.begins_with("--packs="): d=a.trim_prefix("--packs=")
+	for i in range(1,4):
+		var f:="dannye%d.pck"%i
+		if not ProjectSettings.load_resource_pack(d.path_join(f)): no.append(f)
+	if no.size(): OS.alert("Рядом с игрой нет файлов: %s.\nРаспакуй все три архива в одну и ту же папку."%", ".join(no),"Безмолвный колокол"); OS.kill(OS.get_process_id())
 func _ready()->void:
 	if args.has("prof"): add_child((load("res://dev/prof.gd") as GDScript).new())
 	if args.has("bot") and ResourceLoader.exists("res://dev/bot.gd"): add_child((load("res://dev/bot.gd") as GDScript).new())
