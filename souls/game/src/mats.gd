@@ -98,7 +98,7 @@ const EN:={
 	"torii_red":["prop_see","weathered_peeling_timber",Color(.66,.070,.040),{"scale":1.0,"keep":.05,"gain":1.9,"vary":.22,"worn":Color(.135,.105,.09),"worn_amt":.60,"edge":Color(.20,.14,.11),"edge_amt":.55,"moss":.10,"rough":.95,"nstr":1.2,"dirt":.7}],
 	"torii_black":["prop_see","weathered_planks",Color(.075,.072,.078),{"scale":1.0,"keep":.2,"rough":.8,"moss":.25,"edge":Color(.18,.16,.15),"edge_amt":.5}],
 	"plaque":["prop","weathered_planks",Color(.13,.085,.05),{"scale":2.0}],
-	"wood_dark":["prop_see","weathered_planks",Color(.145,.115,.095),{"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
+	"wood_dark":["prop_see","weathered_planks",Color(.235,.190,.155),{"scale":1.0,"keep":.4,"edge":Color(.24,.20,.17),"edge_amt":.5,"dirt":.6,"moss":.08}],
 	"wood_old":["prop","weathered_planks",Color(.30,.255,.215),{"scale":1.0,"keep":.35,"edge":Color(.36,.33,.29),"edge_amt":.35,"dirt":.7,"moss":.10,"vary":.3}],
 	"wood_floor":["prop","japanese_wooden_wall",Color(.23,.17,.125),{"scale":.7,"keep":.5,"vary":.25,"dirt":.6,"rough":.85}],
 	"wood_wet":["prop","weathered_planks",Color(.17,.145,.125),{"scale":1.0,"keep":.35,"edge":Color(.26,.24,.22),"edge_amt":.4,"dirt":.6,"moss":.22,"vary":.35,"damp":1.2,"rough":.8}],

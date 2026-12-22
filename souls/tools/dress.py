@@ -70,9 +70,11 @@ for sx in(-1,1):
     lantern(8+sx*4.6,181.6,0,1,'lantern0',1.3); lantern(8+sx*11.4,171,PI/2,1,'lantern1',1.); lantern(8+sx*8.6,162.3,0,1,'lantern0')
     put('banner',8+sx*6.3,182.6,0,z=35); put('banner',8+sx*11.8,177.5,0 if sx>0 else PI,z=35)
 put('gate',8,185.2,0,z=35.0); obj('door2',8,185.2,0,z=35.0,id='gate2',kind='gate'); redden(8,171,17,.55)
+ROOF=[[-6,437.5,0,9.2,6.7,67.6],[0,515,0,6.6,6.3,84.9+6.5],[8,185.2,0,3.2,2.0,38.6]] # под крышей ни дождя, ни снега
 # ===== Зона 3: деревня
 def house(n,x,y,yaw,z):
-    put(n,x,y,yaw,z=z); SHADE.append((x,y,4.2))
+    put(n,x,y,yaw,z=z); SHADE.append((x,y,4.2)); ROOF.append([x,y,yaw,{'house1':4.7}.get(n,3.8 if n!='house2' else 3.0),3.0,z+3.1])
+    if n!='smithy': lamp(x,y,z+2.0,1.0,6.5,'lamp',1,.25)
     if n!='smithy': L={'house0':6.4,'house1':8.,'house2':4.8}[n]; COL.append(['b',x+.5*math.sin(yaw),y-.5*math.cos(yaw),z+.225,L,5.9,.25,yaw])
 house('house0',14.5,240,PI/2*0-.12,29.42); house('house1',-1,259.5,.10,29.40); house('house2',28.3,258.5,PI/2+.06,29.45); house('smithy',-25,238.5,PI/2+.0,29.90); house('house2',-21.5,262,-PI/2*0+.2,29.4); house('house0',26,237,PI/2+.15,29.38); house('house1',14,286.8,.05,29.42)
 for q in((10,268.5),): pass
@@ -188,4 +190,11 @@ for x,y in P:
 for q in((6,-6.2,1.1),(-9,60.5,.9),(30,68.5,1.),(-26,96,1.),(16,176.5,1.2),(-14,293,1.)): put('m:root_cluster_01_0' if 0 else 'm:tree_stump_01_0',q[0],q[1],rng.random()*6,q[2],dz=-.05); 
 r_=np.random.default_rng(55); n=60000; X=np.concatenate([r_.uniform(-32,72,n),r_.uniform(-32,32,n)]); Y=np.concatenate([r_.uniform(70,196,n),r_.uniform(335,524,n)]); K=map_coordinates(RED,[(Y-Y0)/S,(X-X0)/S],order=1); D_=df(X,Y); m=(r_.random(2*n)<K*.85)&(D_<3.5) # отдельные листья клёна
 for x,y in np.c_[X,Y][m]: put('leaf',x,y,r_.random()*TAU,r_.uniform(.8,1.45),dz=.05+(.03 if df(x,y)<0 else .02),tx=r_.normal()*.30,ty=r_.normal()*.30,col=False)
+r8=np.random.default_rng(88) # трава и камешки на островках, чтобы не были голыми холмиками
+for x,y in scat(60000,lambda x,y:(df(x,y)<-.7)&vil(x,y)&(ht(x,y)>29.72),.55,8):
+    g=float(fbm(x*.31,y*.31,51)); u=r8.random()
+    if not free(x,y,.35) or math.hypot(x-0,y-308.5)<14.5: continue
+    if g>.50 and u<.75: put('grass%d'%r8.integers(3),x,y,r8.random()*6,r8.uniform(.55,1.05),col=False)
+    elif g>.44 and u<.35: put('susuki',x,y,r8.random()*6,r8.uniform(.5,.8),col=False)
+    elif u<.10: put('peb%d'%r8.integers(3),x,y,r8.random()*6,r8.uniform(.5,1.3),dz=-.01,col=False)
 exec(open(T+'/things.py').read())

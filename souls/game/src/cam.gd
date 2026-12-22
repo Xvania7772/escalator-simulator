@@ -10,10 +10,10 @@ func tick(dt:float)->void:
 	if who==null or cine: mouse=Vector2.ZERO; _shake(dt); return
 	var m=mouse*.0024*G.cfg.sens; mouse=Vector2.ZERO; var st:=Vector2(Input.get_action_strength("lright")-Input.get_action_strength("lleft"),Input.get_action_strength("ldown")-Input.get_action_strength("lup")); m+=st*st.length()*3.0*dt*G.cfg.pads
 	if G.cfg.inv: m.y=-m.y
-	var goal:=who.global_position+Vector3(0,1.42,0); var t:Fighter=who.lock; lockw=move_toward(lockw,1.0 if t else 0.0,dt*4.0); want=3.7
+	var goal:=who.global_position+Vector3(0,1.42,0); var t:Fighter=who.lock; lockw=move_toward(lockw,1.0 if t else 0.0,dt*4.0); want=3.7; side=lerpf(.38,.92,lockw)
 	if t and is_instance_valid(t):
 		var a:=who.global_position; var b:=t.global_position+Vector3(0,t.tall*.55,0); var d:=b-a; d.y=0; var L:=d.length(); var ty:=atan2(-d.x,-d.z); yaw=lerp_angle(yaw,ty,1-exp(-dt*(5.0 if L>1.6 else 1.6)))
-		var tp:=clampf(atan2(b.y-goal.y,maxf(L,1.0)+2.6)*.75-.16,-.55,.42); pitch=lerpf(pitch,tp,1-exp(-dt*5.0)); want=clampf(3.7+(t.tall-1.8)*1.1+L*.10,3.7,6.2)
+		var tp:=clampf(atan2(b.y-goal.y,maxf(L,1.0)+2.6)*.75-.22,-.60,.42); pitch=lerpf(pitch,tp,1-exp(-dt*5.0)); want=clampf(3.7+(t.tall-1.8)*1.1+L*.10,3.7,6.2)
 	else: yaw-=m.x; pitch=clampf(pitch-m.y,-1.15,.85)
 	if first: piv=goal; first=false
 	piv.x=lerpf(piv.x,goal.x,1-exp(-dt*16)); piv.z=lerpf(piv.z,goal.z,1-exp(-dt*16)); piv.y=lerpf(piv.y,goal.y,1-exp(-dt*9))

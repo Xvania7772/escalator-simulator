@@ -161,7 +161,7 @@ for x,y,r in SHADE:
 cv=np.clip((gf(H,4)-H)*.22,0,.7); G=np.clip(1-ao*.72-cv,0,1); wetp=ss(.52,.68,fbm(GX*.24,GY*.24,11)); red=np.clip(RED,0,1)
 im=np.stack([R,G,red,wetp],-1); Image.fromarray((np.clip(im,0,1)*255).astype('u1')).save(D+'splat.dat','PNG')
 A=np.array(INS,'<f4'); A.tofile(D+'inst.bin'); 
-json.dump(dict(x0=X0,y0=Y0,nx=NX,ny=NY,s=S,water=WATER,kinds=KN,n=len(INS),col=[[c[0]]+[round(float(v),3) for v in c[1:]] for c in COL],lamps=[dict(l,p=[round(float(v),3) for v in l['p']]) for l in LAMP],obj=OBJ,paths={k:[[round(float(v),2) for v in q] for q in p['c'][::8]] for k,p in PATHS.items()}),open(D+'world.json','w'),ensure_ascii=False)
+json.dump(dict(roof=[[round(float(v),3) for v in r] for r in ROOF],x0=X0,y0=Y0,nx=NX,ny=NY,s=S,water=WATER,kinds=KN,n=len(INS),col=[[c[0]]+[round(float(v),3) for v in c[1:]] for c in COL],lamps=[dict(l,p=[round(float(v),3) for v in l['p']]) for l in LAMP],obj=OBJ,paths={k:[[round(float(v),2) for v in q] for q in p['c'][::8]] for k,p in PATHS.items()}),open(D+'world.json','w'),ensure_ascii=False)
 cnt=np.bincount(A[:,0].astype(int)); print(len(INS),'предметов;',' '.join('%s:%d'%(KN[i],c) for i,c in enumerate(cnt)),'| тел',len(COL),'ламп',len(LAMP)); 
 if '--map' in sys.argv:
     gyy,gxx=np.gradient(H,S); sh=np.clip(.5+.5*(-gxx*.6+gyy*.6)/np.sqrt(1+gxx**2+gyy**2),0,1); m=np.stack([sh*200+R*55,sh*200-red*90,sh*200-(d<0)*60+wetp*20],-1); m[(H<WATER)&VB]=m[(H<WATER)&VB]*.5+np.array([10,40,70]); m=np.clip(m,0,255).astype('u1'); 

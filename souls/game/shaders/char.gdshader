@@ -18,11 +18,11 @@ void fragment(){ vec2 uv=UV*scale; vec3 a=texture(alb,uv).rgb; vec3 r=texture(ar
 	float e=clamp(edge_amt*smoothstep(.16,.55,COLOR.g+.25*(n2-.5))+sc,0.0,1.0); a=mix(a,edge*(.6+.7*n2),e);
 	float wet=wetness*(.5+.5*smoothstep(.3,.7,n)); a*=mix(1.0,.55,wet*(1.0-metal));
 	float bl=blood*smoothstep(.66-.35*blood,.74-.35*blood,fbm(UV*5.0+3.7+COLOR.a)); a=mix(a,vec3(.10,.004,.003),bl);
-	float sn=snow*smoothstep(.35,.85,wn.y+.25*(n-.5))*smoothstep(.3,.8,ao); a=mix(a,vec3(.78,.82,.9),sn);
+	float sn=snowat((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).y,.5)*smoothstep(.35,.85,wn.y+.25*(n-.5))*smoothstep(.3,.8,ao); a=mix(a,vec3(.78,.82,.9),sn);
 	a*=mix(.35,1.0,ao);
 	float ds=dissolve>0.0?vn(op.xy*22.0)*.6+vn(op.zy*9.0)*.4:1.0; if(ds<dissolve*1.08) discard; float eg=dissolve>0.0?smoothstep(dissolve*1.08+.09,dissolve*1.08,ds):0.0;
 	ALBEDO=a; NORMAL_MAP=texture(nrm,uv).rgb; NORMAL_MAP_DEPTH=nstr*(1.0-.6*sn); METALLIC=mix(metal,mix(metal,1.0,step(.01,edge_amt)),e)*(1.0-d*.7)*(1.0-sn);
-	ROUGHNESS=clamp(mix(mix(mix(r.g*rough,.42,e*.7),.92,d*.7),.22,wet*.75)*(1.0-.35*bl),.05,1.0); SPECULAR=mix(spec,.4,wet); AO=ao; AO_LIGHT_AFFECT=.45; BACKLIGHT=tint*back*ao;
+	ROUGHNESS=clamp(mix(mix(mix(r.g*rough,.42,e*.7),.92,d*.7),mix(.56,.26,metal),wet*.75)*(1.0-.35*bl),.05,1.0); SPECULAR=mix(spec,.16,wet); AO=ao; AO_LIGHT_AFFECT=.45; BACKLIGHT=tint*back*ao;
 	if(sheen>0.0){ RIM=sheen; RIM_TINT=.6; }
 	EMISSION=vec3(1.0,.34,.07)*eg*7.0+flash.rgb*flash.a*(.25+pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),2.0)); 
 	if(ghost>0.0){ float ig=fract(52.9829189*fract(dot(FRAGCOORD.xy,vec2(.06711056,.00583715)))); if(ig<ghost*(.18+.82*smoothstep(.55,.0,op.y))) discard; ALBEDO=mix(ALBEDO,vec3(dot(ALBEDO,vec3(.33)))*vec3(.75,.9,1.15),ghost*.45); EMISSION+=ghost*(vec3(.10,.17,.30)*.35+vec3(.35,.55,.95)*1.3*pow(max(1.0-abs(dot(NORMAL,VIEW)),0.001),2.5)); } }
