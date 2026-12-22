@@ -109,7 +109,7 @@ func ray(a:Vector3,b:Vector3)->bool: var q:=PhysicsRayQueryParameters3D.create(a
 func gates()->void:
 	for id in g.gates:
 		var a:Dictionary=B.find_act("open",id); if a.is_empty(): chk("есть рычаг "+id,false); continue
-		G.setf("dead_guard"); g.set_gate(id,false); await B.phys(3); var acts:=g.acts.filter(func(q): return q.get("id","")==id); var sides:=0; for q in acts: if q.t=="open": sides+=1
+		G.setf("dead_guard"); g.set_gate(id,false); await B.phys(3); var acts=g.acts.filter(func(q): return q.get("id","")==id); var sides:=0; for q in acts: if q.t=="open": sides+=1
 		var far:Dictionary; for q in acts: if q.t=="locked": far=q
 		if not far.is_empty(): g.place_hero(far.p,0); h.global_position.y=far.p.y+.1; await B.secs(.3); g.near_act(); chk(id+": снаружи не открыть",g.near_.get("t","")!="open",str(g.near_.get("t","")))
 		g.place_hero(a.p,0); h.global_position.y=a.p.y+.1; await B.secs(.4); chk(id+": изнутри есть действие",g.near_.get("t","")=="open",str(g.near_.get("t",""))); await B.tap("use"); await B.secs(3.5); chk(id+": открылось и записано",g.gates[id].open and G.flag(id))
@@ -154,7 +154,7 @@ func lockon()->void:
 		if h.lock==L: B.hold(s,1); await B.phys(4); B.hold(s,0); await B.secs(.5)
 	chk("переключение цели",h.lock!=null and h.lock!=L); var bs:Boss=g.bosses.guard; bs.active=true; bs.set_physics_process(false); G.setf("seen_guard"); g.place_hero(bs.global_position+Vector3(0,0,6),PI); h.lock=bs; var lost:=0
 	for i in 16:
-		var w:=bs.global_position+Vector3(sin(i*.4),0,cos(i*.4))*6.0; h.global_position=Vector3(w.x,g.w.h(w.x,w.z)+.05,w.z); h.lock=bs; await B.phys(40); var q:=g.cam.c.unproject_position(bs.chest()); var V:=Vector2(g.get_viewport().get_visible_rect().size); if g.cam.c.is_position_behind(bs.chest()) or q.x<0 or q.y<0 or q.x>V.x or q.y>V.y: lost+=1
+		var w:=bs.global_position+Vector3(sin(i*.4),0,cos(i*.4))*6.0; h.global_position=Vector3(w.x,g.w.h(w.x,w.z)+.05,w.z); h.lock=bs; await B.phys(40); var q=g.cam.c.unproject_position(bs.chest()); var V:=Vector2(g.get_viewport().get_visible_rect().size); if g.cam.c.is_position_behind(bs.chest()) or q.x<0 or q.y<0 or q.x>V.x or q.y>V.y: lost+=1
 	chk("босс всегда в кадре при захвате",lost==0,str(lost)); h.lock=null
 func weapons()->void:
 	G.s.weapons=["katana","naginata","twin"]

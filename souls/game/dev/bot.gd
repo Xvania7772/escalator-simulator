@@ -197,7 +197,7 @@ func go(p:Vector3,r:=1.2,tmax:=150.0,act:={})->bool:
 		if stucks>4: break
 	halt(); print("НЕ ДОШЁЛ ",p," стою ",h.global_position); fails.append("не дошёл %s"%p); return false
 func bossfight()->void:
-	var b:=g.boss; var e:=0.0; style="dodge"; halt(); print("  бой: ",b.id," ур.",G.level()," клинок +",G.s.up[G.s.weapon]," глотков ",G.s.gourds); var hp0:float=h.stat.took
+	var b=g.boss; var e:=0.0; style="dodge"; halt(); print("  бой: ",b.id," ур.",G.level()," клинок +",G.s.up[G.s.weapon]," глотков ",G.s.gourds); var hp0:float=h.stat.took
 	while g.boss==b and not h.dead and not b.dead and e<420:
 		if h.can_ctl() and b.started:
 			var f:=foe_near(40)
@@ -276,6 +276,7 @@ func route()->void:
 				"item": G.s.taken.append(q[1]); if "seed" in q[1]: G.s.flags["seeds"]=int(G.s.flags.get("seeds",0))+1; G.s.items["seed"]=int(G.s.items.get("seed",0))+1
 				"rest": G.setf("botr_"+q[2])
 				"smith": G.setf("bots_"+q[1])
+		if G.args.has("lvl"): var L:=int(G.args.lvl)/3; G.s.lvl={"hp":L,"st":L,"str":L}; G.s.up[G.s.weapon]=int(G.args.get("up","4")); G.setf("smith")
 		var at:=h.global_position; g.setup_state(); g.place_hero(at,PI); h.refresh(true); G.s.gourds=g.gourd_max()
 	elif G.args.has("cont"): await menu_pick("Продолжить")
 	else:
@@ -307,7 +308,7 @@ func route()->void:
 	get_tree().quit()
 func ending(k:String)->void:
 	while find_act(k).is_empty() or g.ui.sayi: await tick_()
-	var g0:=g; if not await act_at(find_act(k)): fails.append("концовка "+k); print("НЕ ВЫШЛО: концовка ",k); return
+	var g0=g; if not await act_at(find_act(k)): fails.append("концовка "+k); print("НЕ ВЫШЛО: концовка ",k); return
 	var e:=0.0
 	while is_instance_valid(g0) and g0.is_inside_tree() and e<200: await tick_(); e+=1.0/60
 	print("КОНЦОВКА ",k," записано=",G.s.ended," длилась ",roundi(e)," с"); while Game.me==g0 or Game.me==null: await get_tree().process_frame

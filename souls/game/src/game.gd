@@ -50,7 +50,10 @@ func thing(o:Dictionary)->void:
 		"winch": acts.append({"t":"open","p":p,"r":1.8,"id":"gateB","lab":"Опустить мост"})
 		"bell": bell=Node3D.new(); add_child(bell); bell.position=p; bell_model()
 var actors:=[] # кто играет в сцене концовки
-func npc(m:String,p:Vector3,y:float,clip:String)->Rig: var r:=Rig.new(); add_child(r); r.setup(m); r.position=p; r.rotation.y=y; r.idle=clip; r.st_idle=.3; r.visibility(60.0); return r
+func npc(m:String,p:Vector3,y:float,clip:String)->Rig:
+	var r:=Rig.new(); add_child(r); r.setup(m); r.position=p; r.rotation.y=y; r.idle=clip; r.st_idle=.3; r.visibility(60.0)
+	if m=="suzu": Cast.relaxed(r)
+	return r
 func prop(i:String)->Node3D:
 	var n:=Node3D.new(); var m:MeshInstance3D
 	match i:
@@ -343,6 +346,7 @@ func wait(s:float)->void:
 	var e:=0.0
 	while e<s and not (skip and cam.cine): await get_tree().process_frame; if not get_tree().paused: e+=get_process_delta_time()
 func shot(a:Vector3,b:Vector3,la:Vector3,lb:Vector3,d:float,f0:=48.0,f1:=48.0)->void:
+	if cam.global_position.distance_to(a)>35 and air: air.apply(-a.z,a,true) # монтажная склейка: воздух нового места сразу
 	cam.cine=true; var tw:=create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT); tw.tween_method(func(v:float): cam.global_transform=Transform3D(Basis(),a.lerp(b,v)).looking_at(la.lerp(lb,v),Vector3.UP); cam.c.fov=lerpf(f0,f1,v),0.0,1.0,d); await wait(d); tw.kill()
 func cine(on:bool)->void:
 	skip=false; cam.cine=on; hero.ctl=not on; hero.lock=null; ui.bars(on); ui.hud(not on)
@@ -377,15 +381,18 @@ func finish(k:String)->void:
 	if ended: return
 	ended=true; G.s.ended=k; hero.rig.set_param("blood",0.0); mode="cut"; cine(true); near_={}; ui.prompt(""); G.save(); var c:=Vector3(0,0,-515); c.y=w.h(0,-511)+1.0
 	if k=="bell":
-		await ui.fade(1.0,1.0); hero.global_position=ground(0,511.4,.05); hero.yaw=PI; air.overw=0; if G.flag("smith"): gendzo.visible=true; gendzo.position=ground(2.6,510.4,0); gendzo.rotation.y=PI-.5; gendzo.idle="Idle"
+		await ui.fade(1.0,1.0); hero.global_position=ground(0,511.4,.05); hero.yaw=PI; air.overw=0; if G.flag("smith"): gendzo.visible=true; gendzo.position=ground(2.7,508.4,.08); gendzo.rotation.y=PI-.35; gendzo.idle="Idle"; Cast.relaxed(gendzo)
 		ui.fade(0,1.0); hero.rig.play("2H_Melee_Attack_Slice",PackedVector2Array([Vector2(0,0),Vector2(1.6,.26),Vector2(1.8,.45),Vector2(3.6,.95)]),.2,{"hold":true}); shot(c+Vector3(5.5,.8,8.5),c+Vector3(4.6,1.2,7.2),c+Vector3(0,2.2,1),c+Vector3(0,3.4,0),4.0,44,46); await wait(1.7); Snd.ui("great_bell",4); bell_v=5.0; cam.shake(.8); Fx.ring(c+Vector3.UP,24,Color(1,.8,.5),3.0); Snd.music("end_bell",1.0,-5); await wait(3.0)
 		ui.line(Lore.BELL[0]); await shot(ground(0,500,8),ground(0,470,22),ground(0,515,8),ground(0,515,6),7.0,50,56); 
 		for q in ["e41","e33","e5"]: if foes.has(q): foes[q].renew(); foes[q].visible=true
-		var gd:=[]; for i in 6: var r:=npc(["foot","yari","foot","hollow","archer","foot"][i],ground(5.5+[-1.5,1.6,4,2.2,-3,6][i],62+[2,3.5,0,6,4,5][i],0),PI*.5+[.3,-.4,-.1,-.2,.5,-.3][i],"Idle"); r.idle_t=i*.7; gd.append(r); actors.append(r); r.tick(1.0); r.set_param("ghost",.6)
+		var gd:=[]; for i in 6: var r:=npc(["foot","yari","foot","hollow","archer","foot"][i],ground(5.5+[-1.5,1.6,4,2.2,-3,6][i],62+[2,3.5,0,6,4,5][i],0),PI*.5+[.3,-.4,-.1,-.2,.5,-.3][i],"Idle"); r.idle_t=i*.7; Cast.relaxed(r); gd.append(r); actors.append(r); r.tick(1.0); r.set_param("ghost",.6)
 		ui.line(Lore.BELL[1]); bow_all(gd); await shot(ground(-3,57,2.0),ground(-1,58.5,1.7),ground(8,65,1.0),ground(8,65,1.1),7.5,48,44)
-		var s:=npc("suzu",ground(.9,509.5,0),PI,"Idle"); actors.append(s); s.tick(1.0); hero.global_position=ground(0,509,.05); hero.yaw=PI; hero.rig.stop(.01); ui.line(Lore.BELL[2]); await shot(ground(-2.4,504.5,1.5),ground(-1.6,505.2,1.2),ground(.5,509.4,1.0),ground(.5,509.4,1.1),6.5,40,36); create_tween().tween_method(func(v): s.set_param("dissolve",v); hero.rig.set_param("dissolve",v),0.0,1.0,3.0); await wait(2.6)
+		var s:=npc("suzu",ground(-.72,508.75,.08),PI-.1,"Idle"); actors.append(s); s.tick(1.0); hero.global_position=ground(0,509,.05); hero.yaw=PI; hero.rig.stop(.01); ui.line(Lore.BELL[2]); await shot(ground(-2.4,504.5,1.5),ground(-1.6,505.2,1.2),ground(.5,509.4,1.0),ground(.5,509.4,1.1),6.5,40,36); create_tween().tween_method(func(v): s.set_param("dissolve",v); hero.rig.set_param("dissolve",v),0.0,1.0,3.0); await wait(2.6)
 		for r in gd: r.queue_free()
-		footprints(); ui.line(Lore.BELL[3]); air.over={"exp":1.45,"glow":Color(1,.6,.3),"hor":Color(1,.72,.5),"mid":Color(.45,.45,.6)}; create_tween().tween_property(air,"overw",1.0,4.0); await shot(ground(-4,494,2.2),ground(-3,489,7.0),ground(0,503,.2),ground(0,512,2.5),9.0,46,52); s.queue_free()
+		hero.visible=false; s.visible=false
+		if gendzo: gendzo.visible=false
+		bosses["last"].visible=false; if sitter: sitter.visible=false
+		footprints(); ui.line(Lore.BELL[3]); air.over={"exp":1.45,"glow":Color(1,.6,.3),"hor":Color(1,.72,.5),"mid":Color(.45,.45,.6)}; create_tween().tween_property(air,"overw",1.0,4.0); await shot(ground(-4,494,2.2),ground(-2.4,490,4.6),ground(0,503,.2),ground(0,512,2.2),9.0,46,50); s.queue_free()
 	else:
 		var b:Boss=bosses["last"]; var p:=b.home; await ui.fade(1.0,1.0); b.visible=false; if sitter: sitter.visible=false
 		hero.global_position=p; hero.yaw=0.0; air.overw=0; hero.rig.st_act=0.0; hero.rig.play("Sit_Floor_Down",PackedVector2Array([Vector2(0,0),Vector2(3.0,1)]),.01,{"hold":true}); Snd.music("end_sit",1.5,-6); ui.fade(0,1.5); ui.line(Lore.SIT[0]); await shot(p+Vector3(2.6,1.7,4.2),p+Vector3(1.9,1.1,3.4),p+Vector3(0,1.2,0),p+Vector3(0,.8,0),5.5,44,40)
@@ -397,5 +404,5 @@ func bow_all(L:Array)->void:
 	while e<4.0: await get_tree().process_frame; var dt:=get_process_delta_time(); e+=dt; var k:=smoothstep(0,1.4,e)*(1-smoothstep(3.0,4.0,e)); for r in L: if is_instance_valid(r): r.add={"spine":[Vector3.RIGHT,34*k],"chest":[Vector3.RIGHT,16*k],"head":[Vector3.RIGHT,12*k]}
 func footprints()->void:
 	for i in 26:
-		for q in [[.0,.30,.16],[.62,.17,.085]]:
+		for q in [[.0,.42,.23],[.66,.26,.14]]:
 			var m:=MeshInstance3D.new(); var pm:=PlaneMesh.new(); pm.size=Vector2(q[2],q[1]); m.mesh=pm; m.material_override=Mats.sm("print",{}); add_child(m); m.position=ground(q[0]+(.11 if i%2 else -.11),496+i*.62,.025)

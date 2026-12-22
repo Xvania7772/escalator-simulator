@@ -3,7 +3,7 @@ extends Node
 var t0:=0
 func _ready()->void:
 	await get_tree().create_timer(2.0).timeout
-	var g:=Game.me
+	var g=Game.me
 	for m in ["всё","без пружин","без врагов вовсе"]:
 		if m=="без пружин": 
 			for r in g.find_children("Springs","",true,false): r.active=false
