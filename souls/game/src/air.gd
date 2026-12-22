@@ -1,6 +1,6 @@
 class_name Air extends Node3D
 ## Небо, свет, туман, погода. Состояние зоны плавно зависит от места игрока на горе.
-var e:=Environment.new(); var we:=WorldEnvironment.new(); var moon:=DirectionalLight3D.new(); var fill:=DirectionalLight3D.new(); var rim:=DirectionalLight3D.new(); var key:=DirectionalLight3D.new(); var sky:ShaderMaterial; var mist:FogVolume; var mm:ShaderMaterial; var cur:={}; var over:={}; var overw:=0.0; var parts:={}; var q:=2
+var e:=Environment.new(); var we:=WorldEnvironment.new(); var moon:=DirectionalLight3D.new(); var fill:=DirectionalLight3D.new(); var rim:=DirectionalLight3D.new(); var key:=DirectionalLight3D.new(); var sky:ShaderMaterial; var mist:FogVolume; var mm:ShaderMaterial; var cur:={}; var over:={}; var overw:=0.0; var parts:={}; var q:=2; var qt:=0.0
 # порядок: кладбище, тории, деревня, подъём, вершина
 const Z:=[
  {"z":[-60,52],"top":Color(.007,.014,.030),"mid":Color(.020,.040,.070),"hor":Color(.060,.105,.150),"ridge":Color(.012,.022,.036),"glow":Color(.0,.0,.0),"moon":1.0,"cloud":.50,"cc":Color(.025,.040,.062),"cl":Color(.22,.30,.42),"stars":1.0,"L":Color(.56,.74,1.0),"Le":3.2,"rim":2.2,"fe":.9,"ldir":Vector3(.78,.62,.05),"dir":Vector3(.42,.52,-.74),"amb":Color(.22,.34,.48),"ae":1.8,"fd":.0085,"fc":Color(.040,.072,.104),"vd":.010,"va":Color(.66,.78,.88),"mist":.13,"mt":1.7,"exp":1.30,"sat":1.02,"wind":Vector4(1,.3,.40,.2),"snow":0.0,"wet":.15,"rain":0.0,"flake":0.0,"petal":0.0,"motes":1.0,"sea":0.0},
@@ -36,9 +36,11 @@ func quality(l:int)->void:
 	q=l; var fp:=RenderingServer.get_current_rendering_method()=="forward_plus"; e.ssao_enabled=l>=1 and fp; e.ssao_radius=.8; e.ssao_intensity=2.2; e.ssil_enabled=l>=2 and fp; e.ssil_intensity=.7; e.volumetric_fog_enabled=fp and l>=1; e.volumetric_fog_length=64; e.volumetric_fog_sky_affect=.80; e.volumetric_fog_anisotropy=.55; e.volumetric_fog_ambient_inject=.30; e.volumetric_fog_detail_spread=1.8; e.ssr_enabled=l>=2 and fp; e.ssr_max_steps=48; e.ssr_fade_in=.1; e.ssr_fade_out=1.5
 	moon.directional_shadow_mode=[DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][l]; moon.directional_shadow_max_distance=[38,52,64][l]; RenderingServer.directional_shadow_atlas_set_size([2048,4096,4096][l],true)
 func apply(y:float,p:Vector3,snap:=false)->void:
+	if qt>0 and not snap: qt-=get_process_delta_time(); if qt<=0: e.sky.process_mode=Sky.PROCESS_MODE_INCREMENTAL
 	var d:=at(y)
 	if overw>0: d=mixd(d,over,overw)
 	var n:=d.hash(); 
+	if snap: e.sky.process_mode=Sky.PROCESS_MODE_QUALITY; qt=.5 # отражения неба пересчитать сразу, а не по кусочку
 	if snap or n!=cur.get("h",0):
 		cur=d.duplicate(); cur.h=n
 		for k in [["top","top"],["mid","mid"],["hor","hor"],["ridge","ridge"],["glow_col","glow"],["moon","moon"],["cloud","cloud"],["cloud_col","cc"],["cloud_lit","cl"],["stars","stars"],["sea","sea"],["moon_dir","dir"]]: sky.set_shader_parameter(k[0],d[k[1]])

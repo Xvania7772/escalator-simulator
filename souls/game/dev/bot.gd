@@ -324,3 +324,27 @@ func screens()->void:
 	await snap.call("bag2"); g.ui.close(); g.ui.close(); await secs(.3); g.ui.rest_menu("b1"); await snap.call("rest"); g.ui.level(); await snap.call("level"); g.ui.close(); g.ui.travel("b1"); await snap.call("travel"); g.ui.close(); g.ui.modal[0].set_meta("go",1); g.ui.close(); await secs(.3)
 	g.ui.smith(); await snap.call("smith"); g.ui.close(); await secs(.3); G.s.weapon="katana"
 	g.ui.death(); await secs(3.2); await shot("u_death"); await secs(4); g.ui.black.color.a=0; get_tree().quit()
+# ---------- каждый удар каждого врага: bot=atks --k=foot,yari — замах, перед ударом, удар, выход
+func atks()->void:
+	var P:={"foot":[10,60],"yari":[10,60],"hollow":[0,303],"archer":[10,60],"guard":[8,168],"bride":[0,306],"last":[0,497]}
+	for k in String(G.args.get("k","foot,yari,hollow,archer,guard,bride,last")).split(","):
+		for q in g.foes: g.foes[q].visible=false; g.foes[q].set_physics_process(false)
+		var f:Foe; var q:Array=P[k]; g.place_hero(Vector3(q[0],0,-q[1]),PI); g.play(); await secs(.3); g.ui.hud(false)
+		if g.bosses.has(k): f=g.bosses[k]; g.boss=null; f.arena_r=60.0
+		else: f=Foe.new(); g.add_child(f); f.setup(k,{})
+		var D:Dictionary=f.d; f.hp=9e6; f.hpmax=9e6
+		for a in D.atks:
+			h.hp=h.hpmax; h.to("move"); h.set_physics_process(false); var dist:float=clampf((float(a.min)+float(a.max))*.5,1.7,6.0)
+			g.place_hero(Vector3(q[0],0,-q[1]),PI); f.place(Vector3(q[0],g.w.h(q[0],-q[1]-dist)+.05,-q[1]-dist),0.0); f.active=true; f.rest="stand"; f.rig.idle=D.idle; f.rig.st_idle=.4; f.rig.two=D.get("two",false); f.visible=true; f.to("chase"); f.cd=99; f.phase=int(a.get("ph",1)); await secs(.12)
+			f.go(a); var i:=0; var last:=-1; var e:=0.0; var tt:=[]
+			while f.st=="atk" and e<9.0:
+				if f.part!=last or tt.is_empty() and i==0: last=f.part; var A:Dictionary=f.atk; var w:float=A.wind; tt=[w*.5,w*.97,w+.06,w+.32]
+				if tt.size() and f.t>=tt[0]:
+					tt.pop_front(); var c:=f.global_position.lerp(h.global_position,.4)+Vector3.UP*1.15; var s:float=1.0 if k in ["foot","yari","archer","hollow"] else 1.25
+					g.cam.cine=true; g.cam.global_transform=Transform3D(Basis(),c+Vector3(3.9,.55,1.5)*s).looking_at(c,Vector3.UP); g.cam.c.transform=Transform3D(); g.cam.c.fov=50; await shot("%s_%s_%d_%d"%[k,a.n,last,i]); i+=1
+				if h.dead or h.hp<h.hpmax*.5: h.hp=h.hpmax
+				await get_tree().physics_frame; e+=1.0/60
+			print("УДАР ",k,".",a.n," частей ",a.s.size()," снято ",i)
+		if g.bosses.has(k): f.visible=false; f.set_physics_process(false)
+		else: f.queue_free()
+	get_tree().quit()
