@@ -327,24 +327,44 @@ func screens()->void:
 # ---------- каждый удар каждого врага: bot=atks --k=foot,yari — замах, перед ударом, удар, выход
 func atks()->void:
 	var P:={"foot":[10,60],"yari":[10,60],"hollow":[0,303],"archer":[10,60],"guard":[8,168],"bride":[0,306],"last":[0,497]}
+	for id in ["guard","bride","last"]: G.setf("seen_"+id)
 	for k in String(G.args.get("k","foot,yari,hollow,archer,guard,bride,last")).split(","):
 		for q in g.foes: g.foes[q].visible=false; g.foes[q].set_physics_process(false)
-		var f:Foe; var q:Array=P[k]; g.place_hero(Vector3(q[0],0,-q[1]),PI); g.play(); await secs(.3); g.ui.hud(false)
+		var f:Foe; var q:Array=P[k]; g.place_hero(Vector3(q[0],0,-q[1]),PI); g.play(); await secs(.3); g.mode="test"; g.ui.visible=false; g.boss=null
 		if g.bosses.has(k): f=g.bosses[k]; g.boss=null; f.arena_r=60.0
 		else: f=Foe.new(); g.add_child(f); f.setup(k,{})
 		var D:Dictionary=f.d; f.hp=9e6; f.hpmax=9e6
 		for a in D.atks:
+			if G.args.has("a") and not a.n in String(G.args.a).split(","): continue
 			h.hp=h.hpmax; h.to("move"); h.set_physics_process(false); var dist:float=clampf((float(a.min)+float(a.max))*.5,1.7,6.0)
 			g.place_hero(Vector3(q[0],0,-q[1]),PI); f.place(Vector3(q[0],g.w.h(q[0],-q[1]-dist)+.05,-q[1]-dist),0.0); f.active=true; f.rest="stand"; f.rig.idle=D.idle; f.rig.st_idle=.4; f.rig.two=D.get("two",false); f.visible=true; f.to("chase"); f.cd=99; f.phase=int(a.get("ph",1)); await secs(.12)
 			f.go(a); var i:=0; var last:=-1; var e:=0.0; var tt:=[]
 			while f.st=="atk" and e<9.0:
 				if f.part!=last or tt.is_empty() and i==0: last=f.part; var A:Dictionary=f.atk; var w:float=A.wind; tt=[w*.5,w*.97,w+.06,w+.32]
 				if tt.size() and f.t>=tt[0]:
-					tt.pop_front(); var c:=f.global_position.lerp(h.global_position,.4)+Vector3.UP*1.15; var s:float=1.0 if k in ["foot","yari","archer","hollow"] else 1.25
-					g.cam.cine=true; g.cam.global_transform=Transform3D(Basis(),c+Vector3(3.9,.55,1.5)*s).looking_at(c,Vector3.UP); g.cam.c.transform=Transform3D(); g.cam.c.fov=50; await shot("%s_%s_%d_%d"%[k,a.n,last,i]); i+=1
+					tt.pop_front(); var z:=f.scale_k*1.15; var c:=f.global_position.lerp(h.global_position,.22)+Vector3.UP*1.0*z
+					var air_:=c+Vector3(4.2,.35,.9)*z; g.cam.cine=true; g.cam.global_transform=Transform3D(Basis(),air_).looking_at(c,Vector3.UP); g.cam.c.transform=Transform3D(); g.cam.c.fov=42; await shot("%s_%s_%d_%d"%[k,a.n,last,i]); i+=1
 				if h.dead or h.hp<h.hpmax*.5: h.hp=h.hpmax
 				await get_tree().physics_frame; e+=1.0/60
 			print("УДАР ",k,".",a.n," частей ",a.s.size()," снято ",i)
 		if g.bosses.has(k): f.visible=false; f.set_physics_process(false)
 		else: f.queue_free()
+	get_tree().quit()
+# ---------- удары героя всем оружием, нажатиями: bot=hero_atks
+func hero_atks()->void:
+	g.play(); g.place_hero(Vector3(10,0,-60),PI); await secs(.4); g.ui.visible=false; G.s.weapons=["katana","naginata","twin"]
+	for q in g.foes: g.foes[q].visible=false; g.foes[q].set_physics_process(false)
+	for w in String(G.args.get("k","twin,naginata,katana")).split(","):
+		h.equip(w); await secs(.6)
+		for c in [["light",3],["heavy",1]]:
+			g.place_hero(Vector3(10,0,-60),PI); await secs(1.2); var n:=0; h.stam=999
+			for hit in c[1]:
+				tap(c[0]); var e:=0.0
+				while h.st!="atk" and e<1.0: await get_tree().physics_frame; e+=1.0/60
+				var tt:=[h.atk.wind*.6,h.atk.wind+.04,h.atk.wind+.14] if h.st=="atk" else []; var A:Dictionary=h.atk
+				while tt.size() and h.st=="atk":
+					if h.t>=tt[0]:
+						tt.pop_front(); var p:=h.global_position+Vector3.UP*1.05; g.cam.cine=true; g.cam.global_transform=Transform3D(Basis(),p+Vector3(2.6,.5,-3.0)).looking_at(p,Vector3.UP); g.cam.c.transform=Transform3D(); g.cam.c.fov=44; await shot("%s_%s_%d_%d"%[w,c[0],hit,n]); n+=1
+					await get_tree().physics_frame
+				if hit+1<c[1]: tap(c[0]); await secs(.05)
 	get_tree().quit()

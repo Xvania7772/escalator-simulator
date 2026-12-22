@@ -149,12 +149,12 @@ func to(s:String)->void:
 func power()->float: return d.get("dk",1.0)+.10*G.s.get("ng",0)
 func event(n:String)->void:
 	match n:
-		"slam": Snd.at("slam",blade_tip(),0,scale_k); var p:=blade_tip(); p.y=World.me.h(p.x,p.z)+.05; Fx.puff(p,Color(.5,.45,.4),1.3,9); if surface()=="water": Fx.splash(p,2.0)
+		"slam": Snd.at("slam",blade_tip(),0,scale_k); var p:=blade_tip(); p.y=World.me.h(p.x,p.z)+.05; dust(p,1.3,9)
 		"quake": quake(2.7)
 		"draw": Snd.at("bow_draw",global_position,-3)
 		"shoot": Snd.at("bow_shoot",global_position,0); Shot.arrow(self,hero())
 func quake(r:float,fire:=false)->void:
-	var p:=global_position+fwd()*1.4*scale_k; p.y=World.me.h(p.x,p.z)+.05; Snd.at("slam",p,3,scale_k); Fx.puff(p,Color(.5,.45,.4),1.8,14); Fx.ring(p,r*1.15,Color(1,.40,.10) if fire else Color(.6,.62,.7,1),.55); near_shake(p,.6)
+	var p:=global_position+fwd()*1.4*scale_k; p.y=World.me.h(p.x,p.z)+.05; Snd.at("slam",p,3,scale_k); dust(p,1.8,14); Fx.ring(p,r*1.15,Color(1,.40,.10) if fire else Color(.6,.62,.7,1),.55); near_shake(p,.6)
 	for f in foes(): if Vector2(f.global_position.x-p.x,f.global_position.z-p.z).length()<r and absf(f.global_position.y-p.y)<1.2 and not f in done: done.append(f); f.hurt({"from":self,"dmg":22.0 if not fire else 26.0,"poise":30.0,"pos":f.chest(),"dir":(f.global_position-p).normalized(),"kind":"light","push":4.0,"gb":0.0,"fire":fire})
 func near_shake(p:Vector3,v:float)->void: var h:=hero(); if h and h.cam: h.cam.shake(v*clampf(1.4-h.global_position.distance_to(p)/14.0,0,1))
 func going_home(dt:float,h:Player,D:float)->void:
@@ -179,7 +179,7 @@ func hurt(h:Dictionary)->String:
 func crumble()->void:
 	to("broken"); rig.two=false; Snd.at("break",global_position+Vector3.UP,2); Fx.ring(chest(),1.1*scale_k,Color(1,.75,.4),.35,false); rig.play("Hit_B",PackedVector2Array([Vector2(0,0),Vector2(.28,.38),Vector2(2.2 if not boss else 2.9,.52),Vector2(2.5 if not boss else 3.2,1)]),.06)
 func parried(_by:Player)->void:
-	poise-=d.get("parry",999.0); poise_t=4.0; stop=.10; push=-fwd()*2.4; Fx.puff(global_position,Color(.4,.38,.36),.6,5)
+	poise-=d.get("parry",999.0); poise_t=4.0; stop=.10; push=-fwd()*2.4; dust(global_position,.6,5)
 	if poise<=0: crumble()
 	else: to("parried"); rig.play("Hit_A",PackedVector2Array([Vector2(0,.0),Vector2(.16,.40),Vector2(.8,1)]),.04)
 func gripped(by:Player,back:bool)->void: behind=back; to("gripped"); rig.two=false; if not back: yaw=atan2(by.global_position.x-global_position.x,by.global_position.z-global_position.z); rig.play("Hit_B",PackedVector2Array([Vector2(0,.38),Vector2(.4,.45),Vector2(2.0,.6)]),.12)
@@ -189,3 +189,8 @@ func die()->void:
 func dying()->void:
 	var T:=1.5 if not boss else 3.2; if t>T: rig.set_param("dissolve",clampf((t-T)/1.7,.001,1)); if evi==0: evi=1; Fx.embers(global_position+Vector3.UP*.4,50 if not boss else 160,.7*scale_k)
 	if t>T+1.8: gone=true; rig.visible=false; set_physics_process(false); for q in trail: q.visible=false
+func dust(p:Vector3,k:float,n:int)->void: ## на воде брызги, на снегу снег, на земле пыль
+	match surface():
+		"water": p.y=World.me.water+.03; Fx.splash(p,k*1.5); World.me.ripple(p,k)
+		"snow": Fx.puff(p,Color(.85,.9,1),k,n)
+		_: Fx.puff(p,Color(.5,.45,.4),k,n)

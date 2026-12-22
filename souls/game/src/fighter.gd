@@ -47,7 +47,7 @@ func tick_atk(dt:float)->void:
 		var b:Dictionary=blades[i]; var x:Transform3D=b.n.global_transform; var A:=x*Vector3(0,b.a,0); var B:=x*Vector3(0,b.b,0)
 		if team==0: A=A.lerp(chest(),.55) # в упор клинок не должен проходить за спиной врага
 		if act>=0 and uses(b):
-			trail[i].push((x*Vector3(0,b.a,0)).lerp(B,.25),B,atk.get("tc",tcol())); if b.p.size()==2: sweep(b.p[0],b.p[1],A,B)
+			trail[i].push((x*Vector3(0,b.a,0)).lerp(B,.25),B,atk.get("tc",tcol()),b.n,lerpf(b.a,b.b,.25),b.b); if b.p.size()==2: sweep(b.p[0],b.p[1],A,B)
 		b.p=[A,B]
 	if act>=0 and atk.has("body"): # удар телом или ногой
 		for f in foes(): if not f in done and flat(f.global_position)<atk.body+f.rad and ang(f.global_position)<1.1: land(f,f.chest())

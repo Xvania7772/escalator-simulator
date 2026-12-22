@@ -5,7 +5,7 @@ static func mk(by_:Fighter,k:String,p:Vector3,vel:Vector3,dm:float,o:={})->Shot:
 	var s:=Shot.new(); s.by=by_; s.kind=k; s.v=vel; s.dmg=dm; s.life=o.get("life",3.0); s.w=o.get("w",.1); s.g=o.get("g",0.0); Game.me.add_child(s); s.global_position=p
 	match k:
 		"arrow": var a:=Cast.weapon("arrow"); s.add_child(a); a.rotation.x=PI/2; a.position.z=-.45
-		"wave": s.m=World.piece("fx_wave") if false else MeshInstance3D.new(); var pm:=PlaneMesh.new(); pm.size=Vector2(s.w*2.0,1.5); pm.subdivide_width=24; pm.subdivide_depth=10; s.m.mesh=pm; s.m.material_override=Mats.sm("wave",{}); s.m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; s.add_child(s.m)
+		"wave": s.m=MeshInstance3D.new(); var pm:=PlaneMesh.new(); pm.size=Vector2(s.w*2.3,2.0); pm.subdivide_width=40; pm.subdivide_depth=22; s.m.mesh=pm; s.m.material_override=Mats.sm("wave",{}); s.m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; s.add_child(s.m)
 		"arc": s.m=MeshInstance3D.new(); var qm:=PlaneMesh.new(); qm.size=Vector2(s.w*2.4,s.w*1.3); s.m.mesh=qm; s.m.material_override=Mats.sm("arc",{}); s.m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; s.add_child(s.m); s.m.rotation.z=o.get("roll",0.0); var l:=OmniLight3D.new(); l.light_color=Color(1,.45,.12); l.light_energy=2.2; l.omni_range=6; s.add_child(l)
 	s.look_at(p+vel.normalized(),Vector3.UP); s.rotate_object_local(Vector3.UP,PI); return s
 static func arrow(by_:Fighter,t:Fighter)->void:
