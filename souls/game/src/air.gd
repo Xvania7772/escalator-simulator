@@ -34,7 +34,7 @@ func setup(w:World)->Air:
 	quality(q); weather(); return self
 func quality(l:int)->void:
 	q=l; var fp:=RenderingServer.get_current_rendering_method()=="forward_plus"; e.ssao_enabled=l>=1 and fp; e.ssao_radius=.8; e.ssao_intensity=2.2; e.ssil_enabled=l>=2 and fp; e.ssil_intensity=.7; e.volumetric_fog_enabled=fp and l>=1; e.volumetric_fog_length=64; e.volumetric_fog_sky_affect=.80; e.volumetric_fog_anisotropy=.55; e.volumetric_fog_ambient_inject=.30; e.volumetric_fog_detail_spread=1.8; e.ssr_enabled=l>=2 and fp; e.ssr_max_steps=48; e.ssr_fade_in=.1; e.ssr_fade_out=1.5
-	moon.directional_shadow_mode=[DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][l]; moon.directional_shadow_max_distance=[38,52,64][l]; RenderingServer.directional_shadow_atlas_set_size([2048,4096,4096][l],true)
+	moon.directional_shadow_mode=[DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][l]; moon.directional_shadow_max_distance=[38,50,59][l]; RenderingServer.directional_shadow_atlas_set_size([2048,4096,4096][l],true)
 func apply(y:float,p:Vector3,snap:=false)->void:
 	if qt>0 and not snap: qt-=get_process_delta_time(); if qt<=0: e.sky.process_mode=Sky.PROCESS_MODE_INCREMENTAL
 	var d:=at(y)

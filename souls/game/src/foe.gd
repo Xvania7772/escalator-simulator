@@ -33,6 +33,7 @@ func can_see(h:Player)->bool:
 func alert(delay:=0.0,called:=false)->void:
 	if active or dead or (Game.me and Game.me.boss and not boss): return # в бой с боссом никто не вмешивается
 	if delay>0: ally_t=delay; return
+	if not rig.stance.is_empty(): rig.stance={}; rig.start_fade(.3)
 	active=true; lost_t=0.0; tgt=hero(); if rest in ["sit","lie","still"]: to("rise"); rig.st_idle=.45; rig.ground=1.0; var c:={"sit":"Sit_Floor_StandUp","lie":"Skeletons_Awaken_Floor","still":"Skeletons_Awaken_Standing"}[rest] as String; rig.play(c,PackedVector2Array(),.2); Snd.at("rise",global_position,-4)
 	elif bow: to("bow"); 
 	else: to("chase")
@@ -74,6 +75,7 @@ func think(dt:float,h:Player,D:float)->void:
 		_: mv=Vector3.ZERO
 func resting(dt:float,h:Player,D:float)->void:
 	mv=Vector3.ZERO
+	if d.model=="foot" and rest=="stand" and rig.stance.is_empty(): Cast.relaxed(rig) # пока спокоен, руки опущены
 	if patrol.size()>1 and rest=="stand":
 		var p:Vector3=patrol[pi_]; pwait-=dt
 		if flat(p)<.6: pi_=(pi_+1)%patrol.size(); pwait=randf_range(1.5,4.0)
