@@ -145,7 +145,7 @@ static func get_mat(n:String)->Material:
 	elif n=="ink": var s:=StandardMaterial3D.new(); s.albedo_color=Color(.02,.018,.02); s.roughness=.8; m=s
 	elif n.begins_with("m_") and tex(n+"_diff"):
 		if n.begins_with("m_fern") or n.begins_with("m_weed") or n.begins_with("m_grass") or n.begins_with("m_shrub") or n.begins_with("m_nettle"): m=sm("grass",{"alb":tex(n+"_diff"),"use_tex":1.0,"tint":Color(.56,.58,.36) if n.begins_with("m_fern") else Color(.5,.53,.32),"back":.30,"flex":.55})
-		else: m=sm("prop",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"arm":tex(n+"_arm"),"tint":Color(.44,.44,.45),"keep":.8,"moss":.35 if "rock" in n else .1,"vary":.2,"damp":1.0})
+		else: m=sm("prop",{"alb":tex(n+"_diff"),"nrm":tex(n+"_nor"),"arm":tex(n+"_arm"),"tint":Color(.72,.71,.70),"keep":.8,"moss":.35 if "rock" in n else .1,"vary":.2,"damp":1.0})
 	if m==null: push_warning("нет материала "+n); m=StandardMaterial3D.new()
 	cache[n]=m; return m
 static func glow(c:Color,e:float)->StandardMaterial3D:

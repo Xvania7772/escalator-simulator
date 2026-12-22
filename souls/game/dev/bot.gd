@@ -5,17 +5,20 @@ func _ready()->void:
 	mode=G.args.bot; if G.args.has("seed"): seed(int(G.args.seed))
 	process_priority=-10; process_mode=Node.PROCESS_MODE_ALWAYS; await get_tree().process_frame
 	while Game.me==null: await get_tree().process_frame
-	g=Game.me; await g.ready_; h=g.hero; print("БОТ ",mode); RenderingServer.render_loop_enabled=false; g.ui.black.color.a=0; call_deferred(mode)
+	g=Game.me; await g.ready_; h=g.hero; print("БОТ ",mode); pic(false); g.ui.black.color.a=0; call_deferred(mode)
 func tap(a:String,s:=1.0)->void: var e:=InputEventAction.new(); e.action=a; e.pressed=true; e.strength=s; Input.parse_input_event(e); await phys(2); e=InputEventAction.new(); e.action=a; e.pressed=false; Input.parse_input_event(e)
 func hold(a:String,s:float)->void:
 	if s>.02: Input.action_press(a,s); held[a]=1
 	elif held.has(a): Input.action_release(a); held.erase(a)
 func phys(n:int)->void: for i in n: await get_tree().physics_frame
 func secs(s:float)->void: await phys(int(s*60))
+func pic(on:bool)->void: get_viewport().disable_3d=not on # совсем выключать отрисовку нельзя: очередь видеокоманд растёт и всё встаёт
 func shot(n:String)->void: 
 	if DisplayServer.get_name()=="headless": return
-	RenderingServer.render_loop_enabled=true; for i in int(G.args.get("warm","2")): await RenderingServer.frame_post_draw
-	print("снимок ",n," ",Time.get_ticks_msec()); get_viewport().get_texture().get_image().save_jpg("%s/%s.jpg"%[G.args.get("out","/tmp/claude-0/s"),n],.88); RenderingServer.render_loop_enabled=false
+	var T0:=Time.get_ticks_msec(); pic(true)
+	for i in int(G.args.get("warm","2")):
+		await RenderingServer.frame_post_draw
+	print("снимок ",n," с ",T0/1000.0," за ",(Time.get_ticks_msec()-T0)/1000.0); get_viewport().get_texture().get_image().save_jpg("%s/%s.jpg"%[G.args.get("out","/tmp/claude-0/s"),n],.88); pic(false)
 func walk(p:Vector3,run:=0.0)->void: # стик в сторону точки
 	var d:=p-h.global_position; d.y=0; var v:=Basis(Vector3.UP,-g.cam.yaw)*d.normalized(); hold("right",maxf(0,v.x)); hold("left",maxf(0,-v.x)); hold("back",maxf(0,v.z)); hold("fwd",maxf(0,-v.z)); hold("sprint",run)
 func halt()->void: for a in ["right","left","back","fwd","sprint"]: hold(a,0)
@@ -129,8 +132,9 @@ func budget()->void: # сколько треугольников и вызово
 		print("БЮДЖЕТ ",q[0],": ",", ".join(r)); if G.args.has("pics"): await shot("b_"+str(P.find(q)))
 	get_tree().quit()
 func info()->Vector2i:
-	RenderingServer.render_loop_enabled=true; for i in 3: await RenderingServer.frame_post_draw
-	var v:=Vector2i(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)); RenderingServer.render_loop_enabled=false; return v
+	pic(true)
+	for i in 3: await RenderingServer.frame_post_draw
+	var v:=Vector2i(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)); pic(false); return v
 func tests()->void: var T:=(load("res://dev/tests.gd") as GDScript).new() as Node; T.set("B",self); add_child(T); await T.call("all"); get_tree().quit()
 # ---------- вся дорога от меню до концовки, только нажатиями
 var tr:PackedVector3Array; var trg:=Vector3.INF; var trt:=0.0; var stuck_p:=Vector3.ZERO; var stuck_t:=0.0; var stucks:=0; var snapt:=0.0; var clockt:=0.0; var fails:=[]; var deaths:=[]; var fightt:=0.0; var fseen:=0.0
@@ -298,3 +302,24 @@ func ending(k:String)->void:
 	while is_instance_valid(g0) and g0.is_inside_tree() and e<200: await tick_(); e+=1.0/60
 	print("КОНЦОВКА ",k," записано=",G.s.ended," длилась ",roundi(e)," с"); while Game.me==g0 or Game.me==null: await get_tree().process_frame
 	g=Game.me
+# ---------- все экраны по очереди: bot=screens
+func screens()->void:
+	G.s.weapons=["katana","naginata","twin"]; G.s.lit=["b1","b2","b3","b4"]; G.s.echo=840; G.s.ore=3; G.s.gourds=3; G.s.deaths=3
+	for i in Lore.IT: if not i in G.s.items and not i in G.s.weapons: G.s.items[i]=1
+	for n in Lore.NOTE: if not n in G.s.notes: G.s.notes.append(n)
+	g.ui.black.color.a=0; await secs(.5); var snap:=func(n:String): await secs(.9); await shot("u_"+n)
+	g.ui.pause(); await snap.call("pause"); g.ui.settings(); await snap.call("settings"); g.ui.keys(); await snap.call("keys"); g.ui.close(); g.ui.close(); g.ui.bag(); await snap.call("bag")
+	for i in 5: await tap("ui_down")
+	await snap.call("bag2"); g.ui.close(); g.ui.close(); await secs(.3); g.ui.rest_menu("b1"); await snap.call("rest"); g.ui.level(); await snap.call("level"); g.ui.close(); g.ui.travel("b1"); await snap.call("travel"); g.ui.close(); g.ui.modal[0].set_meta("go",1); g.ui.close(); await secs(.3)
+	g.ui.smith(); await snap.call("smith"); g.ui.close(); await secs(.3); G.s.weapon="katana"
+	g.ui.death(); await secs(3.2); await shot("u_death"); await secs(4); g.ui.black.color.a=0; get_tree().quit()
+func slow()->void: # где теряется время при выключенной отрисовке
+	var ms:=func(n:String): var a:=Time.get_ticks_msec(); await phys(30); print("КАДР ",n," ",(Time.get_ticks_msec()-a)/30.0," мс")
+	await secs(1); await ms.call("до"); await shot("s0"); await ms.call("после снимка"); var a:=find_act("brazier","b1"); g.light("b1",true); await ms.call("зажёг"); await secs(2); await ms.call("ещё 2 с"); await shot("s1"); await ms.call("снимок")
+	for k in ["rain","flake","motes","petal"]: g.air.parts[k].visible=false
+	await ms.call("без погоды"); g.air.mist.visible=false; await ms.call("без тумана"); g.w.visible=false; await ms.call("без мира"); g.ui.visible=false; await ms.call("без интерфейса"); h.visible=false; await ms.call("без героя"); get_tree().quit()
+var pf:=0; var pt:=0
+func _process(_d:float)->void:
+	if not G.args.has("shots"): return
+	pf+=1; var n:=Time.get_ticks_msec()
+	if n-pt>10000: print("ТЕМП кадров ",pf," за 10 с, отрисовка ",RenderingServer.render_loop_enabled," режим ",g.mode if g else ""," время ",snappedf(clockt,.1)," окна ",g.ui.modal.size() if g and g.ui else 0," реплика ",g.ui.sayi if g and g.ui else false," детей ",g.get_child_count()," след ",g.get_children().slice(-4)," я ",h.global_position.snapped(Vector3.ONE*.1)," сост ",h.st," бой ",g.in_fight); pf=0; pt=n

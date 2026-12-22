@@ -353,7 +353,7 @@ func intro()->void:
 	mode="cut"; hero.visible=true; hero.set_physics_process(true); cine(true); ui.fade(1.0,0); Snd.music("intro",1.0,-6)
 	ui.fade(0,2.5); ui.line(Lore.INTRO[0]); await shot(ground(-7,476,5),ground(-4,482,4),Vector3(0,93,-515),Vector3(0,94,-515),6.0,46,40)
 	ui.line(Lore.INTRO[1]); await shot(ground(5,412,3.2),ground(2,414,2.6),ground(-6,437,4),ground(-6,437,3.6),4.0)
-	ui.line(Lore.INTRO[2]); foes["e1"].visible=true; await shot(ground(4,45,3.0),ground(2,49,2.4),ground(8,62,1.2),ground(9,64,1.0),7.0)
+	ui.line(Lore.INTRO[2]); foes["e1"].visible=true; await shot(ground(3.5,52.5,2.6),ground(4.2,55.0,2.0),ground(9,64,1.0),ground(10,66,.9),7.0)
 	hero.rig.st_act=0.0; hero.rig.play("Lie_Down",PackedVector2Array([Vector2(0,.98),Vector2(9,.99)]),.01,{"hold":true}); hero.global_position=ground(0,-3.4,.05); hero.yaw=PI; ui.line(Lore.INTRO[3]); shot(ground(2.2,-1.0,.7),ground(1.6,-.4,1.1),ground(0,-3.2,.2),ground(0,-3.0,1.0),6.5,42,46); await wait(1.8); hero.rig.play("Lie_StandUp",PackedVector2Array(),.3); Snd.at("rise",hero.global_position); await wait(3.2); hero.rig.st_act=.22; ui.line(""); cine(false)
 func boss_intro(b:Boss)->void:
 	mode="cut"; cine(true); var p:=b.global_position; var f:=Vector3(0,0,1); b.to("cut")
