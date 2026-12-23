@@ -59,8 +59,8 @@ export async function addAudio(file, m, thumb, onProgress, stopped) {
 // тема «Разобрать»: window.__fwd([{name, bytes, a, t, d, cap}]) — как будто переслали
 window.__fwd = (l) => { for (const x of l) if (x.cap) DATA.g.photo.push({ id: addId(), cap: x.cap, tp: 9000 }); else DATA.g.audio.push({ id: addId(), a: x.a || 'Неизвестный исполнитель', t: x.t, d: x.d || 0, s: x.bytes.length, tp: 9000, th: false, dt: 0, _f: x }); };
 const fw = (id) => DATA.g.audio.find((r) => r.id === id);
-export async function groupFile(id) { await sleep(10); return { name: fw(id)._f.name, voice: false }; }
-export async function groupPart(id, o, n) { await sleep(10); window.__parts = (window.__parts || 0) + 1; return fw(id)._f.bytes.slice(o, o + n); }
+export async function groupFile(id) { await sleep(window.__mockLag || 10); return { name: fw(id)._f.name, voice: false }; }
+export async function groupPart(id, o, n) { await sleep(window.__mockLag || 10); window.__parts = (window.__parts || 0) + 1; return fw(id)._f.bytes.slice(o, o + n); }
 export async function copyAudio(id, topic) { await sleep(window.__mockUpl || 10); addErr(); const r = fw(id); DATA.g.audio.push({ id: addId(), a: r.a, t: r.t, d: r.d, s: r.s, tp: topic, th: false, dt: 0 }); (window.__added = window.__added || []).push({ copy: r.t, topic }); }
 export async function copyPhoto(id, cap, topic) { await sleep(10); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic }); (window.__added = window.__added || []).push({ copyPhoto: id, cap, topic }); }
 export async function createTopic() { await sleep(200); if (window.__mockNoTopic) { const e = new Error('CHAT_ADMIN_REQUIRED'); e.errorMessage = e.message; throw e; } window.__mockInbox = true; }

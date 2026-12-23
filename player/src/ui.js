@@ -2571,7 +2571,7 @@ dropZone();
 let addAsk = false;
 onAdd(() => {
   if (addAsk === addJob.active) return;
-  addAsk = addJob.active && !addJob.inbox; if (addJob.active && !addAsk) { addAsk = true; return; }
+  addAsk = addJob.active && !addJob.inbox; if (addJob.active && !addAsk) { addAsk = true; if (top().v !== 'addmusic') toast('Раскладываю пересланное: ' + plural(addJob.reading, 'песня', 'песни', 'песен')); return; }
   try { if (tg && tg.initData && tg.isVersionAtLeast('6.2')) { if (addAsk) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); } } catch (e) {}
   if (!addAsk && addJob.done && top().v !== 'addmusic') toast('Добавлено: ' + plural(addJob.done, 'трек', 'трека', 'треков'));
 });

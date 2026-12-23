@@ -186,12 +186,13 @@ function capOf(ph, tag) {
   return !tag.al || norm(tag.al).includes(norm(ph.title)) || norm(ph.title).includes(norm(tag.al)) ? ph : null;
 }
 export const inboxState = { paused: false, checking: false };
+let lastPeek = 0;
 const bad = new Set(); // не вышло в этом запуске — не долбим каждую минуту
 // now — нажали «Разобрать»: и после остановки, и то, что не вышло
 export async function takeInbox(now = false) {
   if (!ownerNow() || add.active || inboxState.checking || noNet() || (inboxState.paused && !now)) return 0;
   inboxState.checking = true;
-  let list = [], tp = null;
+  let list = [], tp = null, last = 0;
   try {
     if (now) { inboxState.paused = false; bad.clear(); }
     if (!inboxTopic() && !now) return 0;
@@ -203,7 +204,11 @@ export async function takeInbox(now = false) {
     for (let k = 0; k < 30; k++) { const n = list.length; list = get(); if (!list.length || list.length === n) break; await sleep(5000); await syncGroup(); }
     if (!list.length || add.active) return 0;
     log('«Разобрать»: новых песен ' + list.length);
-    begin(true); add.reading = list.length; emit(true);
+    // тот же файл переслали дважды — второй раз не читаем
+    last = Math.max(...list.map((x) => x.r.id));
+    const two = new Set(), n0 = list.length;
+    list = list.filter(({ r }) => { const k = r.s + '|' + r.t; return !two.has(k) && two.add(k); });
+    begin(true); add.dup = n0 - list.length; add.reading = list.length; emit(true);
   } finally { inboxState.checking = false; }
   const music = list.map(({ r, photo }) => ({ r, photo, dir: '', file: new TgFile(r, '') }));
   await start(music);
@@ -211,7 +216,7 @@ export async function takeInbox(now = false) {
   if (halt) inboxState.paused = true;
   for (const x of music) if (x.err) bad.add(x.r.id);
   // дальше этого поста смотреть не нужно (одно число). Что-то не вышло — в следующий раз пройдём ещё, готовое пропустится
-  if (!halt && !music.some((x) => x.err)) store.setJson('inbox', { t: tp.id, id: Math.max(...music.map((x) => x.r.id)) });
+  if (!halt && !music.some((x) => x.err)) store.setJson('inbox', { t: tp.id, id: last });
   return music.length;
 }
 export async function makeInbox() { await B.createTopic(INBOX); await syncTopics(); if (!inboxTopic()) { await sleep(1500); await syncTopics(); } return inboxTopic(); }
@@ -227,15 +232,21 @@ async function readFwd(x) {
   return true;
 }
 async function run(music) {
-  const items = [];
-  for (const x of music) {
+  const items = [], seen = new Map();
+  // та же песня в этой же пачке (переслали или бросили дважды) — одна
+  const again = (x) => { const k = norm(prim(x.tag.a)) + '|' + norm(x.tag.t) + '|' + norm(x.tag.al), l = seen.get(k) || seen.set(k, []).get(k), d = x.tag.d || 0; if (l.some((v) => Math.abs(v - d) <= 2)) return true; l.push(d); return false; };
+  // теги пересланного идут по сети — читаем по пять сразу, но в работу берём по порядку
+  const ahead = new Map(), read = (i) => { const y = music[i]; if (y && y.r && !ahead.has(y)) { const p = readFwd(y); p.catch(() => {}); ahead.set(y, p); } return ahead.get(y); };
+  for (let i = 0; i < music.length; i++) {
+    const x = music[i];
     if (add.stop) { add.reading = 0; return; }
     if (x.r) {
-      try { if (!await readFwd(x)) add.bad++; else if (groupHas(x.tag, x.r.s)) add.dup++; else items.push(x); } catch (e) { add.bad++; x.err = e.errorMessage || e.message || String(e); log('«Разобрать»: «' + x.r.t + '» — ' + x.err); }
+      for (let j = i; j < i + 5; j++) read(j);
+      try { if (!await read(i)) add.bad++; else if (groupHas(x.tag, x.r.s) || again(x)) add.dup++; else items.push(x); } catch (e) { add.bad++; x.err = e.errorMessage || e.message || String(e); log('«Разобрать»: «' + x.r.t + '» — ' + x.err); }
     } else if (x.file.size > MAX_FILE || !x.file.size) { add.bad++; log('добавление: «' + x.file.name + '» — ' + (x.file.size ? 'больше 400 МБ' : 'пустой файл') + ', пропускаю'); } else {
       x.tag = await readTags(x.file, false, x.dir);
       if (!x.tag.d) x.tag.d = await duration(x.file);
-      if (sent.has(sigOf(x)) || groupHas(x.tag, x.file.size)) add.dup++; else items.push(x);
+      if (sent.has(sigOf(x)) || groupHas(x.tag, x.file.size) || again(x)) add.dup++; else items.push(x);
     }
     add.reading--; add.readN++; emit();
   }
@@ -247,7 +258,7 @@ async function run(music) {
   for (const g of gs) {
     if (add.stop) return;
     if (add.inbox && g.items[0].r) { // плеер открыт и на другом устройстве: оно могло уже разложить этот альбом
-      await syncGroup();
+      if (Date.now() - lastPeek > 15000) { lastPeek = Date.now(); await syncGroup(); }
       const left = g.items.filter((x) => !groupHas(x.tag, x.r.s)), n = g.items.length - left.length;
       if (n) { add.dup += n; add.total -= n; g.items = left; if (!left.length) { g.st = 'ok'; emit(true); continue; } }
     }
@@ -266,7 +277,7 @@ async function run(music) {
           if (e.fatal) { g.st = 'err'; add.stop = true; throw e; }
           add.failed++; log('«Разобрать»: «' + x.tag.t + '» — ' + x.err);
         }
-        emit(); await sleep(500); continue;
+        emit(); await sleep(300); continue;
       }
       try {
         let th = null;

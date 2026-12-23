@@ -61,15 +61,22 @@ function text(b) {
 async function id3(f, out, wantPic) {
   const h = await rd(f, 0, 10), v = h[3], size = syn(h, 6);
   if (v < 2 || v > 4 || size > TAG_MAX) return 10 + size;
-  let b = await rd(f, 10, size), p = 0;
+  // обложка не нужна — тег целиком не берём, картинку (бывает 1–3 МБ) перешагиваем: пересланное читается по сети
+  const all = wantPic || (h[5] & 128 && v < 4);
+  let b = all ? await rd(f, 10, size) : null, p = 0;
   if (h[5] & 128 && v < 4) b = unsync(b);
-  if (h[5] & 64 && v > 2) p = v === 4 ? syn(b, 0) : 4 + u32(b, 0);
+  const end = all ? b.length : size, get = async (o, n) => (all ? b.subarray(o, o + n) : rd(f, 10 + o, Math.min(n, size - o)));
+  if (h[5] & 64 && v > 2) { const e = await get(0, 4); p = v === 4 ? syn(e, 0) : 4 + u32(e, 0); }
   const idn = v === 2 ? 3 : 4, hd = v === 2 ? 6 : 10;
-  while (p + hd <= b.length && b[p]) {
-    const id = asc(b, p, idn), n = v === 2 ? (b[p + 3] << 16) | (b[p + 4] << 8) | b[p + 5] : v === 4 ? syn(b, p + 4) : u32(b, p + 4), fl = v === 2 ? 0 : b[p + 9];
+  while (p + hd <= end) {
+    const q = await get(p, hd);
+    if (!q[0]) break;
+    const id = asc(q, 0, idn), n = v === 2 ? (q[3] << 16) | (q[4] << 8) | q[5] : v === 4 ? syn(q, 4) : u32(q, 4), fl = v === 2 ? 0 : q[9];
     p += hd;
-    if (n <= 0 || p + n > b.length) break;
-    let x = b.subarray(p, p + n); p += n;
+    if (n <= 0 || p + n > end) break;
+    p += n;
+    if (!wantPic && !/^T/.test(id)) continue;
+    let x = await get(p - n, n);
     if (v === 4) { if (fl & 1) x = x.subarray(4); if (fl & 2 || h[5] & 128) x = unsync(x); }
     if (v !== 2 && fl & (v === 4 ? 12 : 192)) continue; // сжато или зашифровано
     const s = () => text(x);
