@@ -1351,6 +1351,22 @@ export const copyPhoto = (id, message, topic, randomId) => freshRef(id, async ()
   const p = (await getMsg('g', id)).media.photo;
   await sendToGroup(new Api.InputMediaPhoto({ id: new Api.InputPhoto({ id: p.id, accessHash: p.accessHash, fileReference: p.fileReference }) }), message, topic, randomId, p);
 });
+// какие из постов группы целы и лежат в этой теме (спрашиваем Telegram, а не свою память)
+async function groupMsgs(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const r = await retryPeer('g', (channel) => withTimeout(client.invoke(new Api.channels.GetMessages({ channel, id: ids.slice(i, i + 100).map((id) => new Api.InputMessageID({ id })) })), 20000, 'посты группы'));
+    out.push(...(r.messages || []).filter((m) => m.className === 'Message'));
+  }
+  return out;
+}
+export const aliveIn = async (ids, topic) => (await groupMsgs(ids)).filter((m) => m.media && topicOf(m) === topic).map((m) => m.id);
+// Удаляет только посты самого аккаунта плеера и только в этой теме. → что удалено
+export async function deleteOwn(ids, topic) {
+  const own = (await groupMsgs(ids)).filter((m) => m.out && topicOf(m) === topic).map((m) => m.id);
+  for (let i = 0; i < own.length; i += 100) await retryPeer('g', (channel) => withTimeout(client.invoke(new Api.channels.DeleteMessages({ channel, id: own.slice(i, i + 100) })), 30000, 'удаление'));
+  return own;
+}
 export async function createTopic(title) {
   if (!peers.g) throw new Error('нет группы «Моя музыка»');
   await retryPeer('g', (channel) => withTimeout(client.invoke(new Api.channels.CreateForumTopic({ channel, title, randomId: rid() })), 20000, 'новая тема'));

@@ -2,11 +2,12 @@
 // отправляет в группу «Моя музыка»: обложка с подписью «Артист - Альбом (год)», за ней треки. Такие посты каталог и так
 // понимает (catalog.js), отдельного списка нигде нет. Тема группы — та, где этот исполнитель уже лежит.
 // На телефоне и ПК ничего не хранится: закрыли плеер посередине — бросьте то же ещё раз, готовое пропустится (groupHas).
-import { log, sleep, busy, norm, hash, store } from './util.js';
-import { C, INBOX, groupHas, splitArtists, artistByKey, sync, syncGroup, catchUp, syncTopics, inboxTopic, inboxNew, ownerNow } from './catalog.js';
+import { log, sleep, busy, norm, hash, store, markGone } from './util.js';
+import { C, INBOX, groupHas, splitArtists, artistByKey, sync, syncGroup, catchUp, isInbox, topicByName, soloTopics, misplaced, goneNoted, syncTopics, inboxTopic, inboxNew, ownerNow } from './catalog.js';
 import { related, similar } from './mixes.js';
 import { readTags, baseDir } from './tags.js';
 import { noNet, netWait } from './net.js';
+import { lib, saveLib } from './cloud.js';
 
 let B = null;
 export const setAddBackend = (b) => { B = b; };
@@ -77,22 +78,29 @@ export function group(items) {
   for (const x of singles) { const p = prim(x.tag.a) || 'Неизвестный исполнитель', k = norm(p); (one.get(k) || one.set(k, { artist: p, album: '', year: '', genres: '', dir: '', items: [], st: '', sent: 0 }).get(k)).items.push(x); }
   return out.concat([...one.values()]);
 }
-// Тема группы: где лежит больше всего песен этого исполнителя, нет таких — где лежат похожие. «Любимое» (это лайки) и
-// General не считаем. Не нашли — в General
-export function topicFor(artist) {
-  const ok = new Map(C.topics.filter((x) => x !== C.favTopic && x.id !== 1).map((x) => [x.id, x]));
-  if (!ok.size || !artist || VA.test(artist)) return null;
-  const vote = (ans) => {
-    const n = new Map();
-    for (const an of ans) { const a = artistByKey(an); if (a) for (const t of a.tracks) if (t.tps) for (const id of t.tps) if (ok.has(id)) n.set(id, (n.get(id) || 0) + 1); }
-    const b = [...n].sort((x, y) => y[1] - x[1])[0];
-    return b ? ok.get(b[0]) : null;
+// Тема группы. Темы бывают двух видов: одного исполнителя («Эпидемия») и сборные («Тяжёлое и боевое»).
+//  1. есть тема этого исполнителя — туда;  2. сборная, где у него уже лежит несколько песен;
+//  3. в группе принято заводить темы исполнителям — новая тема (для альбома или трёх песен и больше);
+//  4. таких тем нет вовсе — сборная, где лежат похожие.  Иначе — общая тема.
+// В тему ДРУГОГО исполнителя — никогда, даже если он похож: «Ангел-Хранитель» так попал в «Эпидемию»
+export function topicFor(artist, n = 1, album = false) {
+  if (!artist || VA.test(artist) || /^неизвестный исполнитель$/i.test(artist)) return null;
+  const own = topicByName(artist);
+  if (own) return own;
+  const solo = soloTopics(), mix = new Map(C.topics.filter((x) => x !== C.favTopic && x.id !== 1 && !solo.has(x.id)).map((x) => [x.id, x]));
+  const vote = (ans, min) => {
+    const m = new Map();
+    for (const an of ans) { const a = artistByKey(an); if (a) for (const t of a.tracks) if (t.tps) for (const id of t.tps) if (mix.has(id)) m.set(id, (m.get(id) || 0) + 1); }
+    const b = [...m].sort((x, y) => y[1] - x[1])[0];
+    return b && b[1] >= min ? mix.get(b[0]) : null;
   };
-  const an = norm(artist), a = artistByKey(an);
+  const a = artistByKey(norm(artist)), home = a ? vote([a.an], solo.size ? 3 : 1) : null;
+  if (home) return home;
+  if (solo.size) return album || n >= 3 ? { id: 0, title: artist, make: true } : a ? vote([a.an], 1) : null;
   if (!a) return null;
   let near = [];
   try { near = similar(a.an, 8).concat(related(a.an, 8)); } catch (e) {}
-  return vote([a.an]) || vote([...new Set(near)]);
+  return vote([...new Set(near)], 1);
 }
 const tagWord = (g) => g.split(/[;,/|]/).map((x) => x.trim().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')).filter((x) => x && !/^\d+$/.test(x)).slice(0, 4).map((x) => '#' + x).join(' ');
 export function caption(g, n) {
@@ -151,6 +159,7 @@ async function finish() {
   images = [];
   if (n) { add.cur = 'обновляю каталог'; emit(true); try { await sync(true); } catch (e) {} }
   await catchUp();
+  rekey((k) => { const v = C.byKey.get(k); return v && v.key !== k && isInbox(k) ? v.key : k; });
   if (add.reading) return; // пока сверялись, добавили ещё
   add.active = false; add.cur = '';
   log('добавление: отправлено ' + n + ', уже было ' + add.dup + ', не вышло ' + (add.failed + add.bad) + (add.stop ? ' (остановлено)' : ''));
@@ -222,6 +231,47 @@ export async function takeInbox(now = false) {
 }
 export async function makeInbox() { await B.createTopic(INBOX); await syncTopics(); if (!inboxTopic()) { await sleep(1500); await syncTopics(); } return inboxTopic(); }
 export const inboxLink = () => { const t = inboxTopic(); return t ? B.topicLink(t.id) : ''; };
+// новая тема исполнителя; не дали создать — песни идут в общую тему
+async function makeTopic(tp) {
+  tp.make = false;
+  try {
+    await B.createTopic(tp.title.slice(0, 100)); await syncTopics();
+    let t = topicByName(tp.title); if (!t) { await sleep(1500); await syncTopics(); t = topicByName(tp.title); }
+    if (!t) throw new Error('тема не появилась');
+    tp.id = t.id; tp.title = t.title; log('добавление: новая тема «' + t.title + '»');
+  } catch (e) { log('добавление: тему «' + tp.title + '» не создать — ' + (e.errorMessage || e.message) + ', кладу в общую'); tp.none = true; }
+}
+// ♥ и плейлисты помнят номер поста. Пост переехал — переписываем на новый, чтобы «Разобрать» можно было чистить
+function rekey(f) {
+  let n = 0;
+  const m = (l) => l.map((k) => { const v = f(k); if (v !== k) n++; return v; }).filter((k, i, a) => a.indexOf(k) === i);
+  const L = m(lib.likes), U = m(lib.unlikes), P = lib.playlists.map((p) => m(p.tracks));
+  if (!n) return;
+  lib.likes = L; lib.unlikes = U; lib.playlists.forEach((p, i) => { p.tracks = P[i]; });
+  saveLib(); log('«Разобрать»: ♥ и плейлисты ведут на новое место: ' + n);
+}
+// Легло не туда (в тему другого исполнителя): убираем из неё СВОИ посты — только те, чей оригинал точно цел в «Разобрать», —
+// и раскладываем заново. → сколько песен убрано
+export async function relocate() {
+  if (add.active || inboxState.checking) return 0;
+  const groups = misplaced(); let n = 0;
+  inboxState.checking = true;
+  try {
+    for (const g of groups) {
+      const alive = new Set(await B.aliveIn(g.items.map((x) => x.src), inboxTopic().id)), ids = g.items.filter((x) => alive.has(x.src)).map((x) => x.id);
+      for (const x of g.items) if (!alive.has(x.src)) markGone('g' + x.src); // оригинала уже нет — эту песню не трогаем
+      if (!ids.length) continue;
+      const all = ids.length === g.items.length, del = await B.deleteOwn(all ? ids.concat(g.photos) : ids, g.topic.id);
+      for (const id of del) markGone('g' + id);
+      const back = new Map(g.items.filter((x) => del.includes(x.id)).map((x) => ['g' + x.id, 'g' + x.src]));
+      rekey((k) => back.get(k) || k);
+      n += ids.filter((id) => del.includes(id)).length;
+    }
+  } finally { inboxState.checking = false; }
+  log('«Разобрать»: убрано не из той темы ' + n);
+  if (n) { goneNoted(); store.del('inbox'); await takeInbox(true); }
+  return n;
+}
 async function readFwd(x) {
   const i = await B.groupFile(x.r.id); x.file.name = i.name;
   if (i.voice) return false;
@@ -253,7 +303,11 @@ async function run(music) {
   }
   if (!items.length) { emit(true); return; }
   const gs = group(items);
-  for (const g of gs) g.topic = topicFor(g.artist);
+  // у исполнителя одна тема на всю пачку: и для альбомов, и для отдельных песен
+  const per = new Map();
+  for (const g of gs) { const k = norm(g.artist), p = per.get(k) || per.set(k, { n: 0, al: false, a: g.artist }).get(k); p.n += g.items.length; p.al = p.al || !!g.album; }
+  for (const p of per.values()) p.topic = topicFor(p.a, p.n, p.al);
+  for (const g of gs) g.topic = per.get(norm(g.artist)).topic;
   add.groups.push(...gs); add.total += items.length; emit(true);
   log('добавление: файлов ' + music.length + ' → ' + gs.filter((g) => g.album).length + ' альбомов, ' + gs.filter((g) => !g.album).reduce((n, g) => n + g.items.length, 0) + ' отдельных песен');
   for (const g of gs) {
@@ -263,6 +317,7 @@ async function run(music) {
       const left = g.items.filter((x) => !groupHas(x.tag, x.r.s)), n = g.items.length - left.length;
       if (n) { add.dup += n; add.total -= n; g.items = left; if (!left.length) { g.st = 'ok'; emit(true); continue; } }
     }
+    if (g.topic && g.topic.make) await makeTopic(g.topic);
     g.st = 'up'; emit(true);
     let cover = null;
     const ph = g.album && g.items.every((x) => x.ph && x.ph.id === g.items[0].ph.id) ? g.items[0].ph : null;

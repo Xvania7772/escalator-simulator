@@ -51,7 +51,7 @@ export async function familyInvite() { await sleep(500); return { code: 'B'.repe
 // «Добавить музыку»: в тесте пост сразу появляется в группе. window.__mockAddErr — ошибка вместо отправки
 const addId = () => Math.max(...DATA.g.audio.map((r) => r.id), ...DATA.g.photo.map((r) => r.id)) + 1;
 const addErr = () => { if (window.__mockAddErr) { const e = new Error(window.__mockAddErr); e.errorMessage = window.__mockAddErr; if (/WAIT|раз/.test(e.message)) window.__mockAddErr = ''; throw e; } };
-export async function addPhoto(blob, cap, topic) { await sleep(20); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic, _k: undefined }); (window.__added = window.__added || []).push({ photo: blob.size, cap, topic }); }
+export async function addPhoto(blob, cap, topic) { await sleep(20); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic, _k: undefined, _own: 1 }); (window.__added = window.__added || []).push({ photo: blob.size, cap, topic }); }
 export async function addAudio(file, m, thumb, onProgress, stopped) {
   for (let i = 1; i <= 4; i++) { await sleep(window.__mockUpl || 10); if (stopped()) throw new Error('остановлено'); onProgress(i / 4); }
   addErr(); DATA.g.audio.push({ id: addId(), a: m.a, t: m.t, d: m.d, s: file.size, tp: m.topic, th: !!thumb, dt: Math.floor(Date.now() / 1000) }); (window.__added = window.__added || []).push({ ...m, thumb: thumb ? thumb.size : 0 });
@@ -61,9 +61,11 @@ window.__fwd = (l) => { for (const x of l) if (x.cap) DATA.g.photo.push({ id: ad
 const fw = (id) => DATA.g.audio.find((r) => r.id === id);
 export async function groupFile(id) { await sleep(window.__mockLag || 10); return { name: fw(id)._f.name, voice: false }; }
 export async function groupPart(id, o, n) { await sleep(window.__mockLag || 10); window.__parts = (window.__parts || 0) + 1; return fw(id)._f.bytes.slice(o, o + n); }
-export async function copyAudio(id, topic) { await sleep(window.__mockUpl || 10); addErr(); const r = fw(id); DATA.g.audio.push({ id: addId(), a: r.a, t: r.t, d: r.d, s: r.s, tp: topic, th: false, dt: 0 }); (window.__added = window.__added || []).push({ copy: r.t, topic }); }
-export async function copyPhoto(id, cap, topic) { await sleep(10); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic }); (window.__added = window.__added || []).push({ copyPhoto: id, cap, topic }); }
-export async function createTopic() { await sleep(200); if (window.__mockNoTopic) { const e = new Error('CHAT_ADMIN_REQUIRED'); e.errorMessage = e.message; throw e; } window.__mockInbox = true; }
+export async function copyAudio(id, topic) { await sleep(window.__mockUpl || 10); addErr(); const r = fw(id); DATA.g.audio.push({ id: addId(), a: r.a, t: r.t, d: r.d, s: r.s, tp: topic, th: false, dt: 0, _own: 1 }); (window.__added = window.__added || []).push({ copy: r.t, topic }); }
+export async function copyPhoto(id, cap, topic) { await sleep(10); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic, _own: 1 }); (window.__added = window.__added || []).push({ copyPhoto: id, cap, topic }); }
+export async function aliveIn(ids, topic) { await sleep(20); return ids.filter((i) => DATA.g.audio.some((r) => r.id === i && r.tp === topic)); }
+export async function deleteOwn(ids, topic) { await sleep(20); const own = (r) => r._own && r.tp === topic && ids.includes(r.id), out = [...DATA.g.audio, ...DATA.g.photo].filter(own).map((r) => r.id); for (const k of ['audio', 'photo']) DATA.g[k] = DATA.g[k].filter((r) => !own(r)); (window.__deleted = window.__deleted || []).push(...out); return out; }
+export async function createTopic(title) { await sleep(200); if (title !== 'Разобрать' && !window.__mockNoTopic) { (window.__topicsX = window.__topicsX || []).push({ id: 9100 + (window.__topicsX || []).length, title }); return; } if (window.__mockNoTopic) { const e = new Error('CHAT_ADMIN_REQUIRED'); e.errorMessage = e.message; throw e; } window.__mockInbox = true; }
 export async function topicLink(id) { return 'https://t.me/c/1/' + id; }
 export async function sendToMe() { await sleep(400); return 'Donald'; }
 export async function familyResetLink() { await sleep(300); }
@@ -81,7 +83,7 @@ export async function nowPush(h, text) { await sleep(30); localStorage.setItem('
 export async function resolve() { return { g: true, c: true }; }
 export function connected() { return true; }
 export async function topics() {
-  return [...(window.__mockInbox ? [{ id: 9000, title: 'Разобрать' }] : []), { id: 1, title: 'General' }, { id: 208, title: 'Любимое' }, { id: 1988, title: 'Мрачное и сюжетное' }, { id: 2069, title: 'Тяжёлое и боевое' }, { id: 2118, title: 'Лиричное и грустное' }];
+  return [...(window.__topicsX || []), ...(window.__mockInbox ? [{ id: 9000, title: 'Разобрать' }] : []), { id: 1, title: 'General' }, { id: 208, title: 'Любимое' }, { id: 1988, title: 'Мрачное и сюжетное' }, { id: 2069, title: 'Тяжёлое и боевое' }, { id: 2118, title: 'Лиричное и грустное' }];
 }
 export async function searchPage(src, kind, { q = '', offsetId = 0, minId = 0, limit = 100 } = {}) {
   await sleep(src === 'c' ? 120 : 30);

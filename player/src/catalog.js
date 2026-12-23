@@ -662,13 +662,43 @@ export async function sync(wait = false) { // wait — дождаться иду
 // на новом месте (inboxDone), сама тема среди тем группы не показывается
 export const INBOX = 'Разобрать';
 export const inboxTopic = () => topicList.find((t) => /^разобрать/i.test(t.title.trim())) || null;
+export const isInbox = (k) => { const tp = inboxTopic(), r = tp && k[0] === 'g' ? raw.g.audio.get(+k.slice(1)) : null; return !!r && r.tp === tp.id; };
+// тема по имени исполнителя («Эпидемия», «Король И Шут»)
+export const topicByName = (a) => { const f = foldArt(a); return (f && topicList.find((t) => t !== inboxTopic() && foldArt(t.title) === f)) || null; };
+// темы одного исполнителя: Map(id темы → его свёрнутое имя). Название — имя артиста из каталога, и его песни там есть
+export function soloTopics() {
+  const out = new Map();
+  for (const tp of C.topics) {
+    if (tp === C.favTopic || tp.id === 1) continue;
+    const f = foldArt(tp.title), hit = f ? tp.tracks.filter((t) => artFolds(t.a).some((x) => x === f)).length : 0;
+    if (hit && (hit >= 3 || hit >= tp.tracks.length / 2)) out.set(tp.id, f);
+  }
+  return out;
+}
+// Песни из «Разобрать», попавшие в тему чужого исполнителя: [{topic, artist, items: [{id, src}], photos}]; src — пост-оригинал
+export function misplaced() {
+  const ib = inboxTopic(), solo = soloTopics();
+  if (!ib || !solo.size) return [];
+  const orig = new Map(), out = new Map();
+  for (const r of raw.g.audio.values()) if (r.tp === ib.id && !isGone('g' + r.id)) orig.set(twin(r), r.id);
+  const ph = [...raw.g.photo.values()].filter((p) => solo.has(p.tp) && !isGone('g' + p.id));
+  for (const r of raw.g.audio.values()) {
+    const f = solo.get(r.tp), src = f && orig.get(twin(r));
+    if (!src || src > r.id || isGone('g' + r.id) || artFolds(r.a).some((x) => x.includes(f) || f.includes(x))) continue;
+    const k = r.tp + '|' + foldArt(splitArtists(r.a)[0]), g = out.get(k) || out.set(k, { topic: topicList.find((t) => t.id === r.tp), artist: splitArtists(r.a)[0], items: [], photos: [] }).get(k);
+    g.items.push({ id: r.id, src });
+  }
+  // обложки, которые выложил плеер: та же тема, подпись с тем же исполнителем и «Треков: N»
+  for (const g of out.values()) for (const p of ph) { const c = parseCaption('g', p.cap), at = g.items.some((x) => x.id > p.id && x.id - p.id <= 60); if (at && p.tp === g.topic.id && /\nТреков: \d+$/.test(p.cap) && foldArt(c.artist) === foldArt(g.artist)) g.photos.push(p.id); }
+  return [...out.values()];
+}
 const twin = (r) => r.s + '|' + r.t;
 function inboxDone() { // посты «Разобрать», у которых уже есть копия в другой теме: [[пост, копия]]
   const tp = inboxTopic(), out = [];
   if (!tp) return out;
   const mine = [], have = new Map();
-  for (const r of raw.g.audio.values()) if (r.tp === tp.id) mine.push(r); else have.set(twin(r), r);
-  for (const r of mine) { const c = have.get(twin(r)); if (c && !isGone('g' + c.id)) out.push([r, c]); }
+  for (const r of raw.g.audio.values()) if (r.tp === tp.id) mine.push(r); else if (!isGone('g' + r.id)) have.set(twin(r), r);
+  for (const r of mine) { const c = have.get(twin(r)); if (c) out.push([r, c]); }
   return out;
 }
 // ещё не разобранное, по порядку: [{r, photo: {id, cap} | null}]; after — последний разобранный пост
@@ -703,6 +733,7 @@ export function groupHas(tag, size) {
   }
   const a = foldArt(tag.a || ''), al = albFold(tag.al || '');
   return (ghM.get(norm(tag.t || '')) || []).some((r) => {
+    if (isGone('g' + r.id)) return false;
     if (r.s === size) return true;
     const b = foldArt(r.a || '');
     return !!a && !!b && (a.includes(b) || b.includes(a)) && Math.abs((r.d || 0) - (tag.d || 0)) <= 2 && (!al || !!(r.al && albFold(r.al.title) === al));

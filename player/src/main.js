@@ -43,7 +43,7 @@ const backend = {
   historyPage: async (...a) => { await ready; return impl.historyPage(...a); },
   download: async (...a) => { await ready; return impl.download(...a); },
   cover: async (...a) => { await ready; return impl.cover(...a); },
-  ...Object.fromEntries(['groupFile', 'groupPart', 'copyAudio', 'copyPhoto', 'createTopic', 'topicLink'].map((k) => [k, async (...a) => { await ready; return impl[k](...a); }])),
+  ...Object.fromEntries(['groupFile', 'groupPart', 'copyAudio', 'copyPhoto', 'createTopic', 'topicLink', 'aliveIn', 'deleteOwn'].map((k) => [k, async (...a) => { await ready; return impl[k](...a); }])),
   addPhoto: async (...a) => { await ready; return impl.addPhoto(...a); },
   addAudio: async (...a) => { await ready; return impl.addAudio(...a); },
   sendToMe: async (...a) => { await ready; return impl.sendToMe(...a); },
