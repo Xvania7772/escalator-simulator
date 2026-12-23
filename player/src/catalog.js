@@ -657,13 +657,49 @@ export async function sync(wait = false) { // wait — дождаться иду
     if (document.hidden) rebuildLater(); else rebuild();
   } finally { syncing = false; }
 }
+// ---------- тема «Разобрать» ----------
+// Сюда пересылают музыку, плеер раскладывает её по остальным темам (addmusic.js). Разобранное в каталоге видно только
+// на новом месте (inboxDone), сама тема среди тем группы не показывается
+export const INBOX = 'Разобрать';
+export const inboxTopic = () => topicList.find((t) => /^разобрать/i.test(t.title.trim())) || null;
+const twin = (r) => r.s + '|' + r.t;
+function inboxDone() { // посты «Разобрать», у которых уже есть копия в другой теме: [[пост, копия]]
+  const tp = inboxTopic(), out = [];
+  if (!tp) return out;
+  const mine = [], have = new Map();
+  for (const r of raw.g.audio.values()) if (r.tp === tp.id) mine.push(r); else have.set(twin(r), r);
+  for (const r of mine) { const c = have.get(twin(r)); if (c && !isGone('g' + c.id)) out.push([r, c]); }
+  return out;
+}
+// ещё не разобранное, по порядку: [{r, photo: {id, cap} | null}]; after — последний разобранный пост
+export function inboxNew(after) {
+  const tp = inboxTopic();
+  if (!tp) return [];
+  const done = new Set(inboxDone().map((x) => x[0].id)), ph = [...raw.g.photo.values()].filter((p) => p.tp === tp.id).sort((a, b) => a.id - b.id);
+  return [...raw.g.audio.values()].filter((r) => r.tp === tp.id && r.id > after && !done.has(r.id) && !isGone('g' + r.id)).sort((a, b) => a.id - b.id)
+    .map((r) => { const p = ph.filter((x) => x.id < r.id).pop(); return { r, photo: p && r.id - p.id <= 60 ? { id: p.id, ...parseCaption('g', p.cap) } : null }; });
+}
+export async function syncTopics() { const t = await B.topics(); if (t.length) { if (JSON.stringify(t) !== JSON.stringify(topicList)) dirty = true; topicList = t; await db.put('kv', 'topics', t); } }
+// Только новое в группе, без остальных каналов: один короткий запрос. false — идёт полная сверка
+export async function syncGroup(withTopics) { // withTopics — нажали кнопку: темы тоже, и дождаться идущей сверки
+  for (let k = 0; withTopics && syncing && k < 200; k++) await sleep(300);
+  if (syncing || !meta['g:hist'].done) return false;
+  syncing = true;
+  try {
+    if (withTopics) await syncTopics();
+    await syncHist('g', null);
+  } finally { syncing = false; }
+  if (dirty) rebuildLater();
+  return true;
+}
 // Есть ли такой файл в группе (для «Добавить музыку»): тот же размер и название — тот же файл; или та же песня того же
 // исполнителя с той же длительностью (±2 с) в том же альбоме; у песни без альбома — где угодно в группе
 let ghN = -1, ghV = -1, ghM = null;
 export function groupHas(tag, size) {
   if (ghN !== raw.g.audio.size || ghV !== C.version) {
     ghM = new Map(); ghN = raw.g.audio.size; ghV = C.version;
-    for (const r of raw.g.audio.values()) { const k = norm(r.t); (ghM.get(k) || ghM.set(k, []).get(k)).push(r); }
+    const ib = inboxTopic();
+    for (const r of raw.g.audio.values()) { if (ib && r.tp === ib.id) continue; const k = norm(r.t); (ghM.get(k) || ghM.set(k, []).get(k)).push(r); }
   }
   const a = foldArt(tag.a || ''), al = albFold(tag.al || '');
   return (ghM.get(norm(tag.t || '')) || []).some((r) => {
@@ -918,8 +954,10 @@ async function rebuildOnce(background) {
   // порядок важен: при совпадении трека основным остаётся первый (группа, clubfanlossless, musicbox161, чат)
   for (const src of SRCS) {
     // удалённые из канала посты (плеер узнал, когда не смог их скачать) в каталог не берём
-    const gone = goneIds(src);
+    let gone = goneIds(src);
     byKey.hide(src, gone);
+    const moved = src === 'g' ? inboxDone() : [];
+    if (moved.length) gone = new Set([...gone, ...moved.map((x) => x[0].id)]);
     const photos = [...raw[src].photo.values()].filter((p) => !gone.has(p.id)).sort((a, b) => a.id - b.id);
     await pause();
     // огромные файлы каналов (WAV/hi-res по 0,5–1 ГБ) iPhone не удержит в памяти — их не показываем
@@ -993,6 +1031,8 @@ async function rebuildOnce(background) {
       }
     }
   }
+  // ♥ и очередь помнят пост из «Разобрать» — ведём к тому же треку на новом месте
+  for (const [r, c] of inboxDone()) { const v = byKey.get('g' + c.id); if (v && r.key) byKey.setT(r, v); }
   // места удалённых постов в альбомах: живая копия той же песни (с проверкой перезаписей, как в findDup) или ничего
   if (ghosts.length) {
     const hit = new Set();
@@ -1220,7 +1260,8 @@ function publish({ tracks, byKey, artists, albums, genres, alias, owns, backgrou
   let gTracks = tracks.slice(0, nG);
   const gOwn = owns.filter((t) => t.src === 'g' && t.tps);
   if (gOwn.length) gTracks = gTracks.concat(gOwn).sort((a, b) => a.id - b.id);
-  C.topics = topicList.map((tp) => ({ id: tp.id, title: tp.title, tracks: gTracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
+  const ib = inboxTopic();
+  C.topics = topicList.filter((tp) => tp !== ib).map((tp) => ({ id: tp.id, title: tp.title, tracks: gTracks.filter((t) => t.tps && t.tps.has(tp.id)) }))
     .filter((x) => x.tracks.length);
   C.favTopic = C.topics.find((x) => /любим/i.test(x.title)) || null;
   rebuildLikes();

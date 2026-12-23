@@ -7,7 +7,7 @@ import { personTag, enableLibSync } from './libsync.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
 import { $, h, tg, norm, fmtDur, plural, hash, store, log, logText, attachLog, haptic, crumb, isGone } from './util.js';
-import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, coverBigUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
+import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLocal, searchServer, channelComplete, coverUrl, coverNowUrl, coverBigUrl, onStage, hasCover, isLiked, likedTracks, indexStats, resetIndex, sync, ownerNow, inboxTopic, covStats, clearCovers, catalogBytes, catalogBuilt, artistReport, albumReport, RT_NAME } from './catalog.js';
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
@@ -20,7 +20,7 @@ import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
 import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
-import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked } from './addmusic.js';
+import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked, takeInbox, makeInbox, inboxLink, inboxState } from './addmusic.js';
 import { setQueueDepth } from './player.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
@@ -920,7 +920,7 @@ const VIEWS = {
     if (seg === 'pl') {
       add(body,
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
-        ownerNow() ? h('div', { class: 'row', onclick: () => go('addmusic') }, h('div', { class: 'cov sm add' }, icon('note', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Добавить музыку'), h('div', { class: 'ts' }, addJob.active ? 'добавляется: ' + addJob.done + ' из ' + addJob.total : pcNow ? 'перетащите файлы или папки в окно — разложит сам' : 'файлы с телефона — разложит сам'))) : null,
+        ownerNow() ? h('div', { class: 'row', onclick: () => go('addmusic') }, h('div', { class: 'cov sm add' }, icon('note', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Добавить музыку'), h('div', { class: 'ts' }, addJob.active ? 'добавляется: ' + addJob.done + ' из ' + addJob.total : pcNow ? 'перешлите в Telegram или перетащите в окно' : 'перешлите в Telegram или выберите файлы'))) : null,
         h('div', { class: 'row', onclick: () => go('plimport') }, h('div', { class: 'cov sm add' }, icon('dl', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Перенести плейлист'), h('div', { class: 'ts' }, 'из Яндекс Музыки, Spotify и других — списком или файлом'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         lib.albums.length ? listRow('Любимые альбомы', plural(savedAlbums().length, 'альбом', 'альбома', 'альбомов'), () => go('salbums'), icon('heart', 22)) : null,
@@ -1041,6 +1041,23 @@ const VIEWS = {
     const stop = h('button', { class: 'btn', onclick: () => { stopAdd(); } }, 'Остановить');
     const zone = h('div', { class: 'am-zone', onclick: () => file.click() }, icon('note', 34), h('b', null, pcNow ? 'Перетащите сюда музыку' : 'Выберите музыку'),
       h('small', null, pcNow ? 'файлы или целые папки, хоть вперемешку' : 'FLAC, MP3, M4A — можно сразу много'));
+    // пересылка: тема «Разобрать» в группе
+    const fwd = h('div', { class: 'am-fwd' });
+    const openTg = async () => { const u = await inboxLink(); if (!u) return; if (tg && tg.initData && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, '_blank'); };
+    const fwdDraw = () => {
+      const t = inboxTopic();
+      const go1 = h('button', { class: 'btn pri', onclick: async () => {
+        const was = go1.textContent; go1.disabled = true; go1.textContent = t ? 'Смотрю…' : 'Создаю…';
+        try {
+          if (!t) { if (!await makeInbox()) throw new Error('тема не появилась'); toast('Готово: пересылайте в «Разобрать»'); fwdDraw(); return; }
+          if (addJob.active) return;
+          if (!await takeInbox(true)) toast(inboxState.checking ? 'Уже смотрю' : 'В «Разобрать» нет ничего нового');
+        } catch (e) { const m = e.errorMessage || e.message; log('тема «Разобрать»: ' + m); toast(/ADMIN|FORBIDDEN|RIGHT/.test(m) ? 'Плееру нельзя создавать темы. Создайте в группе тему «Разобрать» сами' : 'Не вышло: ' + m); } finally { go1.disabled = false; go1.textContent = was; }
+      } }, t ? 'Разобрать сейчас' : 'Создать тему «Разобрать»');
+      fill(fwd, h('b', null, 'Переслать из Telegram'), h('div', { class: 'sub' }, t ? 'Выделите песни в любом чате → «Переслать» → группа «Моя музыка» → тема «Разобрать». Плеер разложит их сам, пока открыт или когда откроете.' : 'Плеер заведёт в группе «Моя музыка» тему «Разобрать»: пересылайте туда песни из любых чатов, он разложит их по альбомам и темам.'),
+        h('div', { class: 'pbtns' }, go1, t ? h('button', { class: 'btn', onclick: openTg }, 'Открыть тему') : null));
+    };
+    fwdDraw();
     let rows = [];
     const sub = (g) => plural(g.items.length, 'трек', 'трека', 'треков') + (g.year ? ' · ' + g.year : '') + ' · ' + (g.topic ? 'в «' + g.topic.title + '»' : 'в общую тему') + (g.st === 'up' ? ' · ' + g.sent + ' из ' + g.items.length : g.st === 'ok' ? ' · готово' : g.st === 'err' ? ' · не всё: ' + g.sent + ' из ' + g.items.length : '');
     const upd = (big) => {
@@ -1049,7 +1066,7 @@ const VIEWS = {
       const what = j.err ? 'Остановлено: ' + j.err : j.active && j.stop ? 'Останавливаю…' : j.active && !j.total ? 'Читаю файлы: ' + j.readN + ' из ' + (j.readN + j.reading)
         : j.active ? (j.done >= j.total && j.cur ? 'Почти готово: ' + j.cur : 'Добавляю ' + Math.min(j.total, j.done + j.failed + 1) + ' из ' + j.total + (j.cur ? ': ' + j.cur : '')) : j.readN ? (j.done ? 'Добавлено: ' + plural(j.done, 'трек', 'трека', 'треков') : 'Ничего нового') : '';
       fill(head, what ? h('div', { class: 'am-w' }, what) : null, tail ? h('div', { class: 'sub' }, tail) : null, j.active ? h('div', { class: 'am-bar' }, bar) : null,
-        j.active ? h('div', { class: 'sub' }, 'Плеер можно свернуть или слушать дальше, но не закрывать. Закроете — бросьте то же ещё раз: готовое он пропустит') : null);
+        j.active && j.inbox ? h('div', { class: 'sub' }, 'Закроете плеер — продолжит, когда откроете') : j.active ? h('div', { class: 'sub' }, 'Плеер можно свернуть или слушать дальше, но не закрывать. Закроете — бросьте то же ещё раз: готовое он пропустит') : null);
       bar.style.width = pc + '%'; stop.style.display = j.active && !j.stop ? '' : 'none';
       if (big || rows.length !== j.groups.length) {
         rows = j.groups.map((g) => h('div', { class: 'row', onclick: () => { const a = artistByKey(norm(g.artist)); if (g.sent && !j.active && a) go('artist', { an: a.an }); } },
@@ -1061,9 +1078,8 @@ const VIEWS = {
     let seen = false;
     const off = onAdd((big) => { if (zone.isConnected) seen = true; else if (seen) { off(); return; } upd(big); });
     upd(true);
-    return h('div', { class: 'view' }, header('Добавить музыку', 'в группу «Моя музыка»'), zone, file, dir,
+    return h('div', { class: 'view' }, header('Добавить музыку', 'в группу «Моя музыка»'), head, list, fwd, zone, file, dir,
       h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: () => file.click() }, 'Выбрать файлы'), pcNow ? h('button', { class: 'btn', onclick: () => dir.click() }, 'Папка') : null, stop),
-      head, list,
       h('div', { class: 'sub imp-hint' }, 'Исполнителя, альбом, порядок и обложку берёт из самих файлов, а если там пусто — из имён файлов и папки. Тему группы — ту, где у вас уже лежит этот исполнитель. Что уже есть в группе, второй раз не добавляет.'));
   },
 
@@ -2555,11 +2571,11 @@ dropZone();
 let addAsk = false;
 onAdd(() => {
   if (addAsk === addJob.active) return;
-  addAsk = addJob.active;
+  addAsk = addJob.active && !addJob.inbox; if (addJob.active && !addAsk) { addAsk = true; return; }
   try { if (tg && tg.initData && tg.isVersionAtLeast('6.2')) { if (addAsk) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); } } catch (e) {}
   if (!addAsk && addJob.done && top().v !== 'addmusic') toast('Добавлено: ' + plural(addJob.done, 'трек', 'трека', 'треков'));
 });
-addEventListener('beforeunload', (e) => { if (addJob.active) e.preventDefault(); });
+addEventListener('beforeunload', (e) => { if (addJob.active && !addJob.inbox) e.preventDefault(); });
 function queueView() {
   const box = h('div', { class: 'queue' });
   const nowT = current();

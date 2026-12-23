@@ -2,8 +2,8 @@
 // отправляет в группу «Моя музыка»: обложка с подписью «Артист - Альбом (год)», за ней треки. Такие посты каталог и так
 // понимает (catalog.js), отдельного списка нигде нет. Тема группы — та, где этот исполнитель уже лежит.
 // На телефоне и ПК ничего не хранится: закрыли плеер посередине — бросьте то же ещё раз, готовое пропустится (groupHas).
-import { log, sleep, busy, norm, hash } from './util.js';
-import { C, groupHas, splitArtists, artistByKey, sync } from './catalog.js';
+import { log, sleep, busy, norm, hash, store } from './util.js';
+import { C, INBOX, groupHas, splitArtists, artistByKey, sync, syncGroup, syncTopics, inboxTopic, inboxNew, ownerNow } from './catalog.js';
 import { related, similar } from './mixes.js';
 import { readTags, baseDir } from './tags.js';
 import { noNet, netWait } from './net.js';
@@ -14,7 +14,7 @@ const AUDIO = /\.(flac|mp3|m4a|aac|wav|og[ga]|opus|alac)$/i, IMAGE = /\.(jpe?g|p
 const MAX_FILE = 400 * 1048576; // больше плеер не проиграет (iPhone не удержит)
 const MIME = { flac: 'audio/flac', mp3: 'audio/mpeg', m4a: 'audio/mp4', alac: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg' };
 // groups: [{ artist, album, year, topic: {id, title} | null, items: [{file, tag, st}], st: '' | 'up' | 'ok' | 'err' , sent}]
-export const add = { active: false, reading: 0, readN: 0, groups: [], total: 0, done: 0, failed: 0, dup: 0, bad: 0, frac: 0, cur: '', err: '', stop: false };
+export const add = { active: false, reading: 0, readN: 0, groups: [], total: 0, done: 0, failed: 0, dup: 0, bad: 0, frac: 0, cur: '', err: '', stop: false, inbox: false };
 const subs = new Set();
 export const onAdd = (f) => { subs.add(f); return () => subs.delete(f); };
 const emit = (big) => subs.forEach((f) => { try { f(big); } catch (e) { log('добавление: ' + e.message); } });
@@ -116,7 +116,7 @@ async function drawn(g) { // своей нет — рисуем: без фото
   put(g.artist, 40, put(g.album, 76, 90, 1), 0.75);
   return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
 }
-async function picOf(x) { const p = (await readTags(x.file, true)).pic; return p && p.bytes.length > 100 ? new Blob([p.bytes], { type: p.mime || 'image/jpeg' }) : null; }
+async function picOf(x) { const p = (await readTags(x.file, true)).pic; if (x.r) x.file.free(); return p && p.bytes.length > 100 ? new Blob([p.bytes], { type: p.mime || 'image/jpeg' }) : null; }
 let images = []; // картинки из папок: [{file, dir}]
 async function coverFor(g) {
   for (const x of g.items.slice(0, 3)) { try { const p = await picOf(x); if (p) return await jpeg(p, 1280, 0.9); } catch (e) {} }
@@ -135,12 +135,15 @@ export function addFiles(files) {
   const music = files.filter((x) => AUDIO.test(x.file.name) && !/^\._/.test(x.file.name));
   if (!music.length) return 0;
   if (add.active && add.stop) return -1; // ещё останавливается прошлое
-  if (!add.active) { Object.assign(add, { active: true, reading: 0, readN: 0, groups: [], total: 0, done: 0, failed: 0, dup: 0, bad: 0, frac: 0, cur: '', err: '', stop: false }); images = []; }
+  if (!add.active) begin(false);
+  add.inbox = false;
   images.push(...files.filter((x) => IMAGE.test(x.file.name)));
   add.reading += music.length; emit(true);
-  chain = chain.then(() => run(music)).catch((e) => { log('добавление: ' + (e.message || e)); add.err = e.message || String(e); }).then(() => { if (!add.reading) finish(); });
+  start(music);
   return music.length;
 }
+function begin(inbox) { Object.assign(add, { active: true, reading: 0, readN: 0, groups: [], total: 0, done: 0, failed: 0, dup: 0, bad: 0, frac: 0, cur: '', err: '', stop: false, inbox }); images = []; }
+function start(music) { return (chain = chain.then(() => run(music)).catch((e) => { if (add.stop && e.message === 'остановлено') return; log('добавление: ' + (e.message || e)); add.err = e.message || String(e); }).then(() => { if (!add.reading) return finish(); })); }
 export function stopAdd() { if (!add.active) return; add.stop = true; emit(true); }
 async function finish() {
   if (!add.active) return;
@@ -152,11 +155,84 @@ async function finish() {
   log('добавление: отправлено ' + n + ', уже было ' + add.dup + ', не вышло ' + (add.failed + add.bad) + (add.stop ? ' (остановлено)' : ''));
   emit(true);
 }
+// ---------- тема «Разобрать» ----------
+// Пересланный файл: теги читаем из его начала прямо в Telegram, кусками по 128 КБ; в памяти — куски одного файла
+const PART = 131072;
+class TgFile {
+  constructor(r, name) { this.mid = r.id; this.size = r.s; this.name = name; this.parts = new Map(); }
+  slice(a, b) { return { arrayBuffer: () => this.read(a, Math.min(b, this.size)) }; }
+  async read(a, b) {
+    const out = new Uint8Array(Math.max(0, b - a)), ids = [];
+    for (let i = Math.floor(a / PART); i * PART < b; i++) ids.push(i);
+    let k = 0;
+    const w = async () => {
+      while (k < ids.length) {
+        const i = ids[k++];
+        if (!this.parts.has(i)) { while (busy.loading && !add.stop) await sleep(300); this.parts.set(i, await B.groupPart(this.mid, i * PART, PART)); }
+        const p = this.parts.get(i), at = i * PART, s = Math.max(a, at), e = Math.min(b, at + p.length);
+        if (e > s) out.set(p.subarray(s - at, e - at), s - a);
+      }
+    };
+    await Promise.all([w(), w(), w()]);
+    return out.buffer;
+  }
+  free() { this.parts.clear(); }
+}
+// чужая ли подпись над песней: «Артист - Альбом» подходит, если артист тот же; без артиста — только «2001 - Альбом»
+function capOf(ph, tag) {
+  if (!ph || !ph.title) return null;
+  const a = norm(ph.artist), b = norm(tag.a);
+  if (a ? !VA.test(ph.artist) && !(b && (a.includes(b) || b.includes(a) || a.includes(norm(prim(tag.a))))) : !ph.year) return null;
+  return !tag.al || norm(tag.al).includes(norm(ph.title)) || norm(ph.title).includes(norm(tag.al)) ? ph : null;
+}
+export const inboxState = { paused: false, checking: false };
+const bad = new Set(); // не вышло в этом запуске — не долбим каждую минуту
+// now — нажали «Разобрать»: и после остановки, и то, что не вышло
+export async function takeInbox(now = false) {
+  if (!ownerNow() || add.active || inboxState.checking || noNet() || (inboxState.paused && !now)) return 0;
+  inboxState.checking = true;
+  let list = [], tp = null;
+  try {
+    if (now) { inboxState.paused = false; bad.clear(); }
+    if (!inboxTopic() && !now) return 0;
+    if (!await syncGroup(now)) { if (now) throw new Error('каталог ещё сверяется — нажмите чуть позже'); return 0; }
+    if (!(tp = inboxTopic())) return 0;
+    const top = store.json('inbox', null), after = top && top.t === tp.id ? top.id : 0;
+    const get = () => inboxNew(after).filter((x) => !bad.has(x.r.id));
+    // ещё пересылают — ждём, пока поток кончится: альбом лучше разобрать целиком
+    for (let k = 0; k < 30; k++) { const n = list.length; list = get(); if (!list.length || list.length === n) break; await sleep(5000); await syncGroup(); }
+    if (!list.length || add.active) return 0;
+    log('«Разобрать»: новых песен ' + list.length);
+    begin(true); add.reading = list.length; emit(true);
+  } finally { inboxState.checking = false; }
+  const music = list.map(({ r, photo }) => ({ r, photo, dir: '', file: new TgFile(r, '') }));
+  await start(music);
+  const halt = add.stop || !!add.err;
+  if (halt) inboxState.paused = true;
+  for (const x of music) if (x.err) bad.add(x.r.id);
+  // дальше этого поста смотреть не нужно (одно число). Что-то не вышло — в следующий раз пройдём ещё, готовое пропустится
+  if (!halt && !music.some((x) => x.err)) store.setJson('inbox', { t: tp.id, id: Math.max(...music.map((x) => x.r.id)) });
+  return music.length;
+}
+export async function makeInbox() { await B.createTopic(INBOX); await syncTopics(); if (!inboxTopic()) { await sleep(1500); await syncTopics(); } return inboxTopic(); }
+export const inboxLink = () => { const t = inboxTopic(); return t ? B.topicLink(t.id) : ''; };
+async function readFwd(x) {
+  const i = await B.groupFile(x.r.id); x.file.name = i.name;
+  if (i.voice) return false;
+  x.tag = await readTags(x.file, false, '', { t: i.name && x.r.t === i.name.replace(/\.[a-z0-9]+$/i, '') ? '' : x.r.t, a: /^неизвестный исполнитель$/i.test(x.r.a) ? '' : x.r.a });
+  x.file.free();
+  x.tag.d = x.r.d || x.tag.d;
+  const c = capOf(x.photo, x.tag);
+  if (c) { x.ph = c; x.tag.al = x.tag.al || c.title; x.tag.aa = x.tag.aa || c.artist; x.tag.y = x.tag.y || c.year; x.tag.g = x.tag.g || c.genres.join(';'); }
+  return true;
+}
 async function run(music) {
   const items = [];
   for (const x of music) {
     if (add.stop) { add.reading = 0; return; }
-    if (x.file.size > MAX_FILE || !x.file.size) { add.bad++; log('добавление: «' + x.file.name + '» — ' + (x.file.size ? 'больше 400 МБ' : 'пустой файл') + ', пропускаю'); } else {
+    if (x.r) {
+      try { if (!await readFwd(x)) add.bad++; else if (groupHas(x.tag, x.r.s)) add.dup++; else items.push(x); } catch (e) { add.bad++; x.err = e.errorMessage || e.message || String(e); log('«Разобрать»: «' + x.r.t + '» — ' + x.err); }
+    } else if (x.file.size > MAX_FILE || !x.file.size) { add.bad++; log('добавление: «' + x.file.name + '» — ' + (x.file.size ? 'больше 400 МБ' : 'пустой файл') + ', пропускаю'); } else {
       x.tag = await readTags(x.file, false, x.dir);
       if (!x.tag.d) x.tag.d = await duration(x.file);
       if (sent.has(sigOf(x)) || groupHas(x.tag, x.file.size)) add.dup++; else items.push(x);
@@ -170,12 +246,28 @@ async function run(music) {
   log('добавление: файлов ' + music.length + ' → ' + gs.filter((g) => g.album).length + ' альбомов, ' + gs.filter((g) => !g.album).reduce((n, g) => n + g.items.length, 0) + ' отдельных песен');
   for (const g of gs) {
     if (add.stop) return;
+    if (add.inbox && g.items[0].r) { // плеер открыт и на другом устройстве: оно могло уже разложить этот альбом
+      await syncGroup();
+      const left = g.items.filter((x) => !groupHas(x.tag, x.r.s)), n = g.items.length - left.length;
+      if (n) { add.dup += n; add.total -= n; g.items = left; if (!left.length) { g.st = 'ok'; emit(true); continue; } }
+    }
     g.st = 'up'; emit(true);
     let cover = null;
-    if (g.album) { cover = await coverFor(g); await tryHard((id) => B.addPhoto(cover, caption(g, g.items.length), g.topic ? g.topic.id : 0, id), 'обложка «' + g.album + '»'); }
+    const ph = g.album && g.items.every((x) => x.ph && x.ph.id === g.items[0].ph.id) ? g.items[0].ph : null;
+    if (ph) await tryHard((id) => B.copyPhoto(ph.id, caption(g, g.items.length), g.topic ? g.topic.id : 0, id), 'обложка «' + g.album + '»');
+    else if (g.album) { cover = await coverFor(g); await tryHard((id) => B.addPhoto(cover, caption(g, g.items.length), g.topic ? g.topic.id : 0, id), 'обложка «' + g.album + '»'); }
     for (const x of g.items) {
       if (add.stop) break;
       add.cur = x.tag.t; add.frac = 0; emit();
+      if (x.r) {
+        try { await tryHard((id) => B.copyAudio(x.r.id, g.topic ? g.topic.id : 0, id), '«' + x.tag.t + '»'); g.sent++; add.done++; } catch (e) {
+          if (add.stop) break;
+          x.err = e.errorMessage || e.message || String(e);
+          if (e.fatal) { g.st = 'err'; add.stop = true; throw e; }
+          add.failed++; log('«Разобрать»: «' + x.tag.t + '» — ' + x.err);
+        }
+        emit(); await sleep(500); continue;
+      }
       try {
         let th = null;
         try { const p = g.album ? cover : await picOf(x); if (p) th = await jpeg(p, 320, 0.82); } catch (e) {}

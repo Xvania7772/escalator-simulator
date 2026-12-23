@@ -1328,6 +1328,35 @@ export async function addAudio(file, m, thumb, onProgress, stopped, id) {
     new Api.DocumentAttributeAudio({ duration: m.d, title: m.t, performer: m.a }), new Api.DocumentAttributeFilename({ fileName: m.name })] }), '', m.topic, id, file);
 }
 
+// ---------- тема «Разобрать» (addmusic.js) ----------
+// Пересланное копируется внутри Telegram: файл не скачивается и не заливается. Качаем только его начало — с тегами
+const msgFile = async (id) => (await getMsg('g', id)).media.document;
+export async function groupFile(id) {
+  const d = await msgFile(id), at = d.attributes || [], fn = at.find((a) => a.className === 'DocumentAttributeFilename');
+  return { name: (fn && fn.fileName) || '', voice: at.some((a) => a.className === 'DocumentAttributeAudio' && a.voice) };
+}
+// ссылка на файл в сообщении живёт недолго: устарела — берём сообщение заново
+async function freshRef(id, f) {
+  try { return await f(); } catch (e) { if (!/FILE_REFERENCE/.test(e.errorMessage || e.message || '')) throw e; msgMem.delete('g' + id); return f(); }
+}
+export const groupPart = (id, offset, limit) => freshRef(id, async () => {
+  const d = await msgFile(id);
+  return getPart(new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }), d.dcId, offset, limit);
+});
+export const copyAudio = (id, topic, randomId) => freshRef(id, async () => {
+  const d = await msgFile(id);
+  await sendToGroup(new Api.InputMediaDocument({ id: new Api.InputDocument({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference }) }), '', topic, randomId, d);
+});
+export const copyPhoto = (id, message, topic, randomId) => freshRef(id, async () => {
+  const p = (await getMsg('g', id)).media.photo;
+  await sendToGroup(new Api.InputMediaPhoto({ id: new Api.InputPhoto({ id: p.id, accessHash: p.accessHash, fileReference: p.fileReference }) }), message, topic, randomId, p);
+});
+export async function createTopic(title) {
+  if (!peers.g) throw new Error('нет группы «Моя музыка»');
+  await retryPeer('g', (channel) => withTimeout(client.invoke(new Api.channels.CreateForumTopic({ channel, title, randomId: rid() })), 20000, 'новая тема'));
+}
+export const topicLink = async (id) => (peers.g ? 'https://t.me/c/' + peers.g.channelId + '/' + id : '');
+
 // ---------- логи семьи ----------
 const rid = () => BigInt(Date.now()) * BigInt(1000000) + BigInt(Math.floor(Math.random() * 1000000));
 export async function logPost(text) {

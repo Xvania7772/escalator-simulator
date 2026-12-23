@@ -10,7 +10,7 @@ import { loadLib } from './cloud.js';
 import { loadOffline, resumeDownloads, job } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
 import { lib } from './cloud.js';
-import { setAddBackend } from './addmusic.js';
+import { setAddBackend, takeInbox } from './addmusic.js';
 import { startLibSync } from './libsync.js';
 import { urlCode, installScreen, hideSplash, startupImage } from './install.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
@@ -43,6 +43,7 @@ const backend = {
   historyPage: async (...a) => { await ready; return impl.historyPage(...a); },
   download: async (...a) => { await ready; return impl.download(...a); },
   cover: async (...a) => { await ready; return impl.cover(...a); },
+  ...Object.fromEntries(['groupFile', 'groupPart', 'copyAudio', 'copyPhoto', 'createTopic', 'topicLink'].map((k) => [k, async (...a) => { await ready; return impl[k](...a); }])),
   addPhoto: async (...a) => { await ready; return impl.addPhoto(...a); },
   addAudio: async (...a) => { await ready; return impl.addAudio(...a); },
   sendToMe: async (...a) => { await ready; return impl.sendToMe(...a); },
@@ -196,6 +197,10 @@ window.alert = (m) => log('alert: ' + m);
     toast('Новое у подписок: ' + what + (n > 1 ? ' и ещё ' + (n - 1) : ''));
   };
   setTimeout(tellFollows, 3000);
+  // переслали музыку в тему «Разобрать» — раскладываем: при запуске, при возврате и раз в минуту, пока плеер на виду
+  const inbox = () => { if (!document.hidden) takeInbox().catch((e) => log('«Разобрать»: ' + (e.errorMessage || e.message))); };
+  setTimeout(inbox, 3000); setInterval(inbox, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(inbox, 4000); });
   // догоняем новые посты, пока приложение открыто
   let lastSync = Date.now();
   document.addEventListener('visibilitychange', () => {

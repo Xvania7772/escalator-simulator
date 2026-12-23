@@ -142,7 +142,8 @@ export function fromName(name, dir = '') {
   }
   return o;
 }
-export async function readTags(f, wantPic = false, dir = '') {
+// known — что о песне уже знает Telegram ({t, a}): важнее имени файла, но не тегов
+export async function readTags(f, wantPic = false, dir = '', known = {}) {
   const out = { t: '', a: '', al: '', aa: '', y: '', n: 0, disc: 0, g: '', d: 0, pic: null };
   try {
     const h = await rd(f, 0, 12), sig = asc(h, 0, 4);
@@ -153,6 +154,7 @@ export async function readTags(f, wantPic = false, dir = '') {
     else if (!/\.(wav|og[ga]|opus)$/i.test(f.name)) await id3v1(f, out);
   } catch (e) { /* битые теги — хватит имени файла */ }
   if (!wantPic) {
+    out.t = out.t || known.t || ''; out.a = out.a || known.a || '';
     const n = fromName(f.name, dir);
     // альбом из папки — только когда в тегах нет ни названия, ни альбома: у одиночных песен с тегами папка — «Загрузки»
     if (!out.t) { out.t = n.t; out.a = out.a || n.a || n.da || ''; out.al = out.al || n.al; out.y = out.y || n.y; }
