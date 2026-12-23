@@ -3,7 +3,7 @@
 // понимает (catalog.js), отдельного списка нигде нет. Тема группы — та, где этот исполнитель уже лежит.
 // На телефоне и ПК ничего не хранится: закрыли плеер посередине — бросьте то же ещё раз, готовое пропустится (groupHas).
 import { log, sleep, busy, norm, hash, store } from './util.js';
-import { C, INBOX, groupHas, splitArtists, artistByKey, sync, syncGroup, syncTopics, inboxTopic, inboxNew, ownerNow } from './catalog.js';
+import { C, INBOX, groupHas, splitArtists, artistByKey, sync, syncGroup, catchUp, syncTopics, inboxTopic, inboxNew, ownerNow } from './catalog.js';
 import { related, similar } from './mixes.js';
 import { readTags, baseDir } from './tags.js';
 import { noNet, netWait } from './net.js';
@@ -150,6 +150,7 @@ async function finish() {
   const n = add.done;
   images = [];
   if (n) { add.cur = 'обновляю каталог'; emit(true); try { await sync(true); } catch (e) {} }
+  await catchUp();
   if (add.reading) return; // пока сверялись, добавили ещё
   add.active = false; add.cur = '';
   log('добавление: отправлено ' + n + ', уже было ' + add.dup + ', не вышло ' + (add.failed + add.bad) + (add.stop ? ' (остановлено)' : ''));
@@ -202,7 +203,7 @@ export async function takeInbox(now = false) {
     const get = () => inboxNew(after).filter((x) => !bad.has(x.r.id));
     // ещё пересылают — ждём, пока поток кончится: альбом лучше разобрать целиком
     for (let k = 0; k < 30; k++) { const n = list.length; list = get(); if (!list.length || list.length === n) break; await sleep(5000); await syncGroup(); }
-    if (!list.length || add.active) return 0;
+    if (!list.length || add.active) { if (now) await catchUp(); return 0; }
     log('«Разобрать»: новых песен ' + list.length);
     // тот же файл переслали дважды — второй раз не читаем
     last = Math.max(...list.map((x) => x.r.id));

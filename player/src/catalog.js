@@ -729,9 +729,18 @@ const T_START = Date.now();
 // (лог: пересборка началась через 0.1 с после возврата и шла 7 с вместо 3)
 if (typeof document !== 'undefined') for (const ev of ['pointerdown', 'touchstart', 'scroll', 'keydown', 'visibilitychange']) document.addEventListener(ev, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
 const lateWake = (due) => { if (Date.now() - due > 5000) touchedAt = Date.now(); };
+// Своё, из группы, — другое дело: человек только что переслал песни и ищет их на экране. Раньше они ждали тех же полминуты
+// покоя, и за полчаса так и не появились (телефон всё время в руках, плеер открывали на минуту). Для них — 4 с покоя
+// и 8 с после запуска. Сколько треков группы ещё не на экране:
+export function groupBehind() {
+  let n = 0;
+  for (const id of raw.g.audio.keys()) if (C.byKey.get('g' + id) === undefined && !isGone('g' + id)) n++;
+  return n;
+}
+export async function catchUp() { if (C.full && groupBehind()) await rebuild(); }
 function rebuildLater() {
   if (lateT || building) return;
-  let due = Date.now() + 10000;
+  let due = Date.now() + 10000; // первый срок с запасом
   const tick = () => {
     lateT = null;
     if ((!dirty && !staleBuild) || building) return;
@@ -739,11 +748,12 @@ function rebuildLater() {
     // iOS замораживает таймеры в фоне: при возврате таймер срабатывает раньше visibilitychange
     // (лог: дособорка за 0.4 с до «развернули»). Сработал сильно позже срока — значит, только что развернули
     lateWake(due);
-    if (document.hidden || busy.loading || now - touchedAt < 30000 || now - T_START < 60000) { due = now + 10000; lateT = setTimeout(tick, 10000); return; }
-    log('добавляю в каталог новые посты (плеер без дела)');
-    rebuild(true);
+    const mine = groupBehind();
+    if (document.hidden || busy.loading || now - touchedAt < (mine ? 4000 : 30000) || now - T_START < (mine ? 8000 : 60000)) { const w = mine ? 2500 : 10000; due = now + w; lateT = setTimeout(tick, w); return; }
+    log(mine ? 'добавляю в каталог новое из группы: ' + mine : 'добавляю в каталог новые посты (плеер без дела)');
+    rebuild(!mine); // своё — сразу и на открытом экране (фоновая сборка обновляет только главную)
   };
-  lateT = setTimeout(tick, 10000);
+  lateT = setTimeout(tick, groupBehind() ? 2500 : 10000);
 }
 // канал целиком не индексируется — поиск по нему всегда дополняется сервером
 export function channelComplete() { return false; }
