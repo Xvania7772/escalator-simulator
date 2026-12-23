@@ -6,7 +6,7 @@ import { resolveMix, filterTracks, popularTracks, affinity, similar, followTrack
 import * as off from './offline.js';
 import { isOffline, noNet } from './net.js';
 import { levelOn, levelJob } from './level.js';
-import { createStream, streamCodec, streamKind } from './stream.js';
+import { createStream, streamCodec, streamKind, rawTime, isFlac } from './stream.js';
 import { getLyrics, lineAt } from './lyrics.js';
 import { probeFrames } from './flac.js';
 
@@ -693,11 +693,83 @@ function openStream(ent) {
   st.ent = ent;
   curStream = st; // ошибка аудио ещё до старта — тоже через st.fail
   endSilence();
-  srcAt = Date.now(); audio.src = st.url;
+  setSrc(st.url);
   ent.sink = (b, end, fin) => st.push(b, end, fin);
   if (ent.last) st.push(ent.last[0], ent.last[1], ent.last[2]);
   return st;
 }
+// ---------- без пауз между песнями (компьютер) ----------
+// Следующая песня дописывается в тот же поток сразу за последним сэмплом этой: браузер играет их как одну запись,
+// перехода не слышно. Один <audio> — одна общая шкала времени на несколько песен, поэтому на компьютере
+// audio.currentTime и audio.duration подменены временем внутри текущей песни: остальному плееру знать об этом не нужно.
+// iPhone не трогаем: там поток капризный, а фон только что стабилизирован.
+let tBase = 0, seam = null, seamT = null, seamBusy = false; // seam: { x — элемент очереди, t, ent, p — песня в потоке }
+export const canSeam = () => canVolume() && !window.ManagedMediaSource && !!window.MediaSource;
+export const seamOn = () => canSeam() && store.get('seam') !== '0';
+function setSrc(u) { tBase = 0; seam = null; srcAt = Date.now(); audio.src = u; }
+// готовый файл — тоже потоком: только к потоку можно дописать следующую песню. null — играть файлом
+async function seamStream(ent, url, my) {
+  try {
+    const u = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    if (my !== req || !isFlac(u)) return null;
+    ent.last = null;
+    const st = openStream(ent);
+    st.whole(u);
+    const w = await Promise.race([st.ready.then(() => ''), st.failed, sleep(4000).then(() => 'долго открывается')]);
+    if (!w && my === req) return st;
+    closeStream(st);
+    if (w) { log('без пауз: поток не пошёл (' + w + ') — играю файлом'); if (streamBroken(w)) store.set('stream_bad', String(window.APP_VER || '')); }
+  } catch (e) { log('без пауз: ' + e.message + ' — играю файлом'); }
+  return null;
+}
+// что пойдёт следом без паузы: то же, что выбрал бы next(); спорные случаи — обычным путём
+function seamNext() {
+  if (!seamOn() || pend || sleepTrack || P.repeat === 'one' || P.partial || waitingFull || silent || P.loading) return null;
+  const x = P.queue[P.qi + 1];
+  return x && x.noSeam !== x.t && (x.manual || !isBanned(x.t)) && !isGone(x.t.key) ? x : null;
+}
+function seamTick() {
+  const st = curStream;
+  if (!st || !st.alive() || seamBusy) return;
+  if (seam) {
+    if (seam.p.bad) { log('без пауз: «' + seam.t.t + '» — ' + seam.p.bad + ', начнётся как обычно'); seam.x.noSeam = seam.t; seam = null; return; }
+    if (seamNext() !== seam.x || seam.x.t !== seam.t) { seam = null; st.unchain(); return; } // очередь поменяли
+    const at = seam.p.base, left = at == null ? 1 : at - rawTime(audio);
+    if (left <= 0.001) crossSeam();
+    else if (left < 0.6 && !seamT && !audio.paused) seamT = setTimeout(() => { seamT = null; seamTick(); }, left * 1000 + 8);
+    return;
+  }
+  const d = audio.duration;
+  if (audio.paused || !d || d - audio.currentTime > 25) return;
+  const x = seamNext(), e = x && cache.get(x.t.key);
+  if (!e || !e.done) return;
+  const my = req, t = x.t;
+  seamBusy = true;
+  e.p.then((u) => fetch(u)).then((r) => r.arrayBuffer()).then((b) => {
+    if (my !== req || curStream !== st || !st.alive() || seamNext() !== x || x.t !== t) return;
+    const u = new Uint8Array(b);
+    if (!isFlac(u)) { x.noSeam = t; return; }
+    seam = { x, t, ent: e, p: st.chain(u) };
+  }).catch((er) => { x.noSeam = t; log('без пауз: ' + er.message); }).finally(() => { seamBusy = false; });
+}
+// Звук уже идёт дальше сам — остаётся перевести на новую песню всё остальное
+function crossSeam() {
+  const s = seam, st = curStream, old = current();
+  seam = null; clearTimeout(seamT); seamT = null;
+  if (old) { if (!curCountedPlay) countPlay(old); markFinished(old.key); chores.push(() => nudge(old, 1)); }
+  const my = ++req;
+  if (st.ent.sink) st.ent.sink = null;
+  st.ent = s.ent; tBase = s.p.base; st.advance();
+  P.qi++; P.progress = 1; P.lvl = false; curCountedPlay = false; fails = 0; goneSkips = 0; starve = null; lastCT = 0;
+  st.failed.then((why) => streamFailed(st, why, s.t, s.ent, my));
+  setMeta(s.t);
+  log('играет «' + s.t.t + '» (без паузы)');
+  playStartedAt = Date.now(); quietUntil = Date.now() + QUIET_MS;
+  chores.push(ensureAhead);
+  emit();
+  setTimeout(() => { if (my !== req) return; doChores(); watchStart(); prefetch(); emit(); persist(); }, 0);
+}
+audio.addEventListener('timeupdate', seamTick);
 function closeStream(st) {
   if (!st) return;
   st.close();
@@ -708,7 +780,7 @@ function closeStream(st) {
 // (в фоне iOS может не открыть поток — это не поломка)
 const streamBroken = (why) => /addSourceBuffer|буфер|аудио|не открылся|Error/.test(why) && !/не FLAC|STREAMINFO|кадр|частота/.test(why) && !document.hidden;
 function streamFailed(st, why, t, ent, my) {
-  if (curStream !== st) return;
+  if (curStream !== st || my !== req) return;
   if (streamBroken(why)) store.set('stream_bad', String(window.APP_VER || ''));
   const pos = audio.currentTime;
   log('поток сломался (' + why + ', позиция ' + pos.toFixed(1) + ' с) — доигрываю из полного файла');
@@ -737,7 +809,7 @@ function keepAlive() {
   silent = true;
   audio.loop = true;
   audio.disableRemotePlayback = false;
-  srcAt = Date.now(); audio.src = silenceSrc();
+  setSrc(silenceSrc());
   audio.play().then(() => log('экран заблокирован — пока качается, играю тишину'), (e) => { silent = false; audio.loop = false; log('тишина не включилась: ' + e.message); });
 }
 function endSilence() { if (silent) { silent = false; audio.loop = false; } }
@@ -823,7 +895,9 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   try {
     // экран заблокирован / CarPlay / Telegram свёрнут: iPhone может притормозить докачку — тогда песня встанет
     // посреди. Поэтому в фоне играем только целиком скачанный файл (лучше пауза между песнями, чем внутри)
-    if (ent.done || store.get('quick') === '0' || document.hidden) url = await ent.p;
+    if (seamOn() && canStream() && (ent.done || document.hidden || seek)) {
+      url = await ent.p;
+    } else if (ent.done || store.get('quick') === '0' || document.hidden) url = await ent.p;
     else if (!seek && canStream()) {
       // играть из потока, как только впереди есть пара секунд звука; полный файл раньше — играем его
       st = openStream(ent);
@@ -845,6 +919,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
       }
       if (pre && !ent.done) { url = pre; partial = true; } else url = await ent.p;
     }
+    if (!st && url && !partial && my === req && seamOn() && canStream()) { st = await seamStream(ent, url, my); if (st && seek) audio.currentTime = seek; }
   } catch (e) {
     closeStream(st);
     if (my !== req) return;
@@ -869,7 +944,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
     } else { fails = 0; log('трек недоступен, пропускаю'); next(true); }
     return;
   }
-  if (my !== req) return;
+  if (my !== req) { if (st) closeStream(st); return; }
   fails = 0; goneSkips = 0;
   P.partial = partial; waitingFull = false;
   if (st) {
@@ -877,7 +952,7 @@ export async function playAt(i, { autoplay = true, seek = 0 } = {}) {
   } else {
     endSilence();
     audio.disableRemotePlayback = false;
-    srcAt = Date.now(); audio.src = url;
+    setSrc(url);
     if (seek) { try { audio.currentTime = seek; } catch (e) {} }
   }
   P.loading = false;
@@ -989,6 +1064,7 @@ async function resumeAfterBreak(t, my, preUrl) {
 // когда файл докачается — продолжаем с того же места (не докачается — resumeAfterBreak).
 let starve = null;
 function onStarve() {
+  if (canSeam()) return; // свёрнутое окно компьютера не усыпляют: поток дождётся данных сам
   const t = current();
   if (!t || pend || silent || starve || audio.paused || P.loading || audio.seeking || (!curStream && !P.partial)) return;
   const ent = cache.get(t.key);
@@ -1022,7 +1098,7 @@ setInterval(() => {
   if (!t || audio.paused || P.loading || (!curStream && !P.partial)) { stallAt = 0; return; }
   if (!stallAt || audio.currentTime !== stallPos) { stallPos = audio.currentTime; stallAt = Date.now(); return; }
   const ent = cache.get(t.key);
-  if (document.hidden && Date.now() - stallAt > (ent && ent.done ? 1500 : 4000) && ent) { stallAt = 0; onStarve(); return; }
+  if (document.hidden && !canSeam() && Date.now() - stallAt > (ent && ent.done ? 1500 : 4000) && ent) { stallAt = 0; onStarve(); return; }
   // файл уже весь скачан — ждать нечего: на полный через 3–6 с (раньше 15 с тишины и на виду)
   if (stallAt && Date.now() - stallAt > 3000 && ent && ent.done) {
     log('звук стоит ' + Math.round((Date.now() - stallAt) / 1000) + ' с, а файл уже скачан — переключаюсь на полный');
@@ -1077,7 +1153,7 @@ function swapToFull(full, preUrl, at) {
     if (wasPlaying) audio.play().catch((e) => log('play(): ' + e.message));
   };
   audio.addEventListener('loadedmetadata', onMeta);
-  srcAt = Date.now(); audio.src = full;
+  setSrc(full);
   if (preUrl) setTimeout(() => URL.revokeObjectURL(preUrl), 5000);
   log('переключился на полный файл (позиция ' + pos.toFixed(1) + ' с)');
   emit();
@@ -1277,6 +1353,12 @@ setInterval(sleepCheck, 1000);
 // ---------- громкость (компьютер) ----------
 // iPhone не даёт странице менять громкость (только кнопками телефона) — там регулятора нет
 export const canVolume = () => !/^(ios|android)$/.test((window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.platform) || '') && !/iPhone|iPad|Android/.test(navigator.userAgent);
+// время внутри песни вместо времени потока — см. «без пауз между песнями»
+if (canSeam()) {
+  const D = (k) => Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, k), ct = D('currentTime'), du = D('duration');
+  Object.defineProperty(audio, 'currentTime', { configurable: true, get() { const v = ct.get.call(audio); return tBase ? Math.max(0, v - tBase) : v; }, set(v) { ct.set.call(audio, v + tBase); } });
+  Object.defineProperty(audio, 'duration', { configurable: true, get() { return (curStream && audio.readyState >= 1 && curStream.partDur()) || du.get.call(audio); } });
+}
 export function getVolume() { const v = parseFloat(store.get('vol')); return isNaN(v) ? 1 : Math.max(0, Math.min(1, v)); }
 let volT = null;
 export function setVolume(v) {
@@ -1620,8 +1702,10 @@ export async function warmRestored() {
   try { url = await ent.p; } catch (e) { return; }
   if (current() !== t || audio.src || P.loading || !ent.done) return;
   const pos = pendingSeek;
-  audio.disableRemotePlayback = false;
-  srcAt = Date.now(); audio.src = url;
+  const st = seamOn() && canStream() ? await seamStream(ent, url, req) : null;
+  if (current() !== t || P.loading) { if (st) closeStream(st); return; }
+  if (st) { const my = req; st.failed.then((why) => streamFailed(st, why, t, ent, my)); }
+  else { audio.disableRemotePlayback = false; setSrc(url); }
   if (pos) {
     const go = () => { try { if (audio.paused && current() === t) audio.currentTime = pos; } catch (e) {} };
     if (audio.readyState >= 1) go(); else audio.addEventListener('loadedmetadata', go, { once: true });

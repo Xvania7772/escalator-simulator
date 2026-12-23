@@ -23,8 +23,10 @@ import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked, takeInbox, makeInbox, inboxLink, inboxState, relocate } from './addmusic.js';
 import { setQueueDepth } from './player.js';
 import { sceneInit, sceneOn, sceneOpen, sceneClose, sceneTrack } from './scene.js';
+import { widgetInit, widgetOn, widgetTick, widgetToggle } from './widget.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
+import { canSeam, seamOn } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
 // компьютер: мышь и не телефон. Маленькое окно (Telegram открывает 384×694) — свой плотный вид, html.pcs
@@ -69,11 +71,12 @@ const I = {
   heartO: 'M12 20.5s-7.5-4.6-9.3-9.2C1.6 8.3 3.6 4.8 7 4.6c2-.1 3.6 1 5 2.8 1.4-1.8 3-2.9 5-2.8 3.4.2 5.4 3.7 4.3 6.7-1.8 4.6-9.3 9.2-9.3 9.2z',
   dlok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3z',
   scene: 'M4 5h16v11H4zm2 2v7h12V7zM8 18h8v2H8zM8.2 12.6c1.3-2.6 2.6-2.6 3.8-1.3s2.5 1.3 3.8-1.3v1.9c-1.3 2.2-2.6 2.2-3.8.9s-2.5-1.3-3.8 1.3z',
+  pip: 'M3 4h18v16H3zm2 2v12h14V6zm6 5h7v6h-7z',
   fsIn: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   fsOut: 'M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z',
   timer: 'M9 1.5h6v2H9zM12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM11 8.5h2v5h-2z',
 };
-const EO = new Set(['radio', 'scene', 'disc', 'pic', 'trash', 'timer', 'dlok']); // контурные: дырки в заливке
+const EO = new Set(['radio', 'scene', 'pip', 'disc', 'pic', 'trash', 'timer', 'dlok']); // контурные: дырки в заливке
 const STROKE = new Set(['heartO']); // нарисованные линией (пустое сердечко)
 function icon(name, size = 24, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1457,7 +1460,10 @@ function soundSection() {
   lv.checked = levelOn();
   const cl = h('input', { type: 'checkbox', onchange: (e) => carLyrSet(e.target.checked) });
   cl.checked = carLyrOn();
+  const sm = h('input', { type: 'checkbox', onchange: (e) => { store.set('seam', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Включено — со следующего трека' : 'Выключено — со следующего трека'); } });
+  sm.checked = seamOn();
   return section('Звук',
+    canSeam() ? h('label', { class: 'kv' }, sm, ' Без пауз между песнями') : null,
     h('label', { class: 'kv' }, lv, ' Все треки одной громкости'),
     h('div', { class: 'kv', style: { color: 'var(--mut)', fontSize: '13px' } }, 'Тихие записи становятся громче, громкие — тише. Громкость меряется по всему треку и запоминается.'),
     h('label', { class: 'kv' }, ap, ' Продолжать радио, когда альбом или плейлист закончился'),
@@ -2169,6 +2175,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyL') { e.preventDefault(); toggleLike(current()); return; }
   if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); return; }
   if (e.code === 'Escape' && sheetOpen) { closeSheet(); return; }
+  if (e.code === 'KeyW' && pcNow) { e.preventDefault(); widgetToggle(); return; }
   if (e.code === 'KeyF' && pcNow) { e.preventDefault(); if (sceneOn) sceneClose(); else openScene(); return; }
   if (e.code === 'Escape' && sceneOn && !(vpop && vpop.classList.contains('open'))) { sceneClose(); return; }
   if (e.code === 'Escape' && fullOpen && !sheetOpen && !(vpop && vpop.classList.contains('open'))) { closeFull(); return; }
@@ -2317,7 +2324,7 @@ function renderMini(force) {
           ibtn('lyr', () => { wpane = 'ly'; store.set('wpane', 'ly'); openFull(); }, 'dim', 22, 'Текст песни'),
           ibtn('list', () => { wpane = 'q'; store.set('wpane', 'q'); openFull(); }, 'dim', 22, 'Очередь'),
           canVolume() ? volBox('mini-vol') : null,
-          ibtn('up', openFull, 'dim', 22, 'Открыть плеер'))));
+          pipBtn('dim', 22), ibtn('up', openFull, 'dim', 22, 'Открыть плеер'))));
     } else if (winMode === 's') {
       // маленькое окно компьютера: место — названию, громкость — кнопкой (плашка, колёсико), полоса сверху — перемотка
       fill(el, seekBar(), h('div', { class: 'mini-in', onclick: openFull, title: 'Открыть плеер' }, cover(t, 'sm'),
@@ -2530,7 +2537,7 @@ function renderFull(force) {
       h('div', { class: 'fp-bc' }, h('button', { class: 'ib sleepb dim', id: 'fpSleep', 'aria-label': 'Таймер сна', onclick: sleepMenu }), canVolume() ? volPop() : null),
       ibtn('list', setPane('q'), pn === 'q' ? 'acc' : 'dim', 24, 'Очередь'));
     const sk = h('div', { class: 'fp-seek' }, seekBar(), h('div', { class: 'fp-times' }, h('span', { class: 'skc' }, '0:00'), h('span', { class: 'fp-load', id: 'fpLoad' }), h('span', { class: 'skd' }, fmtDur(t.d))));
-    const topBar = h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
+    const topBar = h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'), pcNow ? pipBtn() : null,
       h('div', { class: 'fp-ctx' + (ci.go ? ' go' : ''), onclick: ci.go }, h('div', { class: 'ts' }, ctxLabel()), h('b', null, ci.title)),
       pcNow ? ibtn('scene', openScene, 'fp-sc', 24, 'Живая сцена (клавиша F)') : null,
       ibtn('more', () => fullMenu(t), '', 26, 'Ещё'));
@@ -2550,10 +2557,18 @@ function renderFull(force) {
 // живая сцена (scene.js) — поверх полного плеера
 function openScene() { if (!current()) return; if (!fullOpen) openFull(); closeVolPop(); sceneOpen(); }
 if (pcNow) sceneInit({
-  icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover,
+  icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover, pipBtn,
   ctx: () => ctxInfo().title, busy: () => !!(vpop && vpop.classList.contains('open')) || sheetOpen,
   onToggle: () => { closeVolPop(); paintBars(); tick(); },
   tint: (hu, sa) => { const c = hslHex(hu, sa * 0.6, 0.12), d = hslHex(hu, sa * 0.5, 0.06); barsScene = [c, d]; document.documentElement.style.setProperty('--s1', c); paintBars(); },
+});
+// виджет поверх всех окон (widget.js)
+function pipBtn(cls = '', sz = 24) { return ibtn('pip', () => widgetToggle(), 'pipb ' + cls + (widgetOn() ? ' acc' : ''), sz, 'Виджет поверх окон (клавиша W)'); }
+if (pcNow) widgetInit({
+  icon, like: toggleLike, open: () => { if (!fullOpen) openFull(); },
+  onToggle: (on) => document.querySelectorAll('.pipb').forEach((b) => b.classList.toggle('acc', on)),
+  again: () => toast('Нажмите ещё раз — откроется другим способом'),
+  fail: () => toast(ownApp || !tg ? 'Этот браузер не умеет окошко поверх других. Попробуйте Edge или Chrome' : 'Внутри Telegram не вышло. В Vinyl, установленном на компьютер, виджет работает'),
 });
 // таймер сна: луна в полноэкранном плеере, рядом — сколько осталось
 function sleepIcon() {
@@ -2772,7 +2787,7 @@ export function startUI(b) {
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
   let lastMark = null;
   onPlayer(() => {
-    renderMini(); renderFull(); sceneTrack();
+    renderMini(); renderFull(); sceneTrack(); widgetTick();
     const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); swipeDir = ''; }
     document.documentElement.classList.toggle('playing', !!c && !audio.paused && !P.loading);
     syncPlayBtns(); syncWave();

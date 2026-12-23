@@ -205,13 +205,22 @@ const START_SEC = 3; // играть, когда впереди есть сто�
 const BATCH = 768 * 1024;
 // сколько секунд вперёд телефон даёт держать в буфере (узнаём по первой нехватке и помним до перезапуска)
 let learnedAhead = Infinity;
+// Настоящее время звука в <audio>. На компьютере player.js подменяет audio.currentTime временем внутри песни
+// (в одном потоке подряд идёт несколько песен — «без пауз»), поэтому поток смотрит на исходное.
+let CT = null;
+export const rawTime = (a) => { if (!CT) CT = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime'); return CT.get.call(a); };
+export const isFlac = (b) => !!b && b.length > 4096 && (() => { let p = 0; if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) p = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)); return b[p] === 0x66 && b[p + 1] === 0x4c && b[p + 2] === 0x61 && b[p + 3] === 0x43; })();
 export function createStream(audio, log) {
   const MMS = window.ManagedMediaSource;
   const MS = MMS || window.MediaSource;
   const ms = new MS();
-  const ff = new FlacFrames();
-  let sb = null, buf = null, avail = 0, final = false, dead = false, initDone = false, durSet = false;
-  let quotaUntil = 0, appendedTo = 0, seq = 1, ahead = learnedAhead, eos = false, readyRes, failRes, readyDone = false;
+  // Песни в потоке: обычно одна. «Без пауз» (компьютер) дописывает следующую сразу за последним сэмплом этой.
+  // base — с какой секунды потока песня начинается (у следующей известно, когда эта разобрана до конца)
+  const part = (base) => ({ ff: new FlacFrames(), buf: null, avail: 0, final: false, base, sent: 0 });
+  const parts = [part(0)];
+  let cur = 0, inited = null, cut = null, trim = 0;
+  let sb = null, dead = false;
+  let quotaUntil = 0, seq = 1, ahead = learnedAhead, eos = false, readyRes, failRes, readyDone = false;
   const s = {};
   s.ready = new Promise((r) => { readyRes = r; });
   s.failed = new Promise((r) => { failRes = r; });
@@ -221,7 +230,7 @@ export function createStream(audio, log) {
   const openT = setTimeout(() => fail('поток не открылся'), 5000);
   ms.addEventListener('sourceopen', () => {
     clearTimeout(openT);
-    if (dead) return;
+    if (dead || sb) return; // поток открывается заново и когда после конца дописывают ещё — буфер уже есть
     try { sb = ms.addSourceBuffer('audio/mp4; codecs="' + streamCodec() + '"'); }
     catch (e) { fail('addSourceBuffer: ' + (e.name || e.message)); return; }
     sb.addEventListener('updateend', pump);
@@ -233,10 +242,10 @@ export function createStream(audio, log) {
   const onA = () => pump();
   for (const ev of ['timeupdate', 'seeking', 'waiting']) audio.addEventListener(ev, onA);
 
-  const rate = () => ff.info.rate;
-  const tOf = (k) => (k < ff.frames.length ? ff.frames[k].ts : ff.ts) / rate();
-  function frameAt(t) { // первый кадр, который кончается позже t
-    const fr = ff.frames, x = t * rate();
+  const rate = (p) => p.ff.info.rate;
+  const tOf = (p, k) => p.base + (k < p.ff.frames.length ? p.ff.frames[k].ts : p.ff.ts) / rate(p);
+  function frameAt(p, t) { // первый кадр, который кончается позже t
+    const fr = p.ff.frames, x = (t - p.base) * rate(p);
     let lo = 0, hi = fr.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (fr[m].ts + fr[m].d > x + 1) hi = m; else lo = m + 1; }
     return lo;
@@ -248,39 +257,75 @@ export function createStream(audio, log) {
   }
   function checkReady() {
     if (readyDone || !sb) return;
-    const t = audio.currentTime, r = rangeAt(t);
-    const total = ff.info && ff.info.total ? ff.info.total / rate() : 0;
-    if (r && (r[1] - t >= START_SEC || (ff.fin && appendedTo >= ff.frames.length) || (total && r[1] >= total - 0.1))) { readyDone = true; readyRes(); }
+    const p = parts[0], ff = p.ff, t = rawTime(audio), r = rangeAt(t);
+    const total = ff.info && ff.info.total ? ff.info.total / rate(p) : 0;
+    if (r && (r[1] - t >= START_SEC || (ff.fin && p.sent >= ff.frames.length) || (total && r[1] >= total - 0.1))) { readyDone = true; readyRes(); }
   }
-  function pump() {
-    if (dead || !sb || sb.updating || !buf) return;
-    try {
-      ff.feed(buf, avail, final);
-    } catch (e) { fail(e.message); return; }
-    if (!ff.info) return;
-    if (quotaUntil && audio.currentTime < quotaUntil && !audio.seeking && rangeAt(audio.currentTime)) { checkReady(); return; }
-    quotaUntil = 0;
-    try {
-      if (!initDone) { initDone = true; sb.appendBuffer(initSegment(ff.info)); return; }
-      if (!durSet && ff.info.total && ms.readyState === 'open') { durSet = true; ms.duration = ff.info.total / rate(); }
-      checkReady();
-      const t = audio.currentTime;
-      const r = rangeAt(t);
-      let from;
-      if (!r) from = frameAt(t); // перемотали или телефон выкинул кусок из памяти — дописываем с текущего места
-      else {
-        from = frameAt(r[1]);
-        if (from < appendedTo && r[1] > tOf(appendedTo) - 1) from = appendedTo;
+  function parse() {
+    for (let k = cur; k < parts.length; k++) {
+      const p = parts[k];
+      if (!p.buf) break;
+      try {
+        p.ff.feed(p.buf, p.avail, p.final);
+        const i = p.ff.info, a = parts[cur].ff.info;
+        if (k > cur && i && a && (i.rate !== a.rate || i.channels !== a.channels || i.bps !== a.bps)) throw new Error('другой формат');
+      } catch (e) {
+        if (k === cur) { fail(e.message); return false; }
+        for (const x of parts.splice(k)) x.bad = e.message; // следующая не подходит — эта доиграет, та начнётся как обычно
+        break;
       }
-      let to = from, size = 0;
-      while (to < ff.frames.length && size < BATCH && tOf(to) < t + ahead) { size += ff.frames[to].n; to++; }
-      if (to > from) {
-        eos = false;
-        sb.appendBuffer(fragment(buf, ff.frames, from, to, seq++));
-        appendedTo = to;
+      if (p.ff.fin && parts[k + 1] && parts[k + 1].base == null) parts[k + 1].base = p.base + p.ff.ts / rate(p);
+      if (!p.ff.fin) break;
+    }
+    return true;
+  }
+  // следующая песня готова к дописыванию: место известно и начало разобрано
+  const readyPart = (p) => !!(p && p.base != null && p.ff.info && p.ff.frames.length);
+  function pump() {
+    if (dead || !sb || sb.updating || !parts[cur].buf) return;
+    if (!parse()) return;
+    if (!parts[cur].ff.info) return;
+    const t = rawTime(audio);
+    try {
+      if (cut != null) { // следующую отменили — убираем её уже дописанное начало
+        const c = cut; cut = null;
+        if (sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) > c + 0.001) { sb.remove(c, Infinity); return; }
+      }
+      if (trim) { const x = trim; trim = 0; if (sb.buffered.length && sb.buffered.start(0) < x) { sb.remove(0, x); return; } }
+      if (quotaUntil && t < quotaUntil && !audio.seeking && rangeAt(t)) { checkReady(); return; }
+      quotaUntil = 0;
+      if (!inited) { inited = parts[cur]; if (sb.timestampOffset !== inited.base) sb.timestampOffset = inited.base; sb.appendBuffer(initSegment(inited.ff.info)); return; }
+      const r = rangeAt(t);
+      let k = cur, p = parts[k], from;
+      for (;;) {
+        // нет данных под этим местом — перемотали или телефон выкинул кусок из памяти: дописываем с текущего места
+        const e = r ? r[1] : t;
+        from = k > cur && e < p.base + 0.001 ? 0 : frameAt(p, e);
+        if (r && from < p.sent && r[1] > tOf(p, p.sent) - 1) from = p.sent;
+        if (from >= p.ff.frames.length && p.ff.fin && readyPart(parts[k + 1])) { p = parts[++k]; continue; }
+        break;
+      }
+      if (p !== inited) {
+        // переход к другой песне потока: её заголовок и её место на общей шкале (заодно открывает поток, если он был закончен)
+        sb.timestampOffset = p.base; inited = p; eos = false;
+        sb.appendBuffer(initSegment(p.ff.info));
         return;
       }
-      if (ff.fin && !eos && appendedTo >= ff.frames.length && r && ms.readyState === 'open') {
+      if (!p.durSet && p.ff.info.total && ms.readyState === 'open') {
+        p.durSet = true;
+        const d = p.base + p.ff.info.total / rate(p);
+        if (!k || !(ms.duration >= d)) ms.duration = d;
+      }
+      checkReady();
+      let to = from, size = 0;
+      while (to < p.ff.frames.length && size < BATCH && tOf(p, to) < t + ahead) { size += p.ff.frames[to].n; to++; }
+      if (to > from) {
+        eos = false;
+        sb.appendBuffer(fragment(p.buf, p.ff.frames, from, to, seq++));
+        p.sent = to;
+        return;
+      }
+      if (p.ff.fin && !eos && k === parts.length - 1 && p.sent >= p.ff.frames.length && r && ms.readyState === 'open') {
         eos = true;
         ms.endOfStream();
       }
@@ -289,7 +334,6 @@ export function createStream(audio, log) {
         // память буфера кончилась: убираем сыгранное, вперёд держим меньше
         // (раньше тут был замкнутый круг: убрать уже убранное → updateend → снова дописать → снова «полон» —
         // по 10 раз в секунду, сотни строк в логе и занятый процессор)
-        const t = audio.currentTime;
         const was = ahead;
         ahead = learnedAhead = Math.max(20, Math.min(ahead, 120) / 2);
         if (ahead !== was) log('поток: буфер полон, держу вперёд ' + ahead + ' с');
@@ -303,14 +347,23 @@ export function createStream(audio, log) {
       fail((e && (e.name + ' ' + e.message)) || String(e));
     }
   }
-  s.push = (b, end, isFinal) => { if (dead) return; buf = b; avail = end; final = !!isFinal; pump(); };
+  s.push = (b, end, isFinal) => { if (dead) return; const p = parts[0]; p.buf = b; p.avail = end; p.final = !!isFinal; pump(); };
+  // готовый файл — порциями: разбор 30 МБ разом заметно подвесил бы интерфейс
+  const feed = (p, u) => { const step = () => { if (dead || !parts.includes(p)) return; p.buf = u; p.avail = Math.min(u.length, p.avail + 3e6); p.final = p.avail === u.length; pump(); if (!p.final) setTimeout(step, 20); }; step(); };
+  s.whole = (u) => feed(parts[0], u);
+  // ---------- без пауз ----------
+  s.chain = (u) => { const p = part(null); parts.push(p); feed(p, u); return p; };
+  s.unchain = () => { const x = parts.splice(cur + 1); if (!x.length) return; if (x[0].base != null && x[0].sent) cut = x[0].base; if (x.includes(inited)) inited = null; const p = parts[cur]; p.durSet = false; eos = false; pump(); };
+  // заиграла следующая: прошлая больше не нужна — освобождаем её файл и звук
+  s.advance = () => { const p = parts[cur++]; p.buf = null; p.ff.frames = []; trim = Math.max(0, parts[cur].base - 2); pump(); };
+  s.partDur = () => { const f = parts[cur].ff; return f.info ? (f.fin ? f.ts : f.info.total) / f.info.rate : 0; };
   s.fail = fail;
   s.alive = () => !dead;
   s.close = () => {
     dead = true; clearTimeout(openT);
     for (const ev of ['timeupdate', 'seeking', 'waiting']) audio.removeEventListener(ev, onA);
     setTimeout(() => URL.revokeObjectURL(s.url), 3000);
-    buf = null;
+    for (const p of parts) { p.buf = null; p.ff.frames = []; }
   };
   return s;
 }
