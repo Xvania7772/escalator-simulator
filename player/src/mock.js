@@ -128,6 +128,7 @@ export async function cover(src, id, kind, big) {
   if (big && kind !== 'photo') return null;
   const W = big ? 800 : 320, k = W / 320;
   (window.__mockBig = window.__mockBig || []).push(big ? 1 : 0);
+  if (window.__mockCover) { const u = window.__mockCover(src, id); if (u) return (await fetch(u)).blob(); } // проверка вида на настоящих картинках
   const c = document.createElement('canvas');
   c.width = c.height = W;
   const x = c.getContext('2d');

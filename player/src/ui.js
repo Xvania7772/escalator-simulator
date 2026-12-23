@@ -22,6 +22,7 @@ import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, 
 import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked, takeInbox, makeInbox, inboxLink, inboxState, relocate } from './addmusic.js';
 import { setQueueDepth } from './player.js';
+import { sceneInit, sceneOn, sceneOpen, sceneClose, sceneTrack } from './scene.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
@@ -67,9 +68,12 @@ const I = {
   chevron: 'M8.6 6.4L14.2 12l-5.6 5.6L10 19l7-7-7-7z',
   heartO: 'M12 20.5s-7.5-4.6-9.3-9.2C1.6 8.3 3.6 4.8 7 4.6c2-.1 3.6 1 5 2.8 1.4-1.8 3-2.9 5-2.8 3.4.2 5.4 3.7 4.3 6.7-1.8 4.6-9.3 9.2-9.3 9.2z',
   dlok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3z',
+  scene: 'M4 5h16v11H4zm2 2v7h12V7zM8 18h8v2H8zM8.2 12.6c1.3-2.6 2.6-2.6 3.8-1.3s2.5 1.3 3.8-1.3v1.9c-1.3 2.2-2.6 2.2-3.8.9s-2.5-1.3-3.8 1.3z',
+  fsIn: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
+  fsOut: 'M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z',
   timer: 'M9 1.5h6v2H9zM12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM11 8.5h2v5h-2z',
 };
-const EO = new Set(['radio', 'disc', 'pic', 'trash', 'timer', 'dlok']); // контурные: дырки в заливке
+const EO = new Set(['radio', 'scene', 'disc', 'pic', 'trash', 'timer', 'dlok']); // контурные: дырки в заливке
 const STROKE = new Set(['heartO']); // нарисованные линией (пустое сердечко)
 function icon(name, size = 24, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -224,6 +228,7 @@ export function go(v, args) {
 }
 function back() {
   if (sheetOpen) return closeSheet();
+  if (sceneOn) return sceneClose();
   if (fullOpen) return closeFull();
   if (stacks[tab].length > 1) { stacks[tab].pop(); move = 'pop'; render(true); }
 }
@@ -2164,11 +2169,13 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyL') { e.preventDefault(); toggleLike(current()); return; }
   if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); return; }
   if (e.code === 'Escape' && sheetOpen) { closeSheet(); return; }
+  if (e.code === 'KeyF' && pcNow) { e.preventDefault(); if (sceneOn) sceneClose(); else openScene(); return; }
+  if (e.code === 'Escape' && sceneOn && !(vpop && vpop.classList.contains('open'))) { sceneClose(); return; }
   if (e.code === 'Escape' && fullOpen && !sheetOpen && !(vpop && vpop.classList.contains('open'))) { closeFull(); return; }
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
     e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
-    const fb = $(fullOpen ? 'fpVol' : 'mnVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
+    const fb = $(sceneOn ? 'scVol' : fullOpen ? 'fpVol' : 'mnVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
   }
   else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() + 10); }
   else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() - 10); }
@@ -2360,7 +2367,7 @@ function applyTint(t) {
 }
 // Компьютер: шапка и низ окна Telegram — в цвет того, что под ними, иначе сверху и снизу торчат чёрные полосы.
 // Край страницы плавно переходит в тот же цвет (--h1/--h2, --f1/--f2 в app.html), поэтому шва не видно.
-let barsApp = null, barsFull = null, barsT = null, barsWas = '';
+let barsApp = null, barsFull = null, barsScene = null, barsT = null, barsWas = '';
 function paintBars() {
   if (!pcNow) return;
   const r = document.documentElement.style;
@@ -2368,7 +2375,7 @@ function paintBars() {
   if (barsFull) { r.setProperty('--f1', barsFull[0]); r.setProperty('--f2', barsFull[1]); }
   clearTimeout(barsT);
   barsT = setTimeout(() => {
-    const b = (fullOpen && barsFull) || barsApp;
+    const b = (sceneOn && barsScene) || (fullOpen && barsFull) || barsApp;
     if (!b || !tg || !tg.initData || b.join() === barsWas) return;
     barsWas = b.join();
     try { if (tg.isVersionAtLeast('6.9')) tg.setHeaderColor(b[0]); if (tg.isVersionAtLeast('7.10')) tg.setBottomBarColor(b[1]); } catch (e) { log('цвет шапки: ' + e.message); }
@@ -2412,7 +2419,7 @@ function ambient() {
   })().catch(() => {});
 }
 function openFull() { if (fullOpen) return; fullOpen = true; document.documentElement.classList.add('fullon'); const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); paintBars(); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; setQueueDepth(false); document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); paintBars(); }
+function closeFull() { if (sceneOn) sceneClose(); if (!fullOpen) return; fullOpen = false; setQueueDepth(false); document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); paintBars(); }
 // Жесты полного плеера (палец): вниз — свернуть, обложку влево/вправо — следующий/предыдущий.
 // Текст песни и очередь листаются как обычно — жесты там не ловим.
 function fullGestures(el) {
@@ -2525,6 +2532,7 @@ function renderFull(force) {
     const sk = h('div', { class: 'fp-seek' }, seekBar(), h('div', { class: 'fp-times' }, h('span', { class: 'skc' }, '0:00'), h('span', { class: 'fp-load', id: 'fpLoad' }), h('span', { class: 'skd' }, fmtDur(t.d))));
     const topBar = h('div', { class: 'fp-top' }, ibtn('down', closeFull, '', 30, 'Свернуть'),
       h('div', { class: 'fp-ctx' + (ci.go ? ' go' : ''), onclick: ci.go }, h('div', { class: 'ts' }, ctxLabel()), h('b', null, ci.title)),
+      pcNow ? ibtn('scene', openScene, 'fp-sc', 24, 'Живая сцена (клавиша F)') : null,
       ibtn('more', () => fullMenu(t), '', 26, 'Ещё'));
     const paneEl = pn === 'q' ? queueView() : pn === 'ly' ? lyricsView(t) : null;
     if (wide) fill(el, topBar, h('div', { class: 'fp-cols' }, h('div', { class: 'fp-l' }, cw, meta, sk, ctl, bot), h('div', { class: 'fp-r' }, paneEl)));
@@ -2539,6 +2547,14 @@ function renderFull(force) {
   $('fpPlay').replaceChildren(P.loading ? h('div', { class: 'spin big' }) : icon(audio.paused ? 'play' : 'pause', 44));
   $('fpLoad').textContent = P.loading ? (P.lvl ? 'Выравниваю громкость ' : 'Загрузка ') + Math.round(P.progress * 100) + '%' : P.partial ? 'докачивается ' + Math.round(P.progress * 100) + '%' : '';
 }
+// живая сцена (scene.js) — поверх полного плеера
+function openScene() { if (!current()) return; if (!fullOpen) openFull(); closeVolPop(); sceneOpen(); }
+if (pcNow) sceneInit({
+  icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover,
+  ctx: () => ctxInfo().title, busy: () => !!(vpop && vpop.classList.contains('open')) || sheetOpen,
+  onToggle: () => { closeVolPop(); paintBars(); tick(); },
+  tint: (hu, sa) => { const c = hslHex(hu, sa * 0.6, 0.12), d = hslHex(hu, sa * 0.5, 0.06); barsScene = [c, d]; document.documentElement.style.setProperty('--s1', c); paintBars(); },
+});
 // таймер сна: луна в полноэкранном плеере, рядом — сколько осталось
 function sleepIcon() {
   const b = $('fpSleep');
@@ -2756,7 +2772,7 @@ export function startUI(b) {
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
   let lastMark = null;
   onPlayer(() => {
-    renderMini(); renderFull();
+    renderMini(); renderFull(); sceneTrack();
     const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); swipeDir = ''; }
     document.documentElement.classList.toggle('playing', !!c && !audio.paused && !P.loading);
     syncPlayBtns(); syncWave();
