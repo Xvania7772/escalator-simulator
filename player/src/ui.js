@@ -20,6 +20,8 @@ import { hist, histT, mon, monthKey } from './stats.js';
 import { topGenres } from './mixes.js';
 import { homeMixes, genreMixes, newAlbums, forgotten, resolveMix, myTopArtists, filterTracks, filterTitle, popularTracks, personalLibrary, related, catalogHi, followFeed, followTracks, artistBest, bestAsked, bestHasHits, loadBest, savedAlbums, similar, warmWave, waveMode, setWaveMode, needsOnboard, onboardArtists } from './mixes.js';
 import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
+import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked } from './addmusic.js';
+import { setQueueDepth } from './player.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
@@ -55,6 +57,8 @@ const I = {
   x: 'M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z',
   radio: 'M3 8.5h18V20H3zM8 11.4a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM13.5 12h5v1.5h-5zm0 3h5v1.5h-5zM5.3 7.3l11.3-4.6.6 1.5-7.6 3.1z',
   user: 'M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3.5 21c.6-4.5 4.2-7 8.5-7s7.9 2.5 8.5 7z',
+  note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3z',
+  check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
   disc: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
   pic: 'M3 5h18v14H3zm2 2v8.6l4.2-4.2 3 3 2.3-2.3L19 16.6V7zm10.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   edit: 'M4 17.2V20h2.8l9.4-9.4-2.8-2.8zm15.7-9.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
@@ -916,6 +920,7 @@ const VIEWS = {
     if (seg === 'pl') {
       add(body,
         h('div', { class: 'row', onclick: () => createPlaylist() }, h('div', { class: 'cov sm add' }, icon('plus', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Новый плейлист'))),
+        ownerNow() ? h('div', { class: 'row', onclick: () => go('addmusic') }, h('div', { class: 'cov sm add' }, icon('note', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Добавить музыку'), h('div', { class: 'ts' }, addJob.active ? 'добавляется: ' + addJob.done + ' из ' + addJob.total : pcNow ? 'перетащите файлы или папки в окно — разложит сам' : 'файлы с телефона — разложит сам'))) : null,
         h('div', { class: 'row', onclick: () => go('plimport') }, h('div', { class: 'cov sm add' }, icon('dl', 22)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, 'Перенести плейлист'), h('div', { class: 'ts' }, 'из Яндекс Музыки, Spotify и других — списком или файлом'))),
         listRow('Любимое', plural(likedTracks().length, 'трек', 'трека', 'треков'), () => go('coll', { type: 'likes', title: 'Любимое' }), icon('heart', 22)),
         lib.albums.length ? listRow('Любимые альбомы', plural(savedAlbums().length, 'альбом', 'альбома', 'альбомов'), () => go('salbums'), icon('heart', 22)) : null,
@@ -1027,6 +1032,41 @@ const VIEWS = {
   },
 
   // Любимые альбомы: последние добавленные сверху
+  // Бросил файлы — плеер сам собрал альбомы и отправил в группу (addmusic.js)
+  addmusic() {
+    const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.flac,.mp3,.m4a,.wav,.ogg,.opus,image/jpeg,image/png', style: 'display:none' });
+    const dir = h('input', { type: 'file', multiple: true, style: 'display:none' }); dir.webkitdirectory = true;
+    for (const i of [file, dir]) i.addEventListener('change', () => { takeFiles(picked(i.files)); i.value = ''; });
+    const head = h('div', { class: 'am-st' }), bar = h('i'), list = h('div', { class: 'list am' });
+    const stop = h('button', { class: 'btn', onclick: () => { stopAdd(); } }, 'Остановить');
+    const zone = h('div', { class: 'am-zone', onclick: () => file.click() }, icon('note', 34), h('b', null, pcNow ? 'Перетащите сюда музыку' : 'Выберите музыку'),
+      h('small', null, pcNow ? 'файлы или целые папки, хоть вперемешку' : 'FLAC, MP3, M4A — можно сразу много'));
+    let rows = [];
+    const sub = (g) => plural(g.items.length, 'трек', 'трека', 'треков') + (g.year ? ' · ' + g.year : '') + ' · ' + (g.topic ? 'в «' + g.topic.title + '»' : 'в общую тему') + (g.st === 'up' ? ' · ' + g.sent + ' из ' + g.items.length : g.st === 'ok' ? ' · готово' : g.st === 'err' ? ' · не всё: ' + g.sent + ' из ' + g.items.length : '');
+    const upd = (big) => {
+      const j = addJob, pc = j.total ? Math.min(100, ((j.done + j.failed + j.frac) / j.total) * 100) : 0;
+      const tail = [j.dup ? 'уже были: ' + j.dup : '', j.failed + j.bad ? 'не вышло: ' + (j.failed + j.bad) : ''].filter(Boolean).join(' · ');
+      const what = j.err ? 'Остановлено: ' + j.err : j.active && j.stop ? 'Останавливаю…' : j.active && !j.total ? 'Читаю файлы: ' + j.readN + ' из ' + (j.readN + j.reading)
+        : j.active ? (j.done >= j.total && j.cur ? 'Почти готово: ' + j.cur : 'Добавляю ' + Math.min(j.total, j.done + j.failed + 1) + ' из ' + j.total + (j.cur ? ': ' + j.cur : '')) : j.readN ? (j.done ? 'Добавлено: ' + plural(j.done, 'трек', 'трека', 'треков') : 'Ничего нового') : '';
+      fill(head, what ? h('div', { class: 'am-w' }, what) : null, tail ? h('div', { class: 'sub' }, tail) : null, j.active ? h('div', { class: 'am-bar' }, bar) : null,
+        j.active ? h('div', { class: 'sub' }, 'Плеер можно свернуть или слушать дальше, но не закрывать. Закроете — бросьте то же ещё раз: готовое он пропустит') : null);
+      bar.style.width = pc + '%'; stop.style.display = j.active && !j.stop ? '' : 'none';
+      if (big || rows.length !== j.groups.length) {
+        rows = j.groups.map((g) => h('div', { class: 'row', onclick: () => { const a = artistByKey(norm(g.artist)); if (g.sent && !j.active && a) go('artist', { an: a.an }); } },
+          h('div', { class: 'cov sm add' }, icon(g.st === 'ok' ? 'check' : g.album ? 'disc' : 'note', 20)), h('div', { class: 'mid' }, h('div', { class: 'tt' }, g.album ? g.artist + ' — ' + g.album : g.artist), h('div', { class: 'ts' }))));
+        list.replaceChildren(...rows);
+      }
+      rows.forEach((r, i) => { const e = r.querySelector('.ts'), s = sub(j.groups[i]); if (e.textContent !== s) e.textContent = s; });
+    };
+    let seen = false;
+    const off = onAdd((big) => { if (zone.isConnected) seen = true; else if (seen) { off(); return; } upd(big); });
+    upd(true);
+    return h('div', { class: 'view' }, header('Добавить музыку', 'в группу «Моя музыка»'), zone, file, dir,
+      h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: () => file.click() }, 'Выбрать файлы'), pcNow ? h('button', { class: 'btn', onclick: () => dir.click() }, 'Папка') : null, stop),
+      head, list,
+      h('div', { class: 'sub imp-hint' }, 'Исполнителя, альбом, порядок и обложку берёт из самих файлов, а если там пусто — из имён файлов и папки. Тему группы — ту, где у вас уже лежит этот исполнитель. Что уже есть в группе, второй раз не добавляет.'));
+  },
+
   // Перенос плейлистов из других сервисов (plimport.js): вставить список или открыть файл → найти в каталоге → сохранить
   plimport(args, s) {
     if (s.res) return importResult(s);
@@ -2345,7 +2385,7 @@ function ambient() {
   })().catch(() => {});
 }
 function openFull() { if (fullOpen) return; fullOpen = true; document.documentElement.classList.add('fullon'); const el = $('full'); el.style.transform = ''; el.classList.add('open'); renderFull(true); updateBack(); haptic('light'); paintBars(); }
-function closeFull() { if (!fullOpen) return; fullOpen = false; document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); paintBars(); }
+function closeFull() { if (!fullOpen) return; fullOpen = false; setQueueDepth(false); document.documentElement.classList.remove('fullon'); closeVolPop(); const el = $('full'); el.style.transition = ''; el.style.transform = ''; el.classList.remove('open'); updateBack(); paintBars(); }
 // Жесты полного плеера (палец): вниз — свернуть, обложку влево/вправо — следующий/предыдущий.
 // Текст песни и очередь листаются как обычно — жесты там не ловим.
 function fullGestures(el) {
@@ -2423,6 +2463,7 @@ function renderFull(force) {
   const el = $('full');
   const wide = wideNow;
   const pn = wide ? wpane : pane;
+  setQueueDepth(pn === 'q');
   if (force || el.dataset.k !== t.key || el.dataset.q !== pn || el.dataset.w !== winMode) {
     const changed = !!el.dataset.k && el.dataset.k !== t.key;
     // очередь перерисовывается целиком (перетащили, убрали трек) — прокрутку сохраняем, иначе список прыгает наверх
@@ -2491,6 +2532,34 @@ function sleepMenu() {
 }
 setInterval(() => { if (fullOpen) sleepIcon(); }, 15000);
 onSleep(sleepIcon);
+// Компьютер: музыку можно бросить в любое место окна
+function takeFiles(files) {
+  if (!C.full) { toast('Каталог ещё открывается — бросьте через пару секунд'); return; }
+  const n = addFiles(files);
+  if (n < 0) { toast('Останавливаю прошлое — ещё пару секунд'); return; }
+  if (!n) { toast('Здесь нет музыки: нужны FLAC, MP3, M4A'); return; }
+  haptic('medium');
+  if (top().v !== 'addmusic') go('addmusic');
+}
+function dropZone() {
+  let el = null, n = 0;
+  const has = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const hide = () => { n = 0; if (el) { el.remove(); el = null; } };
+  addEventListener('dragenter', (e) => { if (!has(e) || !ownerNow()) return; e.preventDefault(); n++; if (!el) { el = h('div', { class: 'am-over' }, h('div', null, icon('note', 44), h('b', null, 'Отпустите — добавлю в вашу музыку'))); document.body.appendChild(el); } });
+  addEventListener('dragover', (e) => { if (!has(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = ownerNow() ? 'copy' : 'none'; });
+  addEventListener('dragleave', (e) => { if (has(e) && --n <= 0) hide(); });
+  addEventListener('drop', (e) => { if (!has(e)) return; e.preventDefault(); hide(); if (ownerNow()) dropped(e.dataTransfer).then(takeFiles); });
+}
+dropZone();
+// закрывают плеер посреди добавления — переспросить
+let addAsk = false;
+onAdd(() => {
+  if (addAsk === addJob.active) return;
+  addAsk = addJob.active;
+  try { if (tg && tg.initData && tg.isVersionAtLeast('6.2')) { if (addAsk) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); } } catch (e) {}
+  if (!addAsk && addJob.done && top().v !== 'addmusic') toast('Добавлено: ' + plural(addJob.done, 'трек', 'трека', 'треков'));
+});
+addEventListener('beforeunload', (e) => { if (addJob.active) e.preventDefault(); });
 function queueView() {
   const box = h('div', { class: 'queue' });
   const nowT = current();

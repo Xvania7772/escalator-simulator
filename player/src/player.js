@@ -277,12 +277,16 @@ const waveModeName = () => ({ fam: 'больше знакомого', new: 'бо
 // из какой части волны взят трек — чтобы потом засчитать части «дослушали / пропустили» (stats.js: wstat)
 let pickedPart;
 const partOf = () => (P.ctx && P.ctx.type === 'wave' ? pickedPart : undefined);
+// Обычно вперёд выбраны 4 трека, но на открытой очереди это выглядело обрезанным списком — пока она на экране, их 25
+// (в короткой подборке — сколько есть без повторов)
+let depth = 4;
+export function setQueueDepth(open) { depth = open ? 25 : 4; if (open) ensureAhead(); }
 function ensureAhead() {
   if (!P.ctx) return;
   if (!P.shuffle) { autoContinue(); return; }
-  const list = P.ctx.list;
+  const list = P.ctx.list, want = Math.max(4, Math.min(depth, Math.floor(list.length * 0.85) - 1));
   // удалённые посты (каталог ещё не пересобран) без живой копии в очередь не ставим
-  for (let tries = 0; P.queue.length - P.qi - 1 < 4 && list.length && tries < 40; tries++) {
+  for (let tries = 0; P.queue.length - P.qi - 1 < want && list.length && tries < want + 36; tries++) {
     pickedPart = undefined;
     const t = P.ctx.parts ? pickParts(P.ctx.parts) : pick(list);
     if (!t) break;

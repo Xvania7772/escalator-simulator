@@ -80,7 +80,10 @@ function mergeSameAlbums(albums, alArr) {
       // его ты переслал и лайкал
       const at = new Map(keep.ix.map((p, i) => [p, i]));
       for (const o of items.slice(1)) {
-        o.tracks.forEach((t, i) => {
+        // альбом добавляли в группу в два приёма (остановили посередине): раньше выложенная половина идёт первой
+        if (keep.src === 'g' && o.src === 'g' && o.pid < keep.pid && !o.ix.some((p) => at.has(p))) {
+          keep.tracks.unshift(...o.tracks); keep.ix.unshift(...o.ix); at.clear(); keep.ix.forEach((p, i) => at.set(p, i));
+        } else o.tracks.forEach((t, i) => {
           const p = o.ix[i], j = at.get(p);
           if (j === undefined) { at.set(p, keep.tracks.length); keep.tracks.push(t); keep.ix.push(p); }
           else if (t.src === 'g' && keep.tracks[j].src !== 'g') keep.tracks[j] = t;
@@ -619,7 +622,8 @@ let lastRebuild = 0;
 let dirty = true; // сырые данные менялись с последней сборки
 let staleBuild = false; // каталог разложен по готовой сборке, а данные с тех пор пополнились — дособрать, когда плеер без дела
 let syncing = false;
-export async function sync() {
+export async function sync(wait = false) { // wait — дождаться идущей сверки и пройти ещё раз (только что добавили музыку)
+  while (wait && syncing) await sleep(300);
   if (syncing) return;
   syncing = true;
   try {
@@ -652,6 +656,21 @@ export async function sync() {
     log('индексация прервана: ' + (e.errorMessage || e.message) + ' — продолжу при следующем запуске');
     if (document.hidden) rebuildLater(); else rebuild();
   } finally { syncing = false; }
+}
+// Есть ли такой файл в группе (для «Добавить музыку»): тот же размер и название — тот же файл; или та же песня того же
+// исполнителя с той же длительностью (±2 с) в том же альбоме; у песни без альбома — где угодно в группе
+let ghN = -1, ghV = -1, ghM = null;
+export function groupHas(tag, size) {
+  if (ghN !== raw.g.audio.size || ghV !== C.version) {
+    ghM = new Map(); ghN = raw.g.audio.size; ghV = C.version;
+    for (const r of raw.g.audio.values()) { const k = norm(r.t); (ghM.get(k) || ghM.set(k, []).get(k)).push(r); }
+  }
+  const a = foldArt(tag.a || ''), al = albFold(tag.al || '');
+  return (ghM.get(norm(tag.t || '')) || []).some((r) => {
+    if (r.s === size) return true;
+    const b = foldArt(r.a || '');
+    return !!a && !!b && (a.includes(b) || b.includes(a)) && Math.abs((r.d || 0) - (tag.d || 0)) <= 2 && (!al || !!(r.al && albFold(r.al.title) === al));
+  });
 }
 // Новые посты «Vinyl · архивы» телефон дочитывает сам — поверх готового каталога, только то, что новее его верха
 // (индексатор на сервере может долго не запускаться). Без готового каталога архивов не листаем.

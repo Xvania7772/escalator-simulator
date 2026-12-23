@@ -10,6 +10,7 @@ import { loadLib } from './cloud.js';
 import { loadOffline, resumeDownloads, job } from './offline.js';
 import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixes.js';
 import { lib } from './cloud.js';
+import { setAddBackend } from './addmusic.js';
 import { startLibSync } from './libsync.js';
 import { urlCode, installScreen, hideSplash, startupImage } from './install.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
@@ -42,6 +43,8 @@ const backend = {
   historyPage: async (...a) => { await ready; return impl.historyPage(...a); },
   download: async (...a) => { await ready; return impl.download(...a); },
   cover: async (...a) => { await ready; return impl.cover(...a); },
+  addPhoto: async (...a) => { await ready; return impl.addPhoto(...a); },
+  addAudio: async (...a) => { await ready; return impl.addAudio(...a); },
   sendToMe: async (...a) => { await ready; return impl.sendToMe(...a); },
   topics: async () => { await ready; return impl.topics(); },
   catalogFiles: async () => { await ready; return impl.catalogFiles(); },
@@ -68,6 +71,7 @@ const backend = {
 };
 setBackend(backend);
 setPlayerBackend(backend);
+setAddBackend(backend);
 
 log('Telegram.WebApp: ' + (tg && tg.initData ? 'v' + tg.version + ' ' + tg.platform : 'нет' + (isStandalone() ? ', приложение с экрана «Домой»' : ', браузер')) + (isMock ? ' [ТЕСТОВЫЕ ДАННЫЕ]' : ''));
 // сколько открывалась сама страница — до этого момента Telegram показывает свою заставку и наш лог ещё пуст

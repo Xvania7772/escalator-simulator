@@ -1287,6 +1287,47 @@ export async function sendToMe(src, id, caption) {
   return who;
 }
 
+// ---------- «Добавить музыку» (addmusic.js) ----------
+// Файл уходит кусками по 512 КБ прямо с диска, в памяти — только куски в пути. Что уже принято, помним на случай
+// обрыва (upl): повтор продолжает, а не начинает сначала
+const upl = new WeakMap();
+async function uploadFrom(file, name, onProgress = () => {}, stopped = () => false) {
+  const P2 = 524288, n = Math.max(1, Math.ceil(file.size / P2)), big = file.size > 10485760;
+  let u = upl.get(file); if (!u) upl.set(file, u = { id: rid(), got: new Set() });
+  let next = 0, err = null;
+  const w = async () => {
+    while (next < n && !err) {
+      const i = next++;
+      if (u.got.has(i)) continue;
+      if (stopped()) { err = err || new Error('остановлено'); return; }
+      try {
+        const bytes = Buffer.from(await file.slice(i * P2, (i + 1) * P2).arrayBuffer());
+        await withTimeout(client.invoke(big ? new Api.upload.SaveBigFilePart({ fileId: u.id, filePart: i, fileTotalParts: n, bytes }) : new Api.upload.SaveFilePart({ fileId: u.id, filePart: i, bytes })), 90000, 'отправка');
+        u.got.add(i); onProgress(u.got.size / n);
+      } catch (e) { err = err || e; }
+    }
+  };
+  await Promise.all([w(), w(), w()]);
+  if (err) throw err;
+  return big ? new Api.InputFileBig({ id: u.id, parts: n, name }) : new Api.InputFile({ id: u.id, parts: n, name, md5Checksum: '' });
+}
+async function sendToGroup(media, message, topic, randomId, file) {
+  if (!peers.g) throw new Error('нет группы «Моя музыка»');
+  try {
+    await retryPeer('g', () => withTimeout(client.invoke(new Api.messages.SendMedia({ peer: peers.g, media, message, randomId, silent: true,
+      ...(topic ? { replyTo: new Api.InputReplyToMessage({ replyToMsgId: topic, topMsgId: topic }) } : {}) })), 60000, 'отправка'));
+    upl.delete(file);
+  } catch (e) { if (/FILE_PART|FILE_ID|MEDIA_INVALID/.test(e.errorMessage || '')) upl.delete(file); throw e; }
+}
+export async function addPhoto(blob, message, topic, id) {
+  await sendToGroup(new Api.InputMediaUploadedPhoto({ file: await uploadFrom(blob, 'cover.jpg') }), message, topic, id, blob);
+}
+export async function addAudio(file, m, thumb, onProgress, stopped, id) {
+  const f = await uploadFrom(file, m.name, onProgress, stopped), th = thumb ? await uploadFrom(thumb, 'thumb.jpg') : undefined;
+  await sendToGroup(new Api.InputMediaUploadedDocument({ file: f, thumb: th, mimeType: m.mime, attributes: [
+    new Api.DocumentAttributeAudio({ duration: m.d, title: m.t, performer: m.a }), new Api.DocumentAttributeFilename({ fileName: m.name })] }), '', m.topic, id, file);
+}
+
 // ---------- логи семьи ----------
 const rid = () => BigInt(Date.now()) * BigInt(1000000) + BigInt(Math.floor(Math.random() * 1000000));
 export async function logPost(text) {

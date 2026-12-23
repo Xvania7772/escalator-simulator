@@ -48,6 +48,14 @@ export function inviteCode() { return 'TEST-INVITE'; }
 const fam = [{ hash: 1, name: 'Мама', active: Math.floor(Date.now() / 1000) - 3600, current: false }];
 export async function familyLink(name) { await sleep(800); fam.push({ hash: fam.length + 1, name, active: Math.floor(Date.now() / 1000), current: false }); return { code: 'A'.repeat(400), shared: false }; }
 export async function familyInvite() { await sleep(500); return { code: 'B'.repeat(400), short: 'K7PQ2MXZ4RT' }; }
+// «Добавить музыку»: в тесте пост сразу появляется в группе. window.__mockAddErr — ошибка вместо отправки
+const addId = () => Math.max(...DATA.g.audio.map((r) => r.id), ...DATA.g.photo.map((r) => r.id)) + 1;
+const addErr = () => { if (window.__mockAddErr) { const e = new Error(window.__mockAddErr); e.errorMessage = window.__mockAddErr; if (/WAIT|раз/.test(e.message)) window.__mockAddErr = ''; throw e; } };
+export async function addPhoto(blob, cap, topic) { await sleep(20); addErr(); DATA.g.photo.push({ id: addId(), cap, tp: topic, _k: undefined }); (window.__added = window.__added || []).push({ photo: blob.size, cap, topic }); }
+export async function addAudio(file, m, thumb, onProgress, stopped) {
+  for (let i = 1; i <= 4; i++) { await sleep(window.__mockUpl || 10); if (stopped()) throw new Error('остановлено'); onProgress(i / 4); }
+  addErr(); DATA.g.audio.push({ id: addId(), a: m.a, t: m.t, d: m.d, s: file.size, tp: m.topic, th: !!thumb, dt: Math.floor(Date.now() / 1000) }); (window.__added = window.__added || []).push({ ...m, thumb: thumb ? thumb.size : 0 });
+}
 export async function sendToMe() { await sleep(400); return 'Donald'; }
 export async function familyResetLink() { await sleep(300); }
 export async function indexerKey() { await sleep(500); return 'C'.repeat(400); }
