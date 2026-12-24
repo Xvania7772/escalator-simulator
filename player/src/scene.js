@@ -164,7 +164,7 @@ function lyrics(t) {
   getLyrics(t, names).then((v) => v, () => null).then((v) => {
     if (!sceneOn || key !== t.key) return;
     const ok = v && v.s && v.s.length > 2;
-    root.classList.toggle('nol', !ok);
+    root.classList.toggle('nol', !ok); root.classList.toggle('ear', !!ok && v.ai === 2);
     if (!ok) { kick(); return; }
     const els = v.s.map(([sec, txt]) => h('div', { class: 'sc-ln' + (txt ? '' : ' gap'), onclick: (e) => { e.stopPropagation(); seek(sec + 0.01); if (audio.paused && !P.loading) toggle(); if (L) { L.shift = 0; L.touched = 0; root.classList.remove('read'); } setTimeout(() => lyrStep(true), 60); } }, txt || h('i', null, h('b'), h('b'), h('b'))));
     L = { lines: v.s, els, off: [], hgt: [], on: -2, shift: 0, touched: 0 };

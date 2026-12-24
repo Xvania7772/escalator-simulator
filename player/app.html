@@ -321,6 +321,7 @@ h2.hday { font-size: 15px; color: var(--mut); font-weight: 600; margin: 16px 0 4
 .lyr-plain { white-space: pre-line; font-size: 19px; line-height: 1.5; font-weight: 600; padding: 24px 0 8px; }
 .lyr-msg { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 60%; color: var(--mut); text-align: center; font-size: 16px; padding-top: 40px; }
 .lyr-note, .lyr-src { color: var(--mut); font-size: 12px; text-align: center; padding: 10px 0 18px; }
+.lyr-ear { width: fit-content; margin: 0 0 12px; padding: 6px 12px; border-radius: 14px; font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, var(--fg) 72%, transparent); background: color-mix(in srgb, var(--fg) 11%, transparent); }
 .fp-meta { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .fp-meta .mid { flex: 1; min-width: 0; }
 .fp-t { font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; letter-spacing: -.2px; }
@@ -656,7 +657,7 @@ html.sceneon #full, html.sceneon #app, html.sceneon #amb { visibility: hidden; }
 .sc-ln.gap i { display: inline-flex; gap: .28em; align-items: center; height: 1em; } .sc-ln.gap b { width: .26em; height: .26em; border-radius: 50%; background: currentColor; } .sc-ln.gap.on b { animation: scdot 1.8s ease-in-out infinite; } .sc-ln.gap b:nth-child(2) { animation-delay: .25s !important; } .sc-ln.gap b:nth-child(3) { animation-delay: .5s !important; }
 #scene.paused .sc-ln.gap b { animation-play-state: paused; }
 @keyframes scdot { 0%, 100% { opacity: .35; transform: scale(.85); } 45% { opacity: 1; transform: scale(1.25); } }
-#scene.nol .sc-lyr { opacity: 0; pointer-events: none; }
+#scene.nol .sc-lyr { opacity: 0; pointer-events: none; } #scene.ear .sc-ti span::after { content: ' · текст на слух'; opacity: .72; }
 .sc-top, .sc-bar { position: absolute; z-index: 4; left: 0; right: 0; transition: opacity .45s, transform .45s cubic-bezier(.2,.8,.2,1); }
 .sc-top { top: 0; display: flex; align-items: center; gap: 4px; padding: calc(var(--st) + 14px) 18px 0; } .sc-ctx { flex: 1; min-width: 0; padding-left: 10px; font-size: 13.5px; font-weight: 600; color: rgba(255,255,255,.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-bar { bottom: 0; padding: 60px 40px 22px; background: linear-gradient(0deg, rgba(0,0,0,.42), transparent); }

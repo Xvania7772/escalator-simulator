@@ -2,6 +2,7 @@ import { db } from './db.js';
 import { norm, log, sleep, busy, store, isGone, goneIds, isPhone } from './util.js';
 import { lib, onLib } from './cloud.js';
 import { dzCover } from './deezer.js';
+import { syncAi, dropAi } from './lyrai.js';
 
 let B = null; // бэкенд (tg или mock)
 export function setBackend(b) { B = b; }
@@ -509,6 +510,7 @@ async function syncChannelIndex() {
     }
   }
   const amNew = await syncAM(files);
+  syncAi(files, B.catalogDownload); // тексты от ПК — в фоне, каталог их не ждёт
   if (!fresh.length) { if (amNew) rebuildLater(); return hasC(); }
   setStage('каталог канала: разбираю…');
   for (const [b, src, name] of fresh) await parseIndex(b, src, name);
@@ -802,7 +804,7 @@ export async function resetIndex() {
   await db.clear('pages');
   cidx = null; await db.del('kv', 'cidx'); for (const { name } of SLOTS) await db.del('kv', 'cidx:' + name);
   await partStore.clear();
-  AM = null; amId = 0; await db.del('kv', 'amet');
+  AM = null; amId = 0; await db.del('kv', 'amet'); await dropAi();
   bcSig = ''; await db.del('kv', 'bcache');
   for (const k of Object.keys(meta)) { meta[k] = { top: 0, bottom: 0, done: false, total: 0, seen: 0 }; await db.put('kv', 'meta:' + k, meta[k]); }
   for (const s of Object.keys(raw)) { raw[s].audio.clear(); raw[s].photo.clear(); }

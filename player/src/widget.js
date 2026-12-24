@@ -10,7 +10,7 @@ import { getLyrics, lineAt, onLyrics } from './lyrics.js';
 
 let U = null;
 export function widgetInit(u) { U = u; }
-let win = null, E = null, vid = null, cv = null, vt = 0, key = '', lines = null, on = -2, art = null, busy = false;
+let win = null, E = null, vid = null, cv = null, vt = 0, key = '', lines = null, ear = '', on = -2, art = null, busy = false;
 export const widgetOn = () => !!(win || (vid && document.pictureInPictureElement === vid));
 
 const CSS = `
@@ -83,7 +83,7 @@ onLyrics((k) => { if (key === k) { lines = null; load(k); } });
 function load(k) {
   const t = current(); if (!t || t.key !== k) return;
   const ar = artistByKey(t.pa || t.an);
-  getLyrics(t, [...new Set([t.a, ar && ar.name].filter(Boolean))]).then((v) => { if (key === k && v.s && v.s.length > 2) { lines = v.s; on = -2; widgetTick(); } }, () => {});
+  getLyrics(t, [...new Set([t.a, ar && ar.name].filter(Boolean))]).then((v) => { if (key === k && v.s && v.s.length > 2) { lines = v.s; ear = v.ai === 2 ? 'На слух · ' : ''; on = -2; widgetTick(); } }, () => {});
 }
 // какая строка на экране: короткий проигрыш (< 5 с) держит прежнюю, в длинном — название песни
 function lineNow() {
@@ -132,7 +132,7 @@ export function widgetTick() {
     if (i !== on) {
       const was = on; on = i;
       E.w.classList.toggle('ly', i >= 0);
-      E.t.textContent = i >= 0 ? t.t + ' — ' + artName(t) : t.t;
+      E.t.textContent = i >= 0 ? ear + t.t + ' — ' + artName(t) : t.t;
       if (i >= 0) flow(i, was < 0 || i < was); else clearLines();
     }
   } else if (i !== on) { vFrom = on; on = i; vAt = performance.now(); clearInterval(vA); vA = setInterval(() => { drawVid(true); if (performance.now() - vAt > V_MS || !cv) clearInterval(vA); }, 33); drawVid(true); } else drawVid(false);
@@ -199,7 +199,7 @@ function drawVid(force) {
   x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
   const one = (txt) => { if (x.measureText(txt).width <= w) return txt; let z = txt; while (z && x.measureText(z + '…').width > w) z = z.slice(0, -1); return z + '…'; };
   if (s) {
-    x.globalAlpha = 0.62; x.font = '600 23px ' + F; x.fillText(one(t.t + ' — ' + artName(t)), L, 46); x.globalAlpha = 1;
+    x.globalAlpha = 0.62; x.font = '600 23px ' + F; x.fillText(one(ear + t.t + ' — ' + artName(t)), L, 46); x.globalAlpha = 1;
     const T = 62, B = H - 16, SZ = 41, LH = 48, NK = 0.68;
     x.font = '700 ' + SZ + 'px ' + F;
     const pose = (i) => { const lg = cutLines(x, lines[i][1], w).length > 2, z = lg ? 0.76 : 1, c = wrap(x, lines[i][1], w / z, lg ? 3 : 2), j = nextOf(i), n = j >= 0 ? wrap(x, lines[j][1], w / NK, c.length > 1 ? 1 : 2) : [], hh = c.length * LH * z + (n.length ? 14 + n.length * LH * NK : 0), y = T + Math.max(0, Math.min(26, (B - T - hh) / 2)); return { c, z, j, n, y, ny: y + c.length * LH * z + 14 }; };

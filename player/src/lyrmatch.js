@@ -42,3 +42,22 @@ export function pick(list, t, artist) {
   }
   return best;
 }
+// Поиск в LRCLIB (ask — сам запрос: у плеера и у скрипта на ПК он разный).
+// Сначала — точный запрос (и латиницей). Нашёлся текст с разметкой — берём; только простой — ищем разметку дальше
+export async function findLrc(t, names, ask) {
+  const ct = cleanTitle(t.t), a0 = names[0] || t.a, la = latin(a0), all = [];
+  const best = () => names.reduce((x, a) => { const r = pick(all, t, a); return r && (!x || (r.syncedLyrics && !x.syncedLyrics)) ? r : x; }, null);
+  const go = async (qs) => {
+    const rs = await Promise.allSettled(qs.map(ask));
+    if (rs.every((r) => r.status === 'rejected')) throw rs[0].reason;
+    for (const r of rs) if (r.status === 'fulfilled') all.push(...(r.value || []));
+  };
+  await go([...names.map((a) => ({ artist_name: a, track_name: t.t })), ...(la !== a0.toLowerCase() ? [{ artist_name: la, track_name: ct }] : [])]);
+  let r = best();
+  if (r && r.syncedLyrics) return r;
+  try { await go([{ q: a0 + ' ' + ct }, { track_name: ct }]); } catch (e) { if (!r) throw e; }
+  return best();
+}
+// Ключ песни в файле разметки от ПК (lyrai.js, vinyl-player/indexer/lyr.mjs): исполнитель|название без пометок о версии
+// в скобках — но сами пометки важны (концерт, акустика — другая запись), поэтому вместе с ключом сверяется длительность
+export const songKey = (a, t) => skel(cleanArtist(a)) + '|' + skel(cleanTitle(t));

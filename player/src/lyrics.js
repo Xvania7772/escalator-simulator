@@ -4,7 +4,8 @@
 // Хранение: IndexedDB kv «ly:<ключ трека>», список в localStorage «lyIdx» — не больше LY_MAX (см. CACHE.md).
 import { db } from './db.js';
 import { store, log } from './util.js';
-import { pick, cleanTitle, latin } from './lyrmatch.js';
+import { pick, findLrc } from './lyrmatch.js';
+import { aiFind, onAi } from './lyrai.js';
 export { pick };
 
 const API = 'https://lrclib.net/api/search?';
@@ -32,26 +33,11 @@ export function parseLrc(s) {
 
 const pack = (r) => !r ? { n: 1 } : r.syncedLyrics ? { s: parseLrc(r.syncedLyrics), p: r.plainLyrics || '' } : r.plainLyrics ? { p: r.plainLyrics } : r.instrumental ? { i: 1 } : { n: 1 };
 
-async function ask(params) {
+const find = (t, names) => findLrc(t, names, async (params) => {
   const r = await fetch(API + new URLSearchParams(params), { credentials: 'omit' });
   if (!r.ok) throw new Error('lrclib ' + r.status);
   return r.json();
-}
-// Сначала — точный запрос (и латиницей). Нашёлся текст с разметкой — берём; только простой — ищем разметку дальше
-async function find(t, names) {
-  const ct = cleanTitle(t.t), a0 = names[0] || t.a, la = latin(a0), all = [];
-  const best = () => names.reduce((x, a) => { const r = pick(all, t, a); return r && (!x || (r.syncedLyrics && !x.syncedLyrics)) ? r : x; }, null);
-  const go = async (qs) => {
-    const rs = await Promise.allSettled(qs.map(ask));
-    if (rs.every((r) => r.status === 'rejected')) throw rs[0].reason;
-    for (const r of rs) if (r.status === 'fulfilled') all.push(...(r.value || []));
-  };
-  await go([...names.map((a) => ({ artist_name: a, track_name: t.t })), ...(la !== a0.toLowerCase() ? [{ artist_name: la, track_name: ct }] : [])]);
-  let r = best();
-  if (r && r.syncedLyrics) return r;
-  try { await go([{ q: a0 + ' ' + ct }, { track_name: ct }]); } catch (e) { if (!r) throw e; }
-  return best();
-}
+});
 // ---------- текст, вшитый в сам файл ----------
 // Часть FLAC несёт текст в тегах, иногда с разметкой. Плеер отдаёт байты сразу после скачивания.
 const fromFile = new Map(); // последние 30
@@ -101,8 +87,19 @@ function idxTouch(key) {
   store.setJson('lyIdx', idx);
 }
 
-// → {s:[[сек, строка]...], p:'текст'} | {p} | {i:1} инструментал | {n:1} не нашлось; при ошибке сети — исключение
+// Разметка от ПК (lyrai.js): не хранится вместе с остальными — у неё свой файл. ai: 1 — время расставил компьютер по
+// готовому тексту, 2 — и слова записаны на слух (показываем с пометкой). Простой текст человека важнее записанного на слух
+const withAi = async (t, names, v) => {
+  if (v && (v.s || v.i)) return v;
+  const a = await aiFind(t, names);
+  return a && (a.m === 1 || !(v && v.p)) ? { s: a.s, p: (v && v.p) || '', ai: a.m } : v;
+};
+onAi(() => { for (const k of [...mem.keys()]) if (!mem.get(k).s) lis.forEach((f) => f(k)); });
 export function getLyrics(t, names) {
+  return baseLyrics(t, names).then((v) => withAi(t, names, v), async (e) => { const v = await withAi(t, names, null); if (v) return v; throw e; });
+}
+// → {s:[[сек, строка]...], p:'текст'} | {p} | {i:1} инструментал | {n:1} не нашлось; при ошибке сети — исключение
+function baseLyrics(t, names) {
   const key = t.key;
   if (mem.has(key)) return Promise.resolve(mem.get(key));
   if (inflight.has(key)) return inflight.get(key);

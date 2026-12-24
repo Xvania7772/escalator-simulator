@@ -2661,13 +2661,13 @@ function lyricsView(t) {
   box.addEventListener('touchstart', mark, { passive: true }); box.addEventListener('wheel', mark, { passive: true });
   const ar = artistByKey(t.pa || t.an);
   const names = [...new Set([t.a, ar && ar.name].filter(Boolean))];
-  const foot = () => h('div', { class: 'lyr-src' }, 'Тексты: LRCLIB');
+  const foot = (ai) => h('div', { class: 'lyr-src' }, ai === 2 ? 'Слова и время записал компьютер на слух' : ai ? 'Текст: LRCLIB · время строк расставил компьютер' : 'Тексты: LRCLIB');
   const show = () => getLyrics(t, names).then((v) => {
     if (lyr !== st || !box.isConnected) return;
     if (v.s && v.s.length) {
       st.lines = v.s;
       st.els = v.s.map(([sec, txt], i) => h('div', { class: 'ln' + (txt ? '' : ' gap'), onclick: () => { haptic('light'); seek(sec); if (audio.paused && !P.loading) toggle(); st.touched = 0; lyrTick(true); } }, txt || '♪'));
-      fill(box, h('div', { class: 'lyr-pad' }), st.els, h('div', { class: 'lyr-pad' }), foot());
+      fill(box, h('div', { class: 'lyr-pad' }), v.ai === 2 ? h('div', { class: 'lyr-ear' }, 'Распознано на слух — возможны ошибки') : null, st.els, h('div', { class: 'lyr-pad' }), foot(v.ai));
       lyrTick(true);
     } else if (v.p) fill(box, h('div', { class: 'lyr-plain' }, v.p), h('div', { class: 'lyr-note' }, 'Текст без разметки по времени — листайте сами'), foot());
     else if (wideNow) { // компьютер: обложка и так слева — вместо пустой половины экрана показываем, что дальше
