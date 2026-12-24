@@ -40,7 +40,9 @@ const DATA = build();
 if (typeof window !== 'undefined' && window.__mockData) Object.assign(DATA, window.__mockData);
 
 import { noNet, netWait } from './net.js';
-export async function init(ui) { if (noNet()) { ui.net(false); while (await netWait(60000)); ui.net(true); } await sleep(200); }
+import { allowStore } from './allow.js';
+import { store } from './util.js';
+export async function init(ui) { if (noNet()) { ui.net(false); while (await netWait(60000)); ui.net(true); } await sleep(200); if (window.__mockNoLogin) await ui.ask('Код от владельца', 'K7PQ-2MXZ-4RT'); if (ui.gate) await ui.gate({ shared: onShared() }); }
 // window.__mockRelative = true — проверить, как видит приложение родственник
 export async function groupCreatorId() { return window.__mockRelative ? 'someone' : 'anon'; }
 export const viaFamily = () => !!window.__mockRelative;
@@ -72,6 +74,15 @@ export async function familyResetLink() { await sleep(300); }
 export async function indexerKey() { await sleep(500); return 'C'.repeat(400); }
 export async function indexerStatus() { await sleep(100); return null; }
 export async function familyList() { await sleep(200); return fam.slice(); }
+// список доступа: сообщения — в памяти страницы или, если тест дал window.__wl(op, …), общие для двух страниц
+const wlMem = []; let wlN = 0, allowS = null;
+const wl = async (op, a, b) => { await sleep(30); if (window.__wl) return window.__wl(op, a, b);
+  if (op === 'search') return wlMem.filter((m) => m.text.startsWith(a + '\n')); if (op === 'get') return wlMem.find((m) => m.id === a) || null;
+  if (op === 'send') { wlMem.push({ id: ++wlN, text: a }); return wlN; } if (op === 'edit') { wlMem.find((m) => m.id === a).text = b; return null; }
+  for (const id of a) { const i = wlMem.findIndex((m) => m.id === id); if (i >= 0) wlMem.splice(i, 1); } return null; };
+export const allow = () => (allowS = allowS || allowStore(Object.fromEntries(['search', 'get', 'send', 'edit', 'del'].map((k) => [k, (a, b) => wl(k, a, b)])), store));
+export async function loginCreated() { await sleep(20); return window.__mockCreated || Math.floor(Date.now() / 1000) + 60; }
+export const onShared = () => !!window.__mockShared;
 export async function familyRevoke(hash) { const i = fam.findIndex((x) => x.hash === hash); if (i >= 0) fam.splice(i, 1); }
 // приложение на экран «Домой»: общая копия лайков — в localStorage тестовой страницы
 export async function appLink(h, own) { await sleep(300); window.__mockAppLink = [h, own]; return 'K7PQ2MXZ4RT'; }

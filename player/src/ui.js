@@ -28,6 +28,8 @@ import { side, frame, title as winTitle, deskInit } from './desk.js';
 import { widgetInit, widgetOn, widgetTick, widgetToggle } from './widget.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
+import { access, onAccess, letIn, shutOut, setAccessOn, isMe } from './access.js';
+import { askMark } from './allow.js';
 import { canSeam, seamOn } from './player.js';
 import { refreshMix, autoplayOn, ctxList, P, audio, current, onPlayer, playContext, playAt, toggle, next, prev, prevTrack, seek, setShuffle, cycleRepeat, setSleep, sleepLeft, onSleep, playNext, addToQueue, removeFromQueue, moveInQueue, recent, topPlayed, artistTracks, feedback, onBanned, canVolume, posNow, getVolumeNow, setVolume, toggleMute, onVolume, carLyrOn, carLyrSet, waveProbe } from './player.js';
 
@@ -729,6 +731,58 @@ function aboutBox(a, heroCov, facts) {
   }, 400);
   return box;
 }
+// ---------- кто просит доступ (владелец) ----------
+const askName = (a) => (a.n || 'Без имени') + (a.u ? ' · @' + a.u : '');
+async function answer(a, yes, btn) {
+  if (!yes && !(await confirmBox('Не пускать «' + (a.n || 'без имени') + '»? Передумать можно в ⚙ → «Семья».'))) return;
+  if (btn) btn.disabled = true;
+  try { if (yes) await letIn(a.tag, a.n); else await shutOut(a.tag, a.n); toast(yes ? 'Доступ открыт' : 'Запрос отклонён'); }
+  catch (e) { if (btn) btn.disabled = false; toast('Не вышло: ' + (e.errorMessage || e.message)); }
+}
+function askCard() {
+  const a = ownerNow() && access.list && access.list.on && access.asks[0];
+  if (!a) return null;
+  const more = access.asks.length - 1;
+  return h('div', { class: 'onb' },
+    h('div', { class: 'onb-t' }, h('b', null, askName(a) + ' просит доступ'), h('span', null, 'Знаки на экране у человека: ' + askMark(a.tag) + '. Не узнаёте — не пускайте.' + (more ? ' В очереди ещё ' + more + '.' : ''))),
+    h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: (e) => answer(a, true, e.currentTarget) }, 'Пустить'),
+      h('button', { class: 'btn', onclick: (e) => answer(a, false, e.currentTarget) }, 'Отклонить')));
+}
+onAccess(() => { if (top().v === 'home') rerender(false); });
+// ⚙ → «Семья»: сам список
+let accessDraw = null;
+onAccess(() => { if (accessDraw && accessDraw.el.isConnected) accessDraw(); });
+function accessBox() {
+  const el = h('div', null);
+  accessDraw = async () => {
+    const l = access.list;
+    if (!l) { fill(el, [h('div', { class: 'sub' }, 'Список доступа загрузится через несколько секунд после запуска.')]); return; }
+    const row = (name, sub, ...btns) => h('div', { class: 'row' }, h('div', { class: 'mid' }, h('div', { class: 'tt' }, name), sub ? h('div', { class: 'ts' }, sub) : null), ...btns);
+    const btn = (label, f, pri) => h('button', { class: 'btn' + (pri ? ' pri' : ''), onclick: async (e) => { e.stopPropagation(); await f(e.currentTarget); } }, label);
+    const mine = await Promise.all(l.ok.map((x) => isMe(x[0])));
+    const box = h('input', { type: 'checkbox', onchange: async (e) => {
+      const on = e.target.checked;
+      if (!on && !(await confirmBox('Выключить? Тогда в плеер войдёт любой, у кого есть код.'))) { e.target.checked = true; return; }
+      try { await setAccessOn(on); } catch (er) { e.target.checked = !on; toast('Не вышло: ' + (er.errorMessage || er.message)); }
+    } });
+    box.checked = !!l.on;
+    const close = async ([tag, name], b) => {
+      if (!(await confirmBox('Закрыть доступ «' + (name || 'без имени') + '»? Плеер у человека закроется, а его вход отключится.'))) return;
+      b.disabled = true;
+      try { const r = await shutOut(tag, name); toast(r.bad ? 'Доступ закрыт, но вход не отключился — нажмите «Отключить» ниже' : 'Доступ закрыт'); }
+      catch (e) { b.disabled = false; toast('Не вышло: ' + (e.errorMessage || e.message)); }
+    };
+    const sub = (t) => h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, t);
+    fill(el, [h('label', { class: 'kv' }, box, ' Пускать только тех, кого я разрешил'),
+      ...(l.on ? [
+        ...(access.asks.length ? [sub('Просят доступ'), h('div', { class: 'list' }, access.asks.map((a) => row(askName(a), 'знаки ' + askMark(a.tag), btn('Отклонить', (b) => answer(a, false, b)), btn('Пустить', (b) => answer(a, true, b), true))))] : []),
+        sub('Кому можно'), h('div', { class: 'list' }, l.ok.map((x, i) => row((x[1] || 'Без имени') + (mine[i] ? ' (вы)' : ''), '', mine[i] ? null : btn('Закрыть', (b) => close(x, b))))),
+        ...(l.no.length ? [sub('Доступ закрыт'), h('div', { class: 'list' }, l.no.map((x) => row(x[1] || 'Без имени', '', btn('Пустить', async (b) => { await answer({ tag: x[0], n: x[1] }, true, b); toast('Доступ открыт. Если плеер попросит код — пусть введёт его ещё раз'); }))))] : []),
+      ] : [h('div', { class: 'sub' }, 'Сейчас войдёт любой, у кого есть код.')])]);
+  };
+  accessDraw.el = el; accessDraw();
+  return el;
+}
 // «Продолжить с другого устройства»: что играло на компьютере или телефоне, если там слушали позже, чем здесь
 function handoffCard() {
   const hf = getHandoff();
@@ -898,6 +952,7 @@ const VIEWS = {
       : quickCard('Популярное', pop.length ? plural(pop.length, 'трек', 'трека', 'треков') : 'загружается', 'shuffle', 'all', oc(pop), () => { if (!pop.length) { toast('Каталог канала ещё загружается'); return; } haptic('medium'); playContext({ type: 'popular', title: 'Популярное' }, null, { shuffle: true }); });
     return h('div', { class: 'view home' },
       header(greet(), C.status.stage || (st.g ? null : 'загружаю каталог…'), ibtn('gear', () => go('settings'), '', 24, 'Настройки'), 'stage'),
+      askCard(),
       handoffCard(),
       offCard(liked),
       needsOnboard() ? onboardCard() : null,
@@ -1709,7 +1764,7 @@ function familySection() {
   return section('Семья',
     h('div', { class: 'kv' }, 'Вы: ' + (UNAME || 'неизвестно') + '. Лайки, плейлисты, история и подборки — только ваши.'),
     owner ? [
-      h('div', { class: 'sub' }, 'Один код на всю семью: дайте его кому хотите. Человек открывает @' + BOT + ', жмёт «Плеер», вводит код — и сразу слушает, со своими лайками и плейлистами. Каждый появится ниже под своим именем, отключить можно любого.'),
+      h('div', { class: 'sub' }, 'Один код на всю семью: дайте его кому хотите. Человек открывает @' + BOT + ', жмёт «Плеер», вводит код — вам приходит запрос. Нажмёте «Пустить» — человек слушает, со своими лайками и плейлистами. Каждый появится ниже под своим именем, отключить можно любого.'),
       h('div', { class: 'pbtns' },
         h('button', { class: 'btn pri', onclick: async () => {
           toast('Готовлю код…');
@@ -1723,7 +1778,8 @@ function familySection() {
           if (!(await confirmBox('Сменить код? Старый перестанет работать. Кто уже подключён — продолжит слушать.'))) return;
           try { await backend.familyResetLink(); toast('Старый код отключён. Новый — по кнопке «Пригласить»'); } catch (e) { toast('Не вышло: ' + (e.errorMessage || e.message)); }
         } }, 'Сменить код')),
-      h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключены'), listEl,
+      accessBox(),
+      h('div', { class: 'kv', style: { marginTop: '14px', fontWeight: '600' } }, 'Подключённые устройства'), listEl,
     ] : h('div', { class: 'sub' }, 'Музыка идёт из общей базы владельца.'));
 }
 function showInvite(code) {
@@ -1735,7 +1791,7 @@ function showInvite(code) {
   const text = 'Музыка 🎧 Открой бота, нажми «Плеер» и введи код: ' + pc;
   $('modal').replaceChildren(h('div', { class: 'md' }, h('h2', null, 'Код для семьи'),
     h('div', { class: 'invcode' }, pc),
-    h('div', { class: 'sub' }, 'Один код на всех. Человек открывает @' + BOT + ', жмёт «Плеер» и вводит код — дальше слушает со своими лайками и плейлистами. Давайте только своим: по коду слушают через ваш общий аккаунт.'),
+    h('div', { class: 'sub' }, 'Один код на всех. Человек открывает @' + BOT + ', жмёт «Плеер» и вводит код, а вы на главной нажимаете «Пустить». Давайте только своим: по коду слушают через ваш общий аккаунт.'),
     h('div', { class: 'opts' },
       h('button', { class: 'btn wide pri', onclick: () => {
         const u = 'https://t.me/share/url?url=' + encodeURIComponent('https://t.me/' + BOT) + '&text=' + encodeURIComponent(text);

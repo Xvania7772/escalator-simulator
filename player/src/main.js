@@ -14,6 +14,7 @@ import { setAddBackend, takeInbox } from './addmusic.js';
 import { startLibSync } from './libsync.js';
 import { urlCode, dropUrlCode, installScreen, hideSplash, startupImage } from './install.js';
 import { deskReady } from './desk.js';
+import { gate, gateEarly, gateOff, watchAccess, startAccess } from './access.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
@@ -107,6 +108,7 @@ window.alert = (m) => log('alert: ' + m);
   // владелец — сразу по прошлому запуску, не дожидаясь Telegram (иначе первые секунды настройки были «как у родственника»)
   if (store.get('owner@' + UID) === '1') setOwner(true);
   startUI(backend);
+  gateEarly(impl);
   setTimeout(hideSplash, 1500);
   // что положить в снимок для быстрого старта: очередь, недавнее, миксы и артисты главной
   setSnapKeys(() => {
@@ -134,8 +136,8 @@ window.alert = (m) => log('alert: ' + m);
   // начиналось только после неё. Теперь одно идёт параллельно с другим.
   const conn = (async () => {
     const startParam = tg ? tg.initDataUnsafe && tg.initDataUnsafe.start_param : urlCode();
-    await impl.init({ ask: (title, hint, secret) => prompt(title, hint, '', secret, false), choose, showQr, hideQr,
-      net: (ok) => { setStage(ok ? '' : 'нет связи с Telegram — подключусь, как появится. Скачанное играет'); } }, startParam);
+    await impl.init({ ask: (title, hint, secret) => { gateOff(); return prompt(title, hint, '', secret, false); }, choose: (...a) => { gateOff(); return choose(...a); }, showQr, hideQr,
+      net: (ok) => { setStage(ok ? '' : 'нет связи с Telegram — подключусь, как появится. Скачанное играет'); }, gate: (o) => gate(impl, o) }, startParam);
     await impl.resolve();
     readyRes();
   })();
@@ -174,6 +176,7 @@ window.alert = (m) => log('alert: ' + m);
       const own = (!!cid && cid === UID) || !impl.viaFamily();
       store.set(ownKey, own ? '1' : '0');
       setOwner(own);
+      if (own) startAccess(impl, (a) => toast((a.n || 'Кто-то') + ' просит доступ — ответ на главной')); else watchAccess();
       log(own ? 'вы — владелец (' + (cid === UID ? 'создатель группы' : 'вход в твинк без ссылки') + ')' : 'пользователь: ' + UID + ' (вход по ссылке)');
     }).catch(() => {});
   } catch (e) {

@@ -17,6 +17,7 @@ import { attachDc, dropSenders, recentDcs, usedDc } from './dc.js';
 import { netWait, netOk, backoff, setLink, noNet } from './net.js';
 import { flacLead } from './flachead.js';
 import { store, log, sleep, withTimeout, UNAME, isGone, markGone, unGone, tg } from './util.js';
+import { allowStore } from './allow.js';
 import * as inv from './invite.js';
 import { db } from './db.js';
 
@@ -514,6 +515,28 @@ export async function familyList() {
     hash: a.hash, name: a.deviceModel.replace(/^Vinyl · /, ''), active: a.dateActive, created: a.dateCreated, where: [a.country, a.region].filter(Boolean).join(', '), current: !!a.current,
   }));
 }
+// ---------- список доступа (access.js, allow.js) ----------
+let allowS = null;
+export function allow() {
+  const text = (m) => (m && m.className === 'Message' ? { id: m.id, text: m.message || '' } : null);
+  const call = (r) => withTimeout(client.invoke(r), 20000, 'список доступа');
+  return allowS = allowS || allowStore({
+    search: async (q) => (await call(new Api.messages.Search({ peer: self(), q, filter: new Api.InputMessagesFilterEmpty(),
+      minDate: 0, maxDate: 0, offsetId: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: BigInt(0) }))).messages.map(text).filter(Boolean),
+    get: async (id) => text((await call(new Api.messages.GetMessages({ id: [new Api.InputMessageID({ id })] }))).messages[0]),
+    send: async (message) => { const r = await call(new Api.messages.SendMessage({ peer: self(), message, randomId: rid(), noWebpage: true, silent: true }));
+      return r.id || ((r.updates || []).find((u) => u.message && u.message.id) || {}).message?.id || 0; },
+    edit: async (id, message) => { try { await call(new Api.messages.EditMessage({ peer: self(), id, message, noWebpage: true })); } catch (e) { if (!/NOT_MODIFIED/.test(e.errorMessage || '')) throw e; } },
+    del: (ids) => call(new Api.messages.DeleteMessages({ id: ids, revoke: true })),
+  }, store);
+}
+// когда Telegram создал вход этого устройства, сек
+export async function loginCreated() {
+  const r = await withTimeout(client.invoke(new Api.account.GetAuthorizations()), 20000, 'список доступа');
+  return ((r.authorizations || []).find((a) => a.current) || {}).dateCreated || 0;
+}
+// сидит на общем входе из кода: свой ещё не создан
+export const onShared = () => store.get('fam_pending') === 'key';
 export async function familyRevoke(hash) { await client.invoke(new Api.account.ResetAuthorization({ hash })); }
 
 // Старый формат кода (только api_id/api_hash) — для входа владельца на другом телефоне
@@ -635,6 +658,7 @@ export async function init(ui, startParam) {
   });
   ui.hideQr();
   store.set('tg_session', client.session.save());
+  if (ui.gate) await ui.gate({ shared: onShared() }); // свой вход новый человек получит, только когда владелец пустит
   const pend = store.get('fam_pending');
   if (pend === 'key') await ownLoginFromKey();
   else if (pend) await makeLinkOneTime(pend === 'shared');
@@ -1457,6 +1481,6 @@ export const viaFamily = () => !!(store.get('fam_via') || store.get('fam_link'))
 export function logout() {
   store.del('dc_keys'); store.del('dc_files');
   store.del('fam_via'); store.del('fam_link'); store.del('fam_key'); store.del('fam_short'); store.del('tph_tok'); store.del('peer_m'); store.del('peer_h'); store.del('peer_a'); store.del('peer_b'); store.del('peer_l'); store.del('peer_c'); store.del('peer_g'); store.del('peer_k'); store.del('tg_dm'); store.del('fam_pending'); store.del('fam_tries'); store.del('fam_try_at'); store.del('fam_new');
-  store.del('app_uid'); store.del('app_name'); store.del('app_link'); store.del('vlib_id'); store.del('vnow_id');
+  store.del('app_uid'); store.del('app_name'); store.del('app_link'); store.del('vlib_id'); store.del('vnow_id'); store.del('wl_id');
   store.del('tg_session'); store.del('api_id'); store.del('api_hash');
 }
