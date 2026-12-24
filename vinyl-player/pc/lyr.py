@@ -186,8 +186,10 @@ class Models:
             os.environ['PATH'] = d + os.pathsep + os.environ.get('PATH', '')  # нужна сборка torch с CUDA 12 (cu128): cublas64_12.dll
 
     def load(self, path):
-        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '2', '-ar', '44100', '-f', 'f32le', '-'], capture_output=True, check=True).stdout
-        return np.frombuffer(raw, np.float32).reshape(-1, 2).T.copy()
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '2', '-ar', '44100', '-f', 'f32le', '-'], capture_output=True)
+        if len(raw.stdout) < 44100 * 8 * 20:
+            raise ValueError('ffmpeg не открыл файл: ' + raw.stderr.decode('utf-8', 'replace').strip()[-160:])
+        return np.frombuffer(raw.stdout, np.float32).reshape(-1, 2).T.copy()
 
     def vocals(self, wav):
         torch = self.torch

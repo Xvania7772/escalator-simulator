@@ -20,12 +20,12 @@ import readline from 'node:readline';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseKey, openCatalog, audioRow, WORK } from './index.mjs';
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const near = (...p) => p.map((x) => path.join(DIR, x)).find((x) => fs.existsSync(x));
 // рядом (папка на ПК) или в репозитории
-const { findLrc, songKey } = await import('file://' + near('lyrmatch.mjs', '../../player/src/lyrmatch.js'));
+const { findLrc, songKey } = await import(pathToFileURL(near('lyrmatch.mjs', '../../player/src/lyrmatch.js')).href);
 
 const OUT = process.env.LYR_DIR || path.join(DIR, 'lyr');
 const PY = process.env.LYR_PY || path.join(OUT, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
