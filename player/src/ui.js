@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import { UNAME, ukey, fsOn, APP, isIOS, isStandalone } from './util.js';
 import { noNet } from './net.js';
 import { onNotice, waveSet } from './player.js';
-import { canInstall, onInstall, install, appUrl } from './install.js';
+import { canInstall, onInstall, install, offerInstall, hideInstall, appUrl } from './install.js';
 import { personTag, enableLibSync } from './libsync.js';
 import { prettyCode } from './invite.js';
 import { remoteLogOn, flushNow, groupLogs } from './rlog.js';
@@ -757,9 +757,10 @@ function offCard(liked) {
         h('button', { class: 'btn', onclick: () => go('coll', { type: 'offline', title: 'Скачанное' }) }, 'Список')) : null);
   }
   if (tg) return null;
-  if (canInstall()) {
+  if (canInstall() || (pcNow && APP && offerInstall())) {
     return h('div', { class: 'onb' }, h('div', { class: 'onb-t' }, h('b', null, 'Поставить Vinyl как приложение'), h('span', null, 'Откроется со значка — без интернета и без Telegram')),
-      h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => install() }, 'Установить')));
+      h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: () => pcInstall() }, 'Установить'),
+        canInstall() && !pcNow ? null : h('button', { class: 'btn', onclick: () => { hideInstall(); rerender(false); } }, 'Скрыть')));
   }
   if (!APP || st.pn >= 20 || job.active || !C.full || store.get('offcard') === '0') return null;
   const lk = liked.filter((t) => !isPinned(t.key)), after = (ok) => { if (ok) rerender(false); };
@@ -768,6 +769,20 @@ function offCard(liked) {
     h('div', { class: 'fbtns l' }, h('button', { class: 'btn pri', onclick: async (e) => after(await dlWave(e.currentTarget)) }, WAVE_DL + ' песен волны'),
       lk.length ? h('button', { class: 'btn', onclick: async () => after(await downloadList(liked)) }, 'Любимое (' + lk.length + ')') : null,
       h('button', { class: 'btn', onclick: () => { store.set('offcard', '0'); rerender(false); } }, 'Скрыть')));
+}
+function pcInstall() {
+  if (canInstall()) return install();
+  const li = (n, t) => h('div', { class: 'ist' }, h('b', null, n), h('span', null, t)), close = () => $('modal').classList.remove('open');
+  const edge = /Edg\//.test(navigator.userAgent), chr = /Chrome\//.test(navigator.userAgent);
+  const go1 = h('button', { class: 'btn wide pri', disabled: true, onclick: () => { close(); install(); } }, 'Браузер готовит установку…');
+  const box = h('div', { class: 'md' }, h('h2', null, 'Vinyl как программа'),
+    chr ? h('div', { class: 'sub' }, 'Кнопка ниже включится сама — обычно в течение минуты. Если нет, то через меню:') : h('div', { class: 'sub' }, 'Этот браузер не умеет ставить сайты. Откройте Vinyl в Chrome или Edge:'),
+    chr ? [li('1', edge ? 'Меню «⋯» справа вверху → «Приложения».' : 'Меню «⋮» справа вверху → «Трансляция, сохранение…».'),
+      li('2', edge ? '«Установить этот сайт как приложение».' : '«Установить страницу как приложение» → «Установить».')]
+      : [li('1', 'Telegram → плеер → ⚙ → «Без интернета» → «Поставить приложение».'), li('2', 'Скопируйте ссылку и вставьте её в Chrome или Edge.')],
+    h('div', { class: 'opts' }, chr ? go1 : null, h('button', { class: 'btn wide', onclick: close }, 'Закрыть')));
+  onInstall(() => { if (canInstall() && box.isConnected) { go1.disabled = false; go1.textContent = 'Установить'; } });
+  $('modal').replaceChildren(box); $('modal').classList.add('open');
 }
 function onboardCard() {
   return h('div', { class: 'onb' },
@@ -1481,7 +1496,7 @@ function noNetSection() {
   return section('Без интернета',
     h('div', { class: 'kv' }, st.pn ? 'Скачано в дорогу: ' + plural(st.pn, 'трек', 'трека', 'треков') : 'В дорогу пока ничего не скачано'),
     h('div', { class: 'pbtns' }, h('button', { class: 'btn' + (tg ? '' : ' pri'), onclick: (e) => dlWave(e.currentTarget) }, 'Скачать ' + WAVE_DL + ' песен волны'),
-      !tg && canInstall() ? h('button', { class: 'btn', onclick: () => install() }, 'Установить приложение') : null),
+      !tg && (canInstall() || (pcNow && !isStandalone())) ? h('button', { class: 'btn', onclick: () => pcInstall() }, 'Установить приложение') : null),
     tg ? [h('div', { class: 'sub' }, 'Сам Telegram без интернета плеер не открывает: адрес он каждый раз спрашивает у своего сервера. Vinyl можно поставить отдельным приложением на экран «Домой» — оно откроется и в самолёте. Лайки и плейлисты будут общие, а музыку в дорогу скачайте уже в нём: память у него своя.'),
       h('div', { class: 'pbtns' }, h('button', { class: 'btn pri', onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true; toast('Готовлю код…');

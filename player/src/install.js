@@ -14,14 +14,25 @@ let deferred = null; const subs = new Set();
 export const canInstall = () => !!deferred && !isStandalone();
 export const onInstall = (f) => { subs.add(f); };
 if (!tg) {
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; subs.forEach((f) => f()); });
-  window.addEventListener('appinstalled', () => { deferred = null; log('приложение установлено'); subs.forEach((f) => f()); });
+  // событие ловит загрузчик (docs/index.html): оно приходит раньше, чем запускается плеер, и второй раз не повторяется
+  const take = () => { if (window.__bip) { deferred = window.__bip; window.__bip = null; log('браузер готов установить приложение'); subs.forEach((f) => f()); } };
+  window.addEventListener('vinyl-bip', take); take();
+  window.addEventListener('appinstalled', () => { deferred = null; store.set('instcard', '0'); log('приложение установлено'); subs.forEach((f) => f()); });
 }
 export async function install() {
   if (!deferred) return;
   const d = deferred; deferred = null;
   try { await d.prompt(); } catch (e) {}
   subs.forEach((f) => f());
+}
+// Компьютер: предложение браузера приходит не сразу (Chrome ждёт клика и ~30 секунд на странице) —
+// карточку показываем с самого начала, а до предложения объясняем, где установка в меню браузера
+export const offerInstall = () => !tg && !isIOS && !isStandalone() && store.get('instcard') !== '0';
+export const hideInstall = () => store.set('instcard', '0');
+// код остаётся в адресной строке на виду (снимки экрана, история). После входа он не нужен; на iPhone адрес запоминает значок — там не трогаем
+export function dropUrlCode() {
+  if (tg || isIOS || !urlCode()) return;
+  try { history.replaceState(history.state, '', location.pathname + location.search); log('код убран из адреса'); } catch (e) {}
 }
 // Заставка: убрать, когда экран готов
 export function hideSplash() {

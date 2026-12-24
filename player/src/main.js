@@ -12,7 +12,7 @@ import { startTasteSync, followNewCount, followFeed, myTopArtists } from './mixe
 import { lib } from './cloud.js';
 import { setAddBackend, takeInbox } from './addmusic.js';
 import { startLibSync } from './libsync.js';
-import { urlCode, installScreen, hideSplash, startupImage } from './install.js';
+import { urlCode, dropUrlCode, installScreen, hideSplash, startupImage } from './install.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
@@ -162,6 +162,7 @@ window.alert = (m) => log('alert: ' + m);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveSnap(); });
   try {
     await conn;
+    dropUrlCode();
     // владелец группы видит своё «Любимое» из темы группы; остальные — только свои лайки
     const ownKey = 'owner@' + UID;
     if (store.get(ownKey) === '1') setOwner(true);

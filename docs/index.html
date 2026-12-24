@@ -39,7 +39,13 @@ html.app body{background:#000} html.app #m{position:fixed;left:24px;right:24px;t
     inTg = !!window.TelegramWebviewProxy || !!(window.external && 'notify' in window.external) || window.parent !== window ||
       /tgWebApp/.test(location.hash + location.search) || !!sessionStorage.getItem('__telegram__initParams') && /tgWebAppData/.test(sessionStorage.getItem('__telegram__initParams'));
   } catch (e) {}
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // Браузер предлагает установку один раз, сразу после загрузки, — раньше, чем открылся плеер. Ловим здесь и отдаём ему
+  // (install.js). document.open() ниже снимает слушателей, поэтому тот же скрипт стоит и в начале самой страницы
+  const bip = "addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__bip=e;window.dispatchEvent(new Event('vinyl-bip'))});";
+  const man = !inTg && !ios ? '<link rel="manifest" href="manifest.webmanifest">' : '';
   if (!inTg) document.documentElement.className = 'app';
+  if (man) { (0, eval)(bip); document.head.insertAdjacentHTML('beforeend', man); }
   let html = null, how = 'net', fresh = false;
   try { fresh = sessionStorage.getItem('fresh') === '1'; sessionStorage.removeItem('fresh'); } catch (e) {}
   // Два запуска подряд не дошли до конца (main.js снимает метку, когда экран готов) — страница в памяти, похоже,
@@ -64,8 +70,7 @@ html.app body{background:#000} html.app #m{position:fixed;left:24px;right:24px;t
     html = html.replace(/<script src="https:\/\/telegram\.org[^>]*><\/script>/, '');
     // значок и полный экран для «На экран „Домой“». Манифест — не для iPhone: там он стёр бы код из адреса значка
     const m = /<!--app-->([\s\S]*?)<!--\/app-->/.exec(document.head.innerHTML);
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (m) html = html.replace('</title>', () => '</title>' + m[1] + (ios ? '' : '<link rel="manifest" href="manifest.webmanifest">'));
+    if (m) html = html.replace('</title>', () => '</title>' + m[1] + (man && man + '<script>' + bip + '<\/script>'));
     html = html.replace('<html ', '<html class="app" ');
   }
   // Страница из памяти пишется прямо во время разбора этой, и document.open() её не стирает: без уборки заставка загрузчика
