@@ -298,7 +298,12 @@ function ensureAhead() {
 // Альбом/плейлист доигрывает последний трек — заранее ставим в очередь радио по нему,
 // чтобы в машине не было тишины и следующий трек успел скачаться
 export const autoplayOn = () => store.get(ukey('autoplay')) !== '0';
+// «Вечер с альбомом»: после последней песни — тишина, а не радио и не повтор
+let stopKeys = null;
+export function stopAfter(keys) { stopKeys = keys; }
+const stopHere = () => !!(stopKeys && P.queue.length && P.qi >= P.queue.length - 1 && stopKeys.has(P.queue[P.queue.length - 1].t.key));
 function autoContinue() {
+  if (stopHere()) return;
   if (P.repeat !== 'off' || !autoplayOn() || !P.queue.length) return;
   if (P.queue.length - P.qi - 1 > 0) return;
   const seed = P.queue[P.queue.length - 1].t;
@@ -1235,7 +1240,7 @@ export function next(auto = false) {
   let j = base + 1;
   while (j < P.queue.length - 1 && !P.queue[j].manual && isBanned(P.queue[j].t)) j++;
   if (j < P.queue.length) return go(isOffline() && anyReady() ? offPick(j) : auto && document.hidden ? bgPick(j) : j);
-  if (P.repeat === 'all' && P.queue.length) return go(isOffline() && anyReady() ? offPick(0) : 0);
+  if (P.repeat === 'all' && P.queue.length && !stopHere()) return go(isOffline() && anyReady() ? offPick(0) : 0);
   autoContinue();
   if (base + 1 >= P.queue.length && isOffline() && (!auto || autoplayOn()) && anyReady()) return go(offPick(base + 1));
   if (base + 1 < P.queue.length) return go(base + 1);

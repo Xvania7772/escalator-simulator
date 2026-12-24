@@ -18,7 +18,7 @@ const inflight = new Map();
 
 // MusicBrainz просит не чаще раза в секунду — запросы по очереди
 let mbChain = Promise.resolve(), mbLast = 0;
-function mb(path) {
+export function mb(path) {
   const run = async () => {
     for (let k = 0; k < 12; k++) {
       const wait = mbLast + 1100 - Date.now();
@@ -36,13 +36,13 @@ function mb(path) {
   mbChain = p.catch(() => {});
   return p;
 }
-async function getJson(url) {
+export async function getJson(url) {
   const r = await fetch(url, { credentials: 'omit' });
   if (!r.ok) throw new Error(new URL(url).host + ' ' + r.status);
   return r.json();
 }
 
-const albKey = (s) => skel(cleanTitle(String(s || '').replace(/^\s*(19|20)\d\d\s*[-–—.:]\s*/, '')));
+export const albKey = (s) => skel(cleanTitle(String(s || '').replace(/^\s*(19|20)\d\d\s*[-–—.:]\s*/, '')));
 const COUNTRY = { Russia: 'Россия', 'Soviet Union': 'СССР', Ukraine: 'Украина', Belarus: 'Беларусь', Kazakhstan: 'Казахстан', 'United States': 'США', 'United Kingdom': 'Великобритания', England: 'Англия', Scotland: 'Шотландия', Ireland: 'Ирландия', Germany: 'Германия', France: 'Франция', Italy: 'Италия', Spain: 'Испания', Sweden: 'Швеция', Norway: 'Норвегия', Finland: 'Финляндия', Denmark: 'Дания', Iceland: 'Исландия', Netherlands: 'Нидерланды', Belgium: 'Бельгия', Poland: 'Польша', Latvia: 'Латвия', Lithuania: 'Литва', Estonia: 'Эстония', Canada: 'Канада', Australia: 'Австралия', Japan: 'Япония', Brazil: 'Бразилия', Jamaica: 'Ямайка', Georgia: 'Грузия', Armenia: 'Армения', Israel: 'Израиль', Czechia: 'Чехия', Austria: 'Австрия', Switzerland: 'Швейцария', 'New Zealand': 'Новая Зеландия', 'South Korea': 'Южная Корея', Mexico: 'Мексика', Greece: 'Греция', Portugal: 'Португалия', Hungary: 'Венгрия', Moldova: 'Молдова', Uzbekistan: 'Узбекистан' };
 const TYPE = { Group: 'группа', Person: 'исполнитель', Orchestra: 'оркестр', Choir: 'хор', Character: 'персонаж' };
 const yr = (s) => (s ? String(s).slice(0, 4) : '');

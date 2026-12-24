@@ -23,6 +23,7 @@ import { parseList, matchAll, IMPORT_MAX } from './plimport.js';
 import { add as addJob, onAdd, addFiles, stopAdd, dropped, picked, takeInbox, makeInbox, inboxLink, inboxState, relocate } from './addmusic.js';
 import { setQueueDepth } from './player.js';
 import { sceneInit, sceneOn, sceneOpen, sceneClose, sceneTrack } from './scene.js';
+import { eveInit, eveOn, eveOpen, eveClose, eveTrack } from './evening.js';
 import { widgetInit, widgetOn, widgetTick, widgetToggle } from './widget.js';
 import { artistInfo, artistInfoNow, factsLine } from './artinfo.js';
 import { getHandoff, onHandoff, resumeHandoff, dropHandoff } from './player.js';
@@ -71,6 +72,7 @@ const I = {
   heartO: 'M12 20.5s-7.5-4.6-9.3-9.2C1.6 8.3 3.6 4.8 7 4.6c2-.1 3.6 1 5 2.8 1.4-1.8 3-2.9 5-2.8 3.4.2 5.4 3.7 4.3 6.7-1.8 4.6-9.3 9.2-9.3 9.2z',
   dlok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3z',
   scene: 'M4 5h16v11H4zm2 2v7h12V7zM8 18h8v2H8zM8.2 12.6c1.3-2.6 2.6-2.6 3.8-1.3s2.5 1.3 3.8-1.3v1.9c-1.3 2.2-2.6 2.2-3.8.9s-2.5-1.3-3.8 1.3z',
+  vinyl: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM5.8 12a6.2 6.2 0 0 1 3.1-5.37l.6 1.04A5 5 0 0 0 7 12zM18.2 12a6.2 6.2 0 0 1-3.1 5.37l-.6-1.04A5 5 0 0 0 17 12z',
   pip: 'M3 4h18v16H3zm2 2v12h14V6zm6 5h7v6h-7z',
   fsIn: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   fsOut: 'M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z',
@@ -231,6 +233,7 @@ export function go(v, args) {
 }
 function back() {
   if (sheetOpen) return closeSheet();
+  if (eveOn) return eveClose();
   if (sceneOn) return sceneClose();
   if (fullOpen) return closeFull();
   if (stacks[tab].length > 1) { stacks[tab].pop(); move = 'pop'; render(true); }
@@ -1248,6 +1251,7 @@ const VIEWS = {
         artistByKey(a.ark) ? h('div', { class: 'sub link', onclick: () => go('artist', { an: a.ark }) }, a.artist) : h('div', { class: 'sub' }, a.artist),
         h('div', { class: 'sub' }, [a.year, RT_NAME[a.rt || 0], lenInfo(a.tracks), ...a.genres.map((g) => '#' + g)].filter(Boolean).join(' · '))),
       playButtons(desc, a.tracks, { info: false, extra: [albumLikeBtn(a), ibtn('share', () => share('al', key, a.artist + ' — «' + a.title + '»' + (a.year ? ' (' + a.year + ')' : '')), 'dim', 24, 'Поделиться')] }),
+      pcNow && a.tracks.length > 1 ? h('button', { class: 'ev-go', title: 'Клавиша V', onclick: () => openEve(a) }, icon('vinyl', 26), h('span', null, h('b', null, 'Вечер с альбомом'), h('small', null, 'Пластинка, стороны и история'))) : null,
       trackList(a.tracks, desc, { numbered: true }));
   },
 
@@ -1908,6 +1912,7 @@ function trackMenu(t, desc, playlist) {
     ...banItems(t),
     playlist ? ['Убрать из этого плейлиста', () => { removeFromPlaylist(playlist, t.key); toast('Убрано'); }, 'danger'] : null,
     ...(t.ars || [t.an]).slice(0, 4).map((k) => C.artists.has(k) ? ['Артист: ' + C.artists.get(k).name, () => go('artist', { an: k })] : null),
+    pcNow && t.al && t.al.tracks.length > 1 ? ['Вечер с альбомом', () => openEve(t.al), '', 'vinyl'] : null,
     t.al ? ['Альбом: ' + t.al.title, () => go('album', { key: t.al.key })] : null,
   ]);
 }
@@ -2176,13 +2181,15 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); return; }
   if (e.code === 'Escape' && sheetOpen) { closeSheet(); return; }
   if (e.code === 'KeyW' && pcNow) { e.preventDefault(); widgetToggle(); return; }
-  if (e.code === 'KeyF' && pcNow) { e.preventDefault(); if (sceneOn) sceneClose(); else openScene(); return; }
+  if (e.code === 'KeyV' && pcNow) { e.preventDefault(); if (eveOn) eveClose(); else openEve(current().al); return; }
+  if (e.code === 'KeyF' && pcNow) { e.preventDefault(); if (eveOn) eveClose(); if (sceneOn) sceneClose(); else openScene(); return; }
+  if (e.code === 'Escape' && eveOn && !(vpop && vpop.classList.contains('open'))) { eveClose(); return; }
   if (e.code === 'Escape' && sceneOn && !(vpop && vpop.classList.contains('open'))) { sceneClose(); return; }
   if (e.code === 'Escape' && fullOpen && !sheetOpen && !(vpop && vpop.classList.contains('open'))) { closeFull(); return; }
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
     e.preventDefault(); setVolume(getVolumeNow() + (e.code === 'ArrowUp' ? 0.05 : -0.05));
-    const fb = $(sceneOn ? 'scVol' : fullOpen ? 'fpVol' : 'mnVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
+    const fb = $(eveOn ? 'evVol' : sceneOn ? 'scVol' : fullOpen ? 'fpVol' : 'mnVol'); if (fb) openVolPop(fb, true); // видно, на сколько поставили
   }
   else if (e.code === 'ArrowRight' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() + 10); }
   else if (e.code === 'ArrowLeft' && e.target.type !== 'range') { e.preventDefault(); seek(posNow() - 10); }
@@ -2382,7 +2389,7 @@ function paintBars() {
   if (barsFull) { r.setProperty('--f1', barsFull[0]); r.setProperty('--f2', barsFull[1]); }
   clearTimeout(barsT);
   barsT = setTimeout(() => {
-    const b = (sceneOn && barsScene) || (fullOpen && barsFull) || barsApp;
+    const b = ((sceneOn || eveOn) && barsScene) || (fullOpen && barsFull) || barsApp;
     if (!b || !tg || !tg.initData || b.join() === barsWas) return;
     barsWas = b.join();
     try { if (tg.isVersionAtLeast('6.9')) tg.setHeaderColor(b[0]); if (tg.isVersionAtLeast('7.10')) tg.setBottomBarColor(b[1]); } catch (e) { log('цвет шапки: ' + e.message); }
@@ -2556,6 +2563,14 @@ function renderFull(force) {
 }
 // живая сцена (scene.js) — поверх полного плеера
 function openScene() { if (!current()) return; if (!fullOpen) openFull(); closeVolPop(); sceneOpen(); }
+// «Вечер с альбомом» (evening.js): поверх всего, с пластинкой
+function openEve(a) { if (!pcNow) return; if (!a || !a.tracks || !a.tracks.length) { toast('Эта песня не из альбома'); return; } closeVolPop(); closeSheet(); if (sceneOn) sceneClose(); eveOpen(a); }
+if (pcNow) eveInit({
+  icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover, openUrl: (u) => { if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank'); },
+  busy: () => !!(vpop && vpop.classList.contains('open')) || sheetOpen,
+  onToggle: () => { closeVolPop(); paintBars(); tick(); },
+  tint: (hu, sa) => { const c = hslHex(hu, sa * 0.5, 0.085); barsScene = [c, hslHex(hu, sa * 0.4, 0.05)]; paintBars(); },
+});
 if (pcNow) sceneInit({
   icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover, pipBtn,
   ctx: () => ctxInfo().title, busy: () => !!(vpop && vpop.classList.contains('open')) || sheetOpen,
@@ -2787,7 +2802,7 @@ export function startUI(b) {
   onLib(() => { clearTimeout(pend); pend = setTimeout(() => rerender(false), 50); });
   let lastMark = null;
   onPlayer(() => {
-    renderMini(); renderFull(); sceneTrack(); widgetTick();
+    renderMini(); renderFull(); sceneTrack(); eveTrack(); widgetTick();
     const c = current(); if (c !== lastMark) { lastMark = c; markPlaying(); swipeDir = ''; }
     document.documentElement.classList.toggle('playing', !!c && !audio.paused && !P.loading);
     syncPlayBtns(); syncWave();

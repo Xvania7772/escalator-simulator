@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script data-boot2>window.APP_VER = '202612232351';
+<script data-boot2>window.APP_VER = '202612240002';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -643,6 +643,7 @@ html.pcs #full.pn .fp-meta { margin-top: 6px; } html.pcs #full.pn .fp-t { font-s
 html.pcs .lyr .ln { font-size: 19px; padding: 5px 0; } html.pcs .lyr-plain { font-size: 15.5px; }
 html.pcs .volpop { padding: 3px 12px 3px 4px; border-radius: 14px; }
 /* ---------- Живая сцена (компьютер, scene.js) ---------- */
+.ev-go { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 380px; margin: 2px 0 14px; padding: 10px 16px 10px 12px; border: 0; border-radius: 14px; background: var(--bg2); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: filter .2s; } .ev-go:hover { filter: brightness(1.15); } .ev-go:hover svg { transform: rotate(140deg); } .ev-go svg { flex: none; transition: transform 1.1s cubic-bezier(.2,.7,.2,1); } .ev-go b { display: block; font-size: 14.5px; } .ev-go small { font-size: 12.5px; color: var(--mut); }
 #scene { position: fixed; inset: 0; z-index: 15; overflow: hidden; background: #0c0e13; color: #fff; --fg: #fff; --mut: rgba(255,255,255,.66); --bg2: #17191f; --bg: #111; opacity: 0; transition: opacity .45s; user-select: none; -webkit-user-select: none; }
 #scene.open { opacity: 1; } #scene.calm { cursor: none; }
 html.sceneon #full, html.sceneon #app, html.sceneon #amb { visibility: hidden; }
@@ -713,6 +714,6 @@ html.sceneon #full, html.sceneon #app, html.sceneon #amb { visibility: hidden; }
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612232351"></script>
+<script src="player.js?v=202612240002"></script>
 </body>
 </html>

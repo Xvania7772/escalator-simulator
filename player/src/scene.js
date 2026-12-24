@@ -6,12 +6,13 @@ import { P, audio, current, posNow, seek, toggle, next, prev } from './player.js
 import { coverUrl, coverNowUrl, hasCover, artName, artistByKey } from './catalog.js';
 import { coverColor, coverBlur } from './color.js';
 import { getLyrics, lineAt } from './lyrics.js';
+import { keepAwake } from './wake.js';
 import { pulseStart, pulseStop, pulseRead } from './pulse.js';
 
 let U = null;                       // кирпичики интерфейса из ui.js: icon, ibtn, likeBtn, seekBar, volPop, cover, bigCover, onToggle
 export function sceneInit(u) { U = u; }
 export let sceneOn = false;
-let root = null, E = null, key = '', idleT = 0, wake = null, ownFs = false;
+let root = null, E = null, key = '', idleT = 0, ownFs = false;
 
 // ---------- фон: живые цвета обложки ----------
 const VS = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
@@ -236,22 +237,14 @@ export function sceneTrack() {
     E.ctx.textContent = U.ctx();
     lyrics(t); paint(t);
   }
-  keepAwake(); kick();
+  awake(); kick();
 }
 // музыка играет во весь экран — монитор не должен гаснуть
-let wakeNo = false;
-async function keepAwake() {
-  const want = sceneOn && !audio.paused && !document.hidden;
-  if (want && !wake && !wakeNo && navigator.wakeLock) {
-    wake = 1;
-    try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); if (!sceneOn || audio.paused) keepAwake(); }
-    catch (e) { wake = null; wakeNo = true; }
-  } else if (!want && wake && wake.release) { const w = wake; wake = null; w.release().catch(() => {}); }
-}
+const awake = () => keepAwake(sceneOn && !audio.paused && !document.hidden);
 
 // ---------- окно ----------
-const isFs = () => !!(document.fullscreenElement || (tg && tg.isFullscreen));
-function fsToggle(want = !isFs()) {
+export const isFs = () => !!(document.fullscreenElement || (tg && tg.isFullscreen));
+export function fsToggle(want = !isFs()) {
   try {
     if (tg && tg.initData && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) { if (want) tg.requestFullscreen(); else tg.exitFullscreen(); }
     else if (want) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch((e) => log('сцена: во весь экран не вышло — ' + e.message));
@@ -260,7 +253,7 @@ function fsToggle(want = !isFs()) {
   } catch (e) { log('сцена: во весь экран не вышло — ' + e.message); }
   setTimeout(fsIcon, 400);
 }
-function fsIcon() { if (E) E.fs.replaceChildren(U.icon(isFs() ? 'fsOut' : 'fsIn', 24)); }
+function fsIcon() { if (E && sceneOn) E.fs.replaceChildren(U.icon(isFs() ? 'fsOut' : 'fsIn', 24)); }
 // кнопки и курсор: видны, пока мышь движется, и ещё 3 с
 function poke(e) {
   if (e && e.type === 'pointermove' && !e.movementX && !e.movementY) return; // «движение» от смены картинки под мышью
@@ -268,7 +261,7 @@ function poke(e) {
   clearTimeout(idleT);
   idleT = setTimeout(() => { if (!root) return; if (root.querySelector('.sc-bar:hover, .sc-top .ib:hover, .sk.on') || U.busy()) poke(); else root.classList.add('calm'); }, 3000);
 }
-const vis = () => { if (!document.hidden) { kick(); lyrStep(true); } keepAwake(); };
+const vis = () => { if (!document.hidden) { kick(); lyrStep(true); } awake(); };
 export function sceneOpen() {
   if (sceneOn || !current()) return;
   sceneOn = true; key = ''; speed = audio.paused ? 0 : 1; res = 1; slow = [];
@@ -300,7 +293,7 @@ const seeked = () => { lyrStep(true); kick(); };
 export function sceneClose() {
   if (!sceneOn) return;
   sceneOn = false; clearTimeout(idleT); cancelAnimationFrame(raf); raf = 0;
-  pulseStop(); keepAwake();
+  pulseStop(); awake();
   removeEventListener('resize', size); document.removeEventListener('visibilitychange', vis); document.removeEventListener('fullscreenchange', fsIcon); audio.removeEventListener('seeked', seeked);
   if (ownFs && isFs()) fsToggle(false); ownFs = false;
   document.documentElement.classList.remove('sceneon');
