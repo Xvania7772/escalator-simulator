@@ -352,7 +352,7 @@ async function main() {
   }
   const it = todo[Symbol.iterator]();
   if (COUNT) { await prepare(it); saveAll(); say('разметка уже есть у ' + N.sync + ', без слов ' + N.inst + '; нужно: расставить время ' + needP + ', записать на слух ' + needN + (N.err ? ', ошибок ' + N.err : '')); return; }
-  let nextP = prepare(it);
+  let nextP = prepare(it), falls = 0;
   try {
     for (;;) {
       const t = await nextP;
@@ -362,7 +362,11 @@ async function main() {
       if (stopNow()) { fs.rmSync(t.file, { force: true }); break; }
       if (!py) await startPy();
       const lang = CYR.test(t.a + t.t) ? 'ru' : '';
-      const r = await work({ id: t.key, file: t.file, text: t.text, lang });
+      // разметчик упал (память, драйвер) — песню помечаем ошибкой, а не бросаем проход: иначе он вставал бы на ней каждый раз
+      const r = await work({ id: t.key, file: t.file, text: t.text, lang }).then((x) => { falls = 0; return x; }, (e) => {
+        if (++falls >= 3) { fs.rmSync(t.file, { force: true }); throw e; }
+        say('разметчик упал, запускаю заново: ' + errOf(e).slice(0, 200)); return { ok: false, err: errOf(e) };
+      });
       fs.rmSync(t.file, { force: true });
       secs += r.sec || 0;
       if (r.err) done(t, 'err', { e: r.err.slice(0, 80) });
