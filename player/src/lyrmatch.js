@@ -11,6 +11,9 @@ export function skel(s) {
     .replace(/(.)\1+/g, '$1');
   return x;
 }
+// «Король и Шут» → «korol i shut»: у русских групп часть текстов в LRCLIB (часто именно с разметкой) подписана латиницей
+const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+export const latin = (s) => String(s || '').toLowerCase().replace(/[а-яё]/g, (c) => LAT[c]);
 // «01. Песня (Remastered 2011) [Live]» → «Песня»
 export function cleanTitle(s) {
   return String(s || '')
@@ -33,7 +36,8 @@ export function pick(list, t, artist) {
     if (!titleOk(r.trackName || r.name, t.t) || !artistOk(r.artistName, artist)) continue;
     const dd = t.d && r.duration ? Math.abs(r.duration - t.d) : 5;
     if (dd > 10) continue;
-    const sc = (r.syncedLyrics ? 100 : r.plainLyrics ? 60 : r.instrumental ? 40 : 0) - dd * 2;
+    // разметка от записи, которая длиннее или короче на 5+ с, — скорее всего другая версия: строки отстанут
+    const sc = (r.syncedLyrics ? 100 - Math.max(0, dd - 4) * 8 : r.plainLyrics ? 60 : r.instrumental ? 40 : 0) - dd * 2;
     if (sc > bs) { bs = sc; best = r; }
   }
   return best;

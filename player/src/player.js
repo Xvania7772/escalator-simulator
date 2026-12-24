@@ -7,7 +7,7 @@ import * as off from './offline.js';
 import { isOffline, noNet } from './net.js';
 import { levelOn, levelJob } from './level.js';
 import { createStream, streamCodec, streamKind, rawTime, isFlac } from './stream.js';
-import { getLyrics, lineAt } from './lyrics.js';
+import { getLyrics, lineAt, fileLyrics, onLyrics } from './lyrics.js';
 import { probeFrames } from './flac.js';
 
 let B = null;
@@ -589,6 +589,7 @@ function entry(t, isCurrent, noLevel) {
     const sec = (performance.now() - t0) / 1000;
     log('скачан «' + t.t + '»: ' + (r.bytes.length / 1048576).toFixed(1) + ' МБ ' + fmtName(r.mime, r.bytes) + ' за ' + sec.toFixed(1) + ' с' + (isCurrent ? '' : ' (предзагрузка)'));
     ent.got = true;
+    fileLyrics(t.key, r.bytes);
     const blob = new Blob([r.bytes], { type: blobType(r.mime) });
     const saved = off.save(t.key, blob).catch(() => false);
     return finalUrl(blob, r.bytes, saved);
@@ -1522,6 +1523,7 @@ function carLyrLoad(t) {
     carLyrTick();
   }, () => {});
 }
+onLyrics((k) => { if (meta && !meta.lines && meta.t && meta.t.key === k) carLyrLoad(meta.t); });
 function carLyrTick() {
   if (!meta || !meta.lines || meta.t !== current() || !carLyrOn()) return;
   const i = lineAt(meta.lines, audio.currentTime + 0.25);

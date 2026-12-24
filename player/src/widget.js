@@ -6,7 +6,7 @@ import { h, log, store, hash, norm } from './util.js';
 import { P, audio, current, posNow, seek, toggle, next, prev, setVolume, getVolumeNow } from './player.js';
 import { coverUrl, coverNowUrl, coverBigUrl, hasCover, artName, artistByKey, isLiked } from './catalog.js';
 import { coverColor, coverBlur } from './color.js';
-import { getLyrics, lineAt } from './lyrics.js';
+import { getLyrics, lineAt, onLyrics } from './lyrics.js';
 
 let U = null;
 export function widgetInit(u) { U = u; }
@@ -31,10 +31,12 @@ button:focus-visible { outline: 2px solid rgba(255,255,255,.7); }
 .t { font-weight: 700; font-size: clamp(14px, 14vh, 26px); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .a { font-size: clamp(11.5px, 10vh, 17px); color: rgba(255,255,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .l { display: none; }
-.ly .t { font-size: clamp(11.5px, 9.6vh, 17px); font-weight: 600; color: rgba(255,255,255,.72); } .ly .a { display: none; }
-.ly .l { display: grid; margin-top: 5px; height: calc(clamp(15px, 15.5vh, 34px) * 2.44); align-items: start; font-weight: 750; letter-spacing: -.018em; font-size: clamp(15px, 15.5vh, 34px); line-height: 1.2; }
-.l span { grid-area: 1 / 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: balance; animation: up .5s cubic-bezier(.2,.8,.2,1) both; } .l span.x { animation: out .28s both; }
-@keyframes up { from { opacity: 0; transform: translateY(9px); } } @keyframes out { to { opacity: 0; transform: translateY(-9px); } }
+/* строки: звучащая крупно, следующая под ней тише; при смене следующая подъезжает и вырастает в звучащую */
+.ly .tx { justify-content: flex-start; padding-top: clamp(7px, 7vh, 16px); } .ly .t { flex: none; font-size: clamp(11px, 8.6vh, 16px); font-weight: 600; letter-spacing: 0; color: rgba(255,255,255,.62); } .ly .a { display: none; }
+.ly .l { display: block; position: relative; flex: 1; min-height: 0; margin-top: clamp(1px, 1.5vh, 6px); overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 9%, #000 82%, transparent); }
+.l span { position: absolute; left: 0; top: 0; width: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: balance; font-weight: 750; letter-spacing: -.018em; font-size: clamp(15px, 15.5vh, 36px); line-height: 1.18; transform-origin: 0 0; will-change: transform; transition: transform .55s cubic-bezier(.22,.8,.2,1), opacity .45s; }
+.l span.lg { -webkit-line-clamp: 3; font-size: clamp(12.5px, 12.2vh, 28px); }
+.l span.nw { transition: none; }
 .c { position: absolute; z-index: 3; left: calc(100vh - 4px); right: 10px; top: 0; bottom: 3px; display: flex; align-items: center; justify-content: center; gap: clamp(2px, 2vw, 14px); opacity: 0; transition: opacity .22s; pointer-events: none; }
 .c button { width: clamp(32px, 32vh, 52px); height: clamp(32px, 32vh, 52px); opacity: .9; } .c button:hover { opacity: 1; background: rgba(255,255,255,.12); } .c svg { width: 58%; height: 58%; }
 .c .p { width: clamp(40px, 42vh, 66px); height: clamp(40px, 42vh, 66px); background: rgba(255,255,255,.18); } .c .p:hover { background: rgba(255,255,255,.28); }
@@ -47,16 +49,50 @@ button:focus-visible { outline: 2px solid rgba(255,255,255,.7); }
   .cv { width: 100%; height: min(100vw, 100vh); bottom: auto; -webkit-mask-image: linear-gradient(#000 52%, transparent); mask-image: linear-gradient(#000 52%, transparent); }
   .w::after { background: linear-gradient(transparent 35%, rgba(0,0,0,.5)); }
   .tx { left: 16px; right: 16px; top: auto; bottom: 16px; justify-content: flex-end; } .t { font-size: clamp(15px, 7vw, 28px); } .a { font-size: clamp(12px, 5vw, 18px); }
-  .ly .t { font-size: clamp(12px, 4.8vw, 17px); } .ly .l { font-size: clamp(16px, 7.4vw, 32px); height: calc(clamp(16px, 7.4vw, 32px) * 2.44); }
+  .ly .tx { top: 46%; padding: 0; } .ly .t { font-size: clamp(12px, 4.6vw, 17px); } .l span { font-size: clamp(16px, 7.6vw, 34px); }
   .c { left: 0; right: 0; } .c button { width: clamp(34px, 15vw, 54px); height: clamp(34px, 15vw, 54px); } .c .p { width: clamp(46px, 20vw, 72px); height: clamp(46px, 20vw, 72px); background: rgba(0,0,0,.42); } .w:hover .tx { opacity: 1; transform: none; } .w:hover .cv { filter: brightness(.6); } .cv { transition: filter .25s; }
 }
-@media (max-height: 84px) { .ly .t { display: none; } .ly .l { margin: 0; } }
+@media (max-height: 84px) { .ly .t { display: none; } }
 @media (prefers-reduced-motion: reduce) { .bg { animation: none; } }`;
 
 async function look(t) {
   const u = hasCover(t) ? coverNowUrl(t) || await coverUrl(t) : null;
   const [c, bl] = u ? await Promise.all([coverColor(u), coverBlur(u)]) : [null, null];
   return { u, bl: bl && bl.f, hu: c ? c[0] : hash(norm(t.a || '?')) % 360, sa: c ? Math.min(0.75, c[1] * 1.15) : 0.45 };
+}
+// строки в окошке: каждая живёт от «следующей» до «ушедшей», поэтому движение непрерывное
+const NEXT = 0.7; // во сколько раз следующая мельче
+let L = new Map(); // номер строки → элемент
+function clearLines() { L.forEach((e) => e.remove()); L = new Map(); }
+const nextOf = (i) => { for (let j = i + 1; j < lines.length && j < i + 4; j++) if (lines[j][1]) return j; return -1; };
+function flow(i, jump) {
+  const box = E.l, j = nextOf(i), far = jump || !L.has(i);
+  if (far) clearLines();
+  const mk = (n) => { let e = L.get(n); if (!e) { e = h('span', { class: 'nw' }, lines[n][1]); box.append(e); if (e.scrollHeight > e.clientHeight + 3) e.className = 'nw lg'; L.set(n, e); } return e; };
+  const c = mk(i), n = j >= 0 ? mk(j) : null, H = box.clientHeight, hc = c.offsetHeight, hn = n ? n.offsetHeight * NEXT : 0, gap = Math.round(c.offsetHeight > 0 ? parseFloat(getComputedStyle(c).fontSize) * 0.34 : 6);
+  const y = Math.max(0, Math.min((H - hc - gap - hn) / 2, H * 0.16));
+  const put = (e, yy, k, o) => { e.style.transform = 'translate3d(0,' + yy.toFixed(1) + 'px,0) scale(' + k + ')'; e.style.opacity = o; };
+  if (far) put(c, y + 14, 1, 0);
+  if (n && n.classList.contains('nw')) put(n, y + hc + gap + 16, NEXT, 0);
+  void box.offsetWidth;
+  c.classList.remove('nw'); if (n) n.classList.remove('nw');
+  put(c, y, 1, 1); if (n) put(n, y + hc + gap, NEXT, 0.5);
+  L.forEach((e, k) => { if (e === c || e === n) return; put(e, y - e.offsetHeight - 6, 0.94, 0); L.delete(k); setTimeout(() => e.remove(), 560); });
+}
+onLyrics((k) => { if (key === k) { lines = null; load(k); } });
+function load(k) {
+  const t = current(); if (!t || t.key !== k) return;
+  const ar = artistByKey(t.pa || t.an);
+  getLyrics(t, [...new Set([t.a, ar && ar.name].filter(Boolean))]).then((v) => { if (key === k && v.s && v.s.length > 2) { lines = v.s; on = -2; widgetTick(); } }, () => {});
+}
+// какая строка на экране: короткий проигрыш (< 5 с) держит прежнюю, в длинном — название песни
+function lineNow() {
+  if (!lines) return -1;
+  let i = lineAt(lines, posNow() + 0.3);
+  if (i < 0 || lines[i][1]) return i;
+  let j = i; while (j < lines.length && !lines[j][1]) j++;
+  let b = i; while (b >= 0 && !lines[b][1]) b--;
+  return j < lines.length && b >= 0 && lines[j][0] - lines[b + 1][0] < 5 ? b : -1;
 }
 // ---------- что показать ----------
 export function widgetTick() {
@@ -67,7 +103,7 @@ export function widgetTick() {
     key = t.key; lines = null; on = -2; art = null;
     const k = key;
     if (E) {
-      E.w.classList.remove('ly'); E.l.replaceChildren();
+      E.w.classList.remove('ly'); clearLines();
       E.t.textContent = t.t; E.a.textContent = artName(t); win.document.title = t.t + ' — ' + artName(t);
       E.like.onclick = () => { U.like(t); likeIcon(t); };
     }
@@ -83,10 +119,9 @@ export function widgetTick() {
         E.w.classList.toggle('noc', !v.u);
       } else if (v.u) { const im = new Image(), bg = new Image(); im.src = v.u; if (v.bl) bg.src = v.bl; v.im = im; v.bg = bg; im.onload = bg.onload = () => drawVid(true); }
     }).catch(() => {});
-    const ar = artistByKey(t.pa || t.an);
-    getLyrics(t, [...new Set([t.a, ar && ar.name].filter(Boolean))]).then((v) => { if (key === k && v.s && v.s.length > 2) { lines = v.s; on = -2; widgetTick(); } }, () => {});
+    load(k);
   }
-  const i = lines ? lineAt(lines, posNow() + 0.3) : -1;
+  const i = lineNow();
   if (E) {
     E.w.classList.toggle('paused', audio.paused);
     const st = P.loading ? 'l' : audio.paused ? 'play' : 'pause';
@@ -95,20 +130,18 @@ export function widgetTick() {
     const d = audio.duration || t.d || 0;
     E.s.style.setProperty('--p', (d ? Math.min(100, posNow() / d * 100) : 0) + '%');
     if (i !== on) {
-      on = i;
-      // проигрыш или начало — название песни, дальше строка
-      const s = i >= 0 ? lines[i][1] : '';
-      E.w.classList.toggle('ly', !!s);
-      for (const x of [...E.l.children]) { x.className = 'x'; setTimeout(() => x.remove(), 280); }
-      if (s) { E.t.textContent = t.t + ' — ' + artName(t); E.l.append(h('span', null, s)); } else E.t.textContent = t.t;
+      const was = on; on = i;
+      E.w.classList.toggle('ly', i >= 0);
+      E.t.textContent = i >= 0 ? t.t + ' — ' + artName(t) : t.t;
+      if (i >= 0) flow(i, was < 0 || i < was); else clearLines();
     }
-  } else { if (i !== on) { on = i; drawVid(true); } else drawVid(false); }
+  } else if (i !== on) { vFrom = on; on = i; vAt = performance.now(); clearInterval(vA); vA = setInterval(() => { drawVid(true); if (performance.now() - vAt > V_MS || !cv) clearInterval(vA); }, 33); drawVid(true); } else drawVid(false);
 }
 function likeIcon(t) { const l = isLiked(t); if (E.lk === l) return; E.lk = l; E.like.replaceChildren(U.icon(l ? 'heart' : 'heartO', 24)); }
 
 // ---------- настоящее окошко ----------
 async function openDoc() {
-  const w = await window.documentPictureInPicture.requestWindow({ width: 400, height: 136 });
+  const w = await window.documentPictureInPicture.requestWindow({ width: 440, height: 156 });
   const d = w.document;
   d.documentElement.lang = 'ru';
   const st = d.createElement('style'); st.textContent = CSS; d.head.append(st);
@@ -122,53 +155,71 @@ async function openDoc() {
   d.addEventListener('keydown', (e) => {
     if (e.code === 'Space') { e.preventDefault(); toggle(); } else if (e.code === 'ArrowRight') next(); else if (e.code === 'ArrowLeft') prev(); else if (e.code === 'Escape' || e.code === 'KeyW') w.close();
   });
-  w.addEventListener('pagehide', () => { if (win === w) { win = null; E = null; key = ''; U.onToggle(false); log('виджет: закрыт'); } });
+  w.addEventListener('pagehide', () => { if (win === w) { clearLines(); win = null; E = null; key = ''; U.onToggle(false); log('виджет: закрыт'); } });
+  w.addEventListener('resize', () => { if (lines && on >= 0) { on = -2; widgetTick(); } });
   win = w; key = '';
   // окно плеера свёрнуто — его таймеры спят; у виджета свои
   const loop = () => { if (win !== w) return; widgetTick(); w.setTimeout(loop, 200); };
   loop();
 }
 // ---------- запасной путь: своё «видео» ----------
-let vLast = 0;
-function wrap(x, s, w, max) {
+let vLast = 0, vFrom = -2, vAt = 0, vA = 0;
+const V_MS = 480, VS = 1.3; // смена строки; рисуем в 1,3 раза крупнее 800×272 — для чётких букв
+function cutLines(x, s, w) {
   const out = []; let l = '';
-  for (const q of s.split(' ')) { if (l && x.measureText(l + ' ' + q).width > w) { out.push(l); l = q; if (out.length === max) break; } else l = l ? l + ' ' + q : q; }
-  if (out.length < max && l) out.push(l); return out;
+  for (const q of s.split(' ')) { if (l && x.measureText(l + ' ' + q).width > w) { out.push(l); l = q; } else l = l ? l + ' ' + q : q; }
+  if (l) out.push(l); return out;
+}
+function wrap(x, s, w, max) {
+  let l = cutLines(x, s, w);
+  if (l.length > max) { l = l.slice(0, max); let z = l[max - 1]; while (z && x.measureText(z + '…').width > w) z = z.slice(0, -1); l[max - 1] = z.trimEnd() + '…'; return l; }
+  // строки поровну, без одинокого последнего слова
+  if (l.length > 1) { let a = w * 0.5, b = w; for (let i = 0; i < 7; i++) { const m = (a + b) / 2; if (cutLines(x, s, m).length > l.length) a = m; else b = m; } l = cutLines(x, s, b); }
+  return l;
 }
 function drawVid(force) {
   if (!cv || (!force && Date.now() - vLast < 900)) return;
   vLast = Date.now();
-  const t = current(), x = cv.getContext('2d'), W = cv.width, H = cv.height, v = art;
+  const t = current(), x = cv.getContext('2d'), W = 800, H = 272, v = art;
   if (!t) return;
+  x.setTransform(VS, 0, 0, VS, 0, 0);
   const hu = v ? v.hu : 215, sa = v ? v.sa * 80 : 20;
   const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, 'hsl(' + hu + ',' + sa + '%,26%)'); g.addColorStop(1, 'hsl(' + (hu + 24) + ',' + sa * 0.75 + '%,10%)');
   x.fillStyle = g; x.fillRect(0, 0, W, H);
   const ok = (i) => i && i.complete && i.naturalWidth;
   if (v && ok(v.bg)) { x.globalAlpha = 0.8; x.drawImage(v.bg, -W * 0.1, -W * 0.35, W * 1.2, W * 1.2); x.globalAlpha = 1; }
-  let L = 34;
+  let L = 34; // левый край текста
   if (v && ok(v.im)) {
-    const o = document.createElement('canvas'); o.width = o.height = H; const y = o.getContext('2d');
+    const o = document.createElement('canvas'); o.width = o.height = Math.round(H * VS); const y = o.getContext('2d'); y.scale(VS, VS);
     const iw = v.im.naturalWidth, ih = v.im.naturalHeight, q = Math.min(iw, ih); y.drawImage(v.im, (iw - q) / 2, (ih - q) / 2, q, q, 0, 0, H, H);
     const m = y.createLinearGradient(H * 0.6, 0, H, 0); m.addColorStop(0, '#000'); m.addColorStop(1, 'transparent'); y.globalCompositeOperation = 'destination-in'; y.fillStyle = m; y.fillRect(0, 0, H, H);
-    x.drawImage(o, 0, 0); L = H + 6;
+    x.drawImage(o, 0, 0, H, H); L = H + 6;
   }
-  const w = W - L - 30, s = lines && on >= 0 ? lines[on][1] : '', F = 'Inter, "Segoe UI", sans-serif';
+  const w = W - L - 30, s = lines && on >= 0, F = 'Inter, "Segoe UI", sans-serif';
   x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
   const one = (txt) => { if (x.measureText(txt).width <= w) return txt; let z = txt; while (z && x.measureText(z + '…').width > w) z = z.slice(0, -1); return z + '…'; };
   if (s) {
-    x.globalAlpha = 0.72; x.font = '600 25px ' + F; x.fillText(one(t.t + ' — ' + artName(t)), L, 76); x.globalAlpha = 1;
-    x.font = '700 42px ' + F; wrap(x, s, w, 2).forEach((l, i) => x.fillText(l, L, 136 + i * 50));
+    x.globalAlpha = 0.62; x.font = '600 23px ' + F; x.fillText(one(t.t + ' — ' + artName(t)), L, 46); x.globalAlpha = 1;
+    const T = 62, B = H - 16, SZ = 41, LH = 48, NK = 0.68;
+    x.font = '700 ' + SZ + 'px ' + F;
+    const pose = (i) => { const lg = cutLines(x, lines[i][1], w).length > 2, z = lg ? 0.76 : 1, c = wrap(x, lines[i][1], w / z, lg ? 3 : 2), j = nextOf(i), n = j >= 0 ? wrap(x, lines[j][1], w / NK, c.length > 1 ? 1 : 2) : [], hh = c.length * LH * z + (n.length ? 14 + n.length * LH * NK : 0), y = T + Math.max(0, Math.min(26, (B - T - hh) / 2)); return { c, z, j, n, y, ny: y + c.length * LH * z + 14 }; };
+    const put = (ls, y, k, al) => { if (al <= 0.01) return; x.save(); x.globalAlpha = al; x.translate(L, y); x.scale(k, k); ls.forEach((l, i) => x.fillText(l, 0, SZ * 0.94 + i * LH)); x.restore(); };
+    const p = pose(on), q = Math.min(1, (performance.now() - vAt) / V_MS), e = 1 - Math.pow(1 - q, 3), mix = (a, b) => a + (b - a) * e;
+    const o = vFrom >= 0 && vFrom < on && lines[vFrom] ? pose(vFrom) : null, grow = o && o.j === on;
+    if (o && q < 1) put(o.c, mix(o.y, o.y - 54), o.z, 1 - e * 1.4);
+    put(p.c, mix(grow ? o.ny : p.y + 18, p.y), grow ? mix(NK, p.z) : p.z, grow ? mix(0.5, 1) : e);
+    put(p.n, mix(p.ny + 26, p.ny), NK, 0.5 * e);
   } else { x.font = '700 42px ' + F; x.fillText(one(t.t), L, H / 2 - 4); x.globalAlpha = 0.7; x.font = '400 28px ' + F; x.fillText(one(artName(t)), L, H / 2 + 38); x.globalAlpha = 1; }
   const d = audio.duration || t.d || 0; x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(0, H - 6, W, 6); x.fillStyle = '#fff'; x.fillRect(0, H - 6, d ? W * Math.min(1, posNow() / d) : 0, 6);
 }
 async function openVid() {
-  cv = document.createElement('canvas'); cv.width = 800; cv.height = 272;
+  cv = document.createElement('canvas'); cv.width = Math.round(800 * VS); cv.height = Math.round(272 * VS); vFrom = -2;
   const v = document.createElement('video'); v.muted = true; v.playsInline = true;
   v.style.cssText = 'position:fixed;width:2px;height:2px;opacity:.01;pointer-events:none;left:0;bottom:0';
   document.body.append(v);
   vid = v; key = ''; widgetTick(); drawVid(true);
-  v.srcObject = cv.captureStream(10);
-  const end = () => { if (vid !== v) return; clearInterval(vt); vid = null; cv = null; key = ''; v.srcObject && v.srcObject.getTracks().forEach((t) => t.stop()); v.remove(); U.onToggle(false); };
+  v.srcObject = cv.captureStream(30);
+  const end = () => { if (vid !== v) return; clearInterval(vt); clearInterval(vA); vid = null; cv = null; key = ''; v.srcObject && v.srcObject.getTracks().forEach((t) => t.stop()); v.remove(); U.onToggle(false); };
   try { await v.play(); await v.requestPictureInPicture(); } catch (e) { end(); throw e; }
   v.addEventListener('leavepictureinpicture', () => { end(); log('виджет: закрыт'); });
   vt = setInterval(widgetTick, 250);

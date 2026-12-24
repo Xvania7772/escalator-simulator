@@ -4,13 +4,14 @@
 // Хранение: IndexedDB kv «ly:<ключ трека>», список в localStorage «lyIdx» — не больше LY_MAX (см. CACHE.md).
 import { db } from './db.js';
 import { store, log } from './util.js';
-import { pick, cleanTitle } from './lyrmatch.js';
+import { pick, cleanTitle, latin } from './lyrmatch.js';
 export { pick };
 
 const API = 'https://lrclib.net/api/search?';
 const LY_MAX = 300;          // сколько текстов помним (~1–1,5 МБ на диске)
-const MISS_TTL = 7 * 86400;
-const LY_V = 2;               // поиск улучшили — старые «не нашлось» переспрашиваем  // «не нашлось» помним неделю: базу пополняют
+const MISS_TTL = 7 * 86400;   // «не нашлось» помним неделю: базу пополняют
+const PLAIN_TTL = 30 * 86400; // простой текст: раз в месяц смотрим, не появилась ли разметка
+const LY_V = 3;               // поиск улучшили — старые «не нашлось» и тексты без разметки переспрашиваем
 const mem = new Map();       // последние 30 — в памяти, чтобы переключаться без задержки
 const inflight = new Map();
 
@@ -36,22 +37,58 @@ async function ask(params) {
   if (!r.ok) throw new Error('lrclib ' + r.status);
   return r.json();
 }
+// Сначала — точный запрос (и латиницей). Нашёлся текст с разметкой — берём; только простой — ищем разметку дальше
 async function find(t, names) {
-  for (const a of names) {
-    const r = pick(await ask({ artist_name: a, track_name: t.t }), t, a);
-    if (r) return r;
+  const ct = cleanTitle(t.t), a0 = names[0] || t.a, la = latin(a0), all = [];
+  const best = () => names.reduce((x, a) => { const r = pick(all, t, a); return r && (!x || (r.syncedLyrics && !x.syncedLyrics)) ? r : x; }, null);
+  const go = async (qs) => {
+    const rs = await Promise.allSettled(qs.map(ask));
+    if (rs.every((r) => r.status === 'rejected')) throw rs[0].reason;
+    for (const r of rs) if (r.status === 'fulfilled') all.push(...(r.value || []));
+  };
+  await go([...names.map((a) => ({ artist_name: a, track_name: t.t })), ...(la !== a0.toLowerCase() ? [{ artist_name: la, track_name: ct }] : [])]);
+  let r = best();
+  if (r && r.syncedLyrics) return r;
+  try { await go([{ q: a0 + ' ' + ct }, { track_name: ct }]); } catch (e) { if (!r) throw e; }
+  return best();
+}
+// ---------- текст, вшитый в сам файл ----------
+// Часть FLAC несёт текст в тегах, иногда с разметкой. Плеер отдаёт байты сразу после скачивания.
+const fromFile = new Map(); // последние 30
+const rank = (v) => (!v ? -1 : v.s ? 3 : v.p ? 2 : v.i ? 1 : 0);
+const lis = new Set();
+export function onLyrics(f) { lis.add(f); }
+export function tagLyrics(b) {
+  if (b[0] !== 0x66 || b[1] !== 0x4c || b[2] !== 0x61 || b[3] !== 0x43) return null;
+  for (let p = 4; p + 4 < b.length;) {
+    const last = b[p] & 0x80, type = b[p] & 0x7f, len = (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3], end = p + 4 + len;
+    if (type === 4 && end <= b.length) {
+      const u32 = (i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24), dec = new TextDecoder();
+      let o = p + 4; o += 4 + u32(o);
+      const n = u32(o), got = {}; o += 4;
+      for (let i = 0; i < n && o + 4 <= end; i++) { const l = u32(o); o += 4; if (l < 0 || o + l > end) break; if (l > 40 && l < 60000) { const x = dec.decode(b.subarray(o, o + l)), e = x.indexOf('='), k = x.slice(0, e).toUpperCase(); if (/^(SYNCEDLYRICS|LYRICS|UNSYNCEDLYRICS|UNSYNCED LYRICS)$/.test(k)) got[k] = x.slice(e + 1); } o += l; }
+      const l = Object.values(got); if (!l.length) return null;
+      return packText(l.find((x) => parseLrc(x).length > 4) || l[0]);
+    }
+    if (last) break; p = end;
   }
-  // запасной путь: общий поиск «исполнитель название» (если в названии лишнее)
-  const ct = cleanTitle(t.t);
-  for (const a of names.slice(0, 1)) {
-    const r = pick(await ask({ q: a + ' ' + ct }), t, a);
-    if (r) return r;
-  }
-  // исполнитель в базе записан иначе (латиницей и т. п.) — ищем только по названию, исполнителя сверяем сами
-  const all = await ask({ track_name: ct });
-  for (const a of names) { const r = pick(all, t, a); if (r) return r; }
   return null;
 }
+function packText(x) {
+  const s = parseLrc(x).filter((l, i, a) => l[1] || i < a.length - 1);
+  if (s.length > 4 && s[s.length - 1][0] > 20) return { s, p: s.map((l) => l[1]).join('\n') };
+  const p = x.replace(/^\s*\[[^\]\n]*\]\s*$/gm, '').trim();
+  return p.length > 40 ? { p } : null;
+}
+export function fileLyrics(key, bytes) {
+  let v = null; try { v = tagLyrics(bytes); } catch (e) {}
+  if (!v) return;
+  fromFile.delete(key); fromFile.set(key, v); if (fromFile.size > 30) fromFile.delete(fromFile.keys().next().value);
+  log('текст: есть в самом файле, ' + (v.s ? 'с разметкой по времени' : 'простой'));
+  const was = mem.get(key);
+  if (was && rank(v) > rank(was)) { keep(key, v); lis.forEach((f) => f(key)); }
+}
+function keep(key, v) { v.at = Math.floor(Date.now() / 1000); v.v = LY_V; remember(key, v); db.put('kv', 'ly:' + key, v); idxTouch(key); }
 
 function remember(key, v) {
   mem.delete(key); mem.set(key, v);
@@ -72,13 +109,15 @@ export function getLyrics(t, names) {
   const p = (async () => {
     const now = Math.floor(Date.now() / 1000);
     const saved = await db.get('kv', 'ly:' + key);
-    if (saved && !(saved.n && (now - (saved.at || 0) > MISS_TTL || saved.v !== LY_V))) { remember(key, saved); return saved; }
+    if (saved && (saved.s || (saved.v === LY_V && now - (saved.at || 0) < (saved.n ? MISS_TTL : PLAIN_TTL)))) { remember(key, saved); return saved; }
     const t0 = Date.now();
-    const v = pack(await find(t, names));
-    v.at = now; v.v = LY_V;
+    let v;
+    try { v = pack(await find(t, names)); }
+    catch (e) { if (saved && !saved.n) { remember(key, saved); return saved; } if (!fromFile.has(key)) throw e; v = { n: 1 }; }
+    const f = fromFile.get(key);
+    if (f && rank(f) > rank(v)) v = f;
     log('текст: ' + (v.s ? 'с разметкой по времени' : v.p ? 'простой' : v.i ? 'инструментал' : 'не нашёлся') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' с)');
-    remember(key, v);
-    db.put('kv', 'ly:' + key, v); idxTouch(key);
+    keep(key, v);
     return v;
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);

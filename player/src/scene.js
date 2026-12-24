@@ -5,7 +5,7 @@ import { $, h, log, tg, norm, hash } from './util.js';
 import { P, audio, current, posNow, seek, toggle, next, prev } from './player.js';
 import { coverUrl, coverNowUrl, hasCover, artName, artistByKey } from './catalog.js';
 import { coverColor, coverBlur } from './color.js';
-import { getLyrics, lineAt } from './lyrics.js';
+import { getLyrics, lineAt, onLyrics } from './lyrics.js';
 import { keepAwake } from './wake.js';
 import { pulseStart, pulseStop, pulseRead } from './pulse.js';
 
@@ -172,6 +172,7 @@ function lyrics(t) {
     layout(); lyrStep(true);
   });
 }
+onLyrics((k) => { const t = current(); if (sceneOn && t && key === k && t.key === k) lyrics(t); });
 function layout() {
   if (!L) return;
   let y = 0;

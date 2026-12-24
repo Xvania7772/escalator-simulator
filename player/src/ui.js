@@ -11,7 +11,7 @@ import { C, artistByKey, artName, fold, trackByKey, onCatalog, onWarm, searchLoc
 import { isBanned, isBannedTrack, isBannedArtist, banTrack, unbanTrack, banArtist, unbanArtist } from './cloud.js';
 import { lib, onLib, saveLib, newPlaylist, addToPlaylist, removeFromPlaylist, deletePlaylist, renamePlaylist, isFollowed, follow, unfollow, markFollowsSeen, FOLLOW_MAX, isSavedAlbum, saveAlbum, unsaveAlbum, ALBUM_MAX } from './cloud.js';
 import { levelOn } from './level.js';
-import { getLyrics, lineAt } from './lyrics.js';
+import { getLyrics, lineAt, onLyrics } from './lyrics.js';
 import { coverColor, coverBlur, hsl, hslHex } from './color.js';
 import { PC_MAX, shrink, saveCover, dropCover, coverOf, coverNow } from './plcover.js';
 import { offStats, isCached, isPinned, inJob, downloadTracks, unpinKeys, clearOffline, onOffline, job, cancelJob, limitMB, fitCheck } from './offline.js';
@@ -2651,6 +2651,7 @@ function queueView() {
 // ---------- текст песни ----------
 // Синхронный текст: звучащая строка подсвечена и сама уезжает в середину; нажатие на строку — перемотка к ней.
 // Если человек сам листает текст, автопрокрутка ждёт 4 с.
+onLyrics((k) => { if (lyr && lyr.key === k && lyr.again) lyr.again(); });
 let lyr = null; // { key, lines, els, on, box, touched }
 function lyricsView(t) {
   const box = h('div', { class: 'lyr' }, h('div', { class: 'lyr-msg' }, h('div', { class: 'spin' }), 'Ищу текст…'));
@@ -2679,6 +2680,7 @@ function lyricsView(t) {
     log('текст: не загрузился — ' + (e && e.message));
     fill(box, h('div', { class: 'lyr-msg' }, 'Не удалось загрузить текст. Нет сети?', h('button', { class: 'btn', onclick: () => { fill(box, h('div', { class: 'lyr-msg' }, h('div', { class: 'spin' }), 'Ищу текст…')); show(); } }, 'Ещё раз')));
   });
+  st.again = show;
   show();
   return box;
 }
