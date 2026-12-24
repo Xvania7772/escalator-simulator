@@ -5,7 +5,9 @@
 //   node run.mjs --pause  — пауза: дозалить текущий архив и выйти (или просто закрыть окно — тоже безопасно)
 //   node run.mjs --login2 — войти во второй аккаунт (login2.cmd): архивы и каталог пойдут с него, плеер семьи — на твинке
 //   node run.mjs --service — служба (service.cmd, автозапуск): раз в 3 часа архивы, если есть, и каталог плеера; не выходит.
-//                            Фоном — тип и год альбомов из MusicBrainz (meta.mjs --crawl), в том же окне
+//                            Фоном — тип и год альбомов из MusicBrainz (meta.mjs --crawl), в том же окне;
+//                            с файлом lyr/on.txt — ещё и тексты песен с видеокартой (lyr.mjs)
+//   node run.mjs --lyr …  — тексты песен (lyr.mjs) с теми же ключами: --count, --trial 10, --publish
 //   node run.mjs --autostart on|off — включить/выключить запуск службы при входе в Windows (autostart.cmd)
 // Ключи — в keys.txt рядом (TG_INDEXER=… и ARCH_BOT=…). Их никому не показывать и никуда не отправлять.
 import { spawn, execFileSync } from 'node:child_process';
@@ -73,6 +75,15 @@ if (process.argv.includes('--login2')) {
   // ключ уже в keys.txt — перечитываем и привязываем к каналам
   for (const line of fs.readFileSync(keysPath, 'utf8').split(/\r?\n/)) { const m = /^\s*TG_WORK\s*=\s*(.*?)\s*$/.exec(line); if (m && m[1]) env.TG_WORK = m[1]; }
   process.exit((await step(['work.mjs'])) === 0 ? 0 : 1);
+}
+
+// ---------- тексты песен вручную: node run.mjs --lyr --trial 10 (ключи — из keys.txt, как у службы; службу не трогает) ----------
+if (process.argv.includes('--lyr')) {
+  if (!keysOk) { console.log('Сначала заполните keys.txt.'); process.exit(1); }
+  const args = process.argv.slice(process.argv.indexOf('--lyr') + 1);
+  delete env.ARCH_PAUSE_FILE; // пауза — для службы; остановить пробу — Ctrl+C
+  const ch = spawn(process.execPath, ['lyr.mjs', ...args], { env, cwd: DIR, stdio: 'inherit' });
+  process.exit(await new Promise((res) => { ch.on('close', res); ch.on('error', () => res(-1)); }));
 }
 
 // ---------- проверка ----------
@@ -223,6 +234,15 @@ async function service() {
     if (ix.code === 0 && fs.existsSync(path.join(DIR, 'meta.mjs'))) {
       const mt = await runScript('meta.mjs');
       if (mt.code !== 0) say('альбомы MusicBrainz: сбой (код ' + mt.code + ') — в следующий проход');
+      if (paused()) stop();
+    }
+    // тексты песен с видеокартой (lyr.mjs) — включаются файлом lyr/on.txt, после удачной пробы; не дольше 80 мин за проход
+    if (fs.existsSync(path.join(DIR, 'lyr.mjs')) && fs.existsSync(path.join(DIR, 'lyr', 'on.txt'))) {
+      say('Тексты песен: расставляю время строк');
+      keepAwake(true);
+      const ly = await runScript('lyr.mjs', { LYR_MINUTES: '80' });
+      keepAwake(false);
+      if (ly.code !== 0) say('тексты: сбой (код ' + ly.code + ') — в следующий проход');
       if (paused()) stop();
     }
     const wait = ok ? Math.max(5 * 60000, CYCLE_MS - (Date.now() - t0)) : 20 * 60000;

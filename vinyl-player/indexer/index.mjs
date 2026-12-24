@@ -292,7 +292,7 @@ export async function openCatalog() {
   await connect(workKey());
   svc = await findOrCreateSvc();
   return {
-    listAll, load, drop,
+    listAll, load, drop, client,
     send: (name, buf, caption) => client.sendFile(svc, { file: new CustomFile(name, buf.length, '', buf), caption: JSON.stringify(caption), forceDocument: true, workers: 4 }),
     close: async () => { try { await client.disconnect(); } catch (e) {} },
   };

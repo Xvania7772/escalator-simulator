@@ -1,3 +1,5 @@
 .tgcloud/
 node_modules/
 mb-cache.json.gz*
+lyr/
+__pycache__/
