@@ -268,11 +268,11 @@ class Models:
 
 
 # ---------- разбор одной песни ----------
-def to_lrc(path, lines, T, hop):
+def to_lrc(path, lines, T, eng):
     """путь → [[сек, строка]…]; в длинных проигрышах — пустая строка («♪» в плеере)"""
-    s = []
+    s, hop = [], HOPS[eng]
     for k, (i, a, b, q) in enumerate(path):
-        t = max(0.0, a * hop - 0.12)
+        t = max(0.0, a * hop - LEAD[eng])
         if s and t <= s[-1][0]:
             t = s[-1][0] + 0.05
         s.append([round(t, 2), lines[i]])
@@ -350,15 +350,22 @@ def split_words(ws, maxlen=46):
     return res
 
 
-MIN_Q = 0.20       # ниже — текст от другой песни или другой записи (на проверке чужой текст не набирал больше 0,11)
-MIN_LINE = 0.10    # строка на слух, которой модель букв не слышит, — выдумка
+# у моделей разные шкалы. На проверке чужой текст набирал не больше 0,07 (GigaAM) и 0,06 (MMS), свой — от 0,34 и 0,1
+MIN_Q = {'giga': 0.20, 'mms': 0.08}
+MIN_LINE = {'giga': 0.10, 'mms': 0.045}  # строка на слух, которой модель букв не слышит, — выдумка
+LEAD = {'giga': 0.12, 'mms': 0.02}       # насколько модель в среднем опаздывает
 
 
-def engine(text):
-    """русский и английский — GigaAM; много букв с надстрочными знаками (немецкий, финский…) — MMS"""
-    a = [c for c in text.lower() if c.isalpha()]
-    odd = sum(1 for c in a if c not in GIGA and c != 'ё')
-    return 'mms' if a and odd / len(a) > 0.015 else 'giga'
+def best_path(m, v, lines, **kw):
+    """кириллица — GigaAM; латиница — ещё и MMS (немецкий, испанский, финский… GigaAM не знает): берём более уверенную"""
+    a = [c for c in ' '.join(lines).lower() if c.isalpha()]
+    cyr = sum('а' <= c <= 'я' or c == 'ё' for c in a) > len(a) * 0.3
+    out = []
+    for eng in (['giga'] if cyr else ['giga', 'mms']):
+        lp = m.emit(v, eng)
+        path = align(lp, lines, eng, **kw)
+        out.append((quality(path) / MIN_Q[eng], eng, path, len(lp)))
+    return max(out, key=lambda x: x[0])[1:]
 
 
 def song(m, file, text=None, lang=None):
@@ -367,25 +374,22 @@ def song(m, file, text=None, lang=None):
     v = m.last[1]
     if text:
         lines = clean_lines(text)
-        eng = engine(' '.join(lines))
-        lp = m.emit(v, eng)
-        path = align(lp, lines, eng)
+        eng, path, T = best_path(m, v, lines)
         q = quality(path)
         used = len({p[0] for p in path}) / max(1, len(lines))
         r = {'kind': 'align', 'eng': eng, 'q': round(q, 3), 'used': round(used, 2), 'n': len(path)}
-        if q < MIN_Q or used < 0.5 or len(path) < 4:
+        if q < MIN_Q[eng] or used < 0.5 or len(path) < 4:
             return {**r, 'ok': False, 'why': 'текст не ложится на голос'}
-        return {**r, 'ok': True, 's': to_lrc(path, lines, len(lp), HOPS[eng])}
+        return {**r, 'ok': True, 's': to_lrc(path, lines, T, eng)}
     ws, lg = m.words(v, lang)
     lines = split_words(ws)
-    eng = engine(' '.join(lines))
-    lp = m.emit(v, eng)
-    path = [p for p in align(lp, lines, eng, jump=200.0) if p[3] >= MIN_LINE]
+    eng, path, T = best_path(m, v, lines, jump=200.0)
+    path = [p for p in path if p[3] >= MIN_LINE[eng]]
     q = quality(path)
     r = {'kind': 'asr', 'eng': eng, 'q': round(q, 3), 'n': len(path), 'heard': len(lines), 'lang': lg}
-    if len(path) < 6 or q < MIN_Q:
+    if len(path) < 6 or q < MIN_Q[eng]:
         return {**r, 'ok': False, 'why': 'слов не слышно'}
-    return {**r, 'ok': True, 's': to_lrc(path, lines, len(lp), HOPS[eng])}
+    return {**r, 'ok': True, 's': to_lrc(path, lines, T, eng)}
 
 
 def main():
@@ -417,11 +421,15 @@ def main():
             continue
         q = json.loads(line)
         t0 = time.time()
-        try:
-            r = song(m, q['file'], q.get('text'), q.get('lang'))
-        except Exception as e:  # одна битая песня не должна останавливать остальные
-            r = {'ok': False, 'err': (type(e).__name__ + ': ' + str(e))[:300]}
-            if m.dev == 'cuda':
+        for a in (1, 2):
+            try:
+                r = song(m, q['file'], q.get('text'), q.get('lang'))
+                break
+            except Exception as e:  # одна битая песня не должна останавливать остальные
+                r = {'ok': False, 'err': (type(e).__name__ + ': ' + str(e))[:300]}
+                if m.dev != 'cuda' or 'out of memory' not in str(e).lower():
+                    break
+                m.sep = m.mms = m.asr = None  # память видеокарты занята (игра?) — выгружаем модели и пробуем ещё раз
                 m.torch.cuda.empty_cache()
         say({'id': q['id'], **r, 'sec': round(time.time() - t0, 1)})
 
