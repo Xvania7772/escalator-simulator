@@ -84,7 +84,7 @@ export const UID = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && 
 export const UNAME = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || (!tg && ls0('app_name')) || '';
 export const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // открыто значком с экрана «Домой», а не во вкладке
-export const isStandalone = () => { try { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; } catch (e) { return false; } };
+export const isStandalone = () => { try { return navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches; } catch (e) { return false; } };
 
 // ---------- localStorage ----------
 export const store = {

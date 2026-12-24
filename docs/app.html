@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Vinyl</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script data-boot2>window.APP_VER = '202612241705';
+<script data-boot2>window.APP_VER = '202612241713';
 // тёмная тема по умолчанию; «как в Telegram» — в настройках
 try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.classList.add('dark'); } catch (e) { document.documentElement.classList.add('dark'); }</script>
 <style>
@@ -25,6 +25,10 @@ try { if (localStorage.getItem('theme') !== 'tg') document.documentElement.class
 }
 /* отдельное приложение, без Telegram: сверху только «чёлка» и часы */
 html.app { --st: env(safe-area-inset-top, 0px); }
+/* приложение на компьютере без полосы заголовка (кнопка «^» в ней): страница начинается под кнопками окна */
+@media (display-mode: window-controls-overlay) { html.app { --st: env(titlebar-area-height, 0px); } }
+#tbar { position: fixed; z-index: 40; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: env(titlebar-area-height, 0px); overflow: hidden; display: none; align-items: center; padding-left: 26px; font-size: 12px; font-weight: 700; letter-spacing: .3em; color: var(--mut); -webkit-app-region: drag; app-region: drag; }
+@media (display-mode: window-controls-overlay) { #tbar { display: flex; } }
 /* iPhone открывает приложение со значка короче экрана на высоту строки с часами — внизу чёрная полоса.
    Корень высотой 100vh (а не 100%) заставляет iOS растянуть окно на весь экран: github.com/LivingSparks10/ios-pwa-status-bar-gap */
 @media (display-mode: standalone), (display-mode: fullscreen) { html.app, html.app body { height: 100vh; } }
@@ -467,6 +471,8 @@ html.noglass.wide #mini.ct { background: color-mix(in srgb, var(--ct) 40%, var(-
 html.fullon #app, html.fullon #amb { visibility: hidden; transition: visibility 0s .35s; }
 html.fullon .ww, html.idle .ww, html.fullon #views .eq b, html.idle .eq b { animation-play-state: paused !important; }
 
+.alc, #side, #tabs .sd-set { display: none; }
+.lnk { cursor: pointer; } .lnk:hover { text-decoration: underline; color: var(--fg); }
 /* ---------- широкое окно (компьютер): меню слева, панель плеера снизу, полный плеер в две колонки ---------- */
 html.wide #app { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 html.wide #dock { display: contents; } html.wide #views { grid-column: 2; grid-row: 1 / -1; }
@@ -478,6 +484,43 @@ html.wide #mini.ct { background: color-mix(in srgb, color-mix(in srgb, var(--ct)
 html.wide #mini { position: relative; z-index: 3; -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); }
 html.wide .view { max-width: 1040px; padding: 8px 32px 40px; }
 html.wide .hs, html.wide .sticky, html.wide .flt-bar, html.wide .chips.wmode { margin-left: -32px; margin-right: -32px; padding-left: 32px; padding-right: 32px; }
+/* меню слева: вкладки, под ними — плейлисты со своей прокруткой, внизу — настройки */
+html.wide #tabs { overflow: hidden; } html.wide #tabs .sd-h .ib { padding: 0; justify-content: center; border-radius: 50%; }
+html.dark.wide { --mut: rgba(255,255,255,.6); }
+/* «Играть» и «Перемешать» — слева, рядом с названием, а не за полтора экрана от него */
+html.wide .pbar { justify-content: flex-start; gap: 14px; } html.wide .pbar .pplay { order: -2; margin: 0; } html.wide .pbar .pshuf { order: -1; } html.wide .pbar .pbar-l { flex: none; }
+html.wide .gcards { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); } html.wide .btn.wide.flt-open { display: inline-flex; width: auto; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; font-size: 14px; } .keys b { font-weight: 600; } .keys span { color: var(--mut); }
+html.wide.pc #side { display: block; flex: 1; min-height: 0; overflow-y: auto; margin: 10px -12px 0; padding: 4px 12px 8px; border-top: .5px solid var(--sep); }
+html.wide.pc #tabs .sd-set { display: flex; }
+.sd-h { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 0 0 10px; margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--mut); } .sd-h .ib { width: 30px; height: 30px; }
+.sd-i { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 8px; cursor: pointer; } .sd-i:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); } .sd-i.on { background: var(--card); }
+.sd-i .cov { width: 36px; height: 36px; border-radius: 5px; font-size: 14px; } .sd-i .cov.fv { background: linear-gradient(140deg, #ff3d8b, #9a45f5); color: #fff; }
+.sd-i .mid { min-width: 0; flex: 1; } .sd-i .tt { font-size: 13.5px; font-weight: 500; } .sd-i.on .tt { font-weight: 600; } .sd-i .ts { font-size: 12px; margin-top: 0; }
+/* карточки-подсказки — одной строкой */
+html.wide .onb { display: flex; align-items: center; gap: 20px; } html.wide .onb > :first-child { flex: 1; min-width: 0; } html.wide .onb .fbtns { flex: none; flex-wrap: nowrap; margin: 0; }
+html.wide .view[data-v=settings], html.wide .view[data-v=stats], html.wide .view[data-v=addmusic], html.wide .view[data-v=plimport], html.wide .view[data-v=onboard] { max-width: 900px; }
+@media (min-width: 1200px) {
+  html.wide #app { grid-template-columns: 264px minmax(0, 1fr); }
+  html.wide .view { max-width: 1640px; padding-left: 40px; padding-right: 40px; }
+  html.wide .hs, html.wide .sticky, html.wide .flt-bar, html.wide .chips.wmode { margin-left: -40px; margin-right: -40px; padding-left: 40px; padding-right: 40px; }
+  html.wide .inp.srch { max-width: 720px; }
+  /* песни — таблицей: название, альбом, время */
+  html.wide #views .ts-al { display: none; }
+  html.wide #views .alc { display: block; flex: 0 1 36%; min-width: 0; color: var(--mut); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html.wide #views .row .dur { width: 48px; text-align: right; }
+  /* медиатека: плейлисты, артисты и альбомы — в несколько колонок */
+  html.wide .lgrid, html.wide .lgr > .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); column-gap: 28px; } html.wide .lgr > .list > .btn, html.wide .lgr > .list > .empty { grid-column: 1 / -1; }
+  html.wide .seg { max-width: 560px; } html.wide .lgr + *, html.wide .view[data-v=library] .inp { max-width: 560px; }
+}
+@media (min-width: 1400px) {
+  /* главная: волна слева, «Любимое» и «Моя музыка» — столбиком справа от неё */
+  html.wide .view.home { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(300px, 1fr); column-gap: 16px; grid-auto-flow: row dense; align-content: start; }
+  html.wide .view.home > * { grid-column: 1 / -1; min-width: 0; }
+  html.wide .view.home > .wave, html.wide .view.home > .wmode { grid-column: 1; } html.wide .view.home > .wmode { margin-right: 0; padding-right: 0; }
+  html.wide .view.home > .qk { grid-column: 2; grid-row: span 2; grid-template-columns: 1fr; grid-auto-rows: 1fr; margin: 6px 0 12px; }
+  html.wide .view.home .qc { height: auto; min-height: 110px; } html.wide .view.home .qc .qcv { width: 128px; height: 128px; }
+}
 html.wide .wave { height: clamp(240px, 34vh, 330px); } html.wide .wave-l { left: 36px; right: 50%; bottom: 0; top: 0; flex-direction: row; gap: 24px; }
 html.wide .wave-l b { font-size: 40px; letter-spacing: -1px; } html.wide .wave-l .wave-s { font-size: 16px; margin-top: 6px; } html.wide .wave-p { width: 76px; height: 76px; }
 html.wide .wave-f { left: 50%; top: 30px; bottom: 30px; }
@@ -716,6 +759,6 @@ html.sceneon #full, html.sceneon #app, html.sceneon #amb { visibility: hidden; }
 <div id="sheet"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="player.js?v=202612241705"></script>
+<script src="player.js?v=202612241713"></script>
 </body>
 </html>

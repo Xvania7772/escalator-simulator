@@ -13,6 +13,7 @@ import { lib } from './cloud.js';
 import { setAddBackend, takeInbox } from './addmusic.js';
 import { startLibSync } from './libsync.js';
 import { urlCode, dropUrlCode, installScreen, hideSplash, startupImage } from './install.js';
+import { deskReady } from './desk.js';
 import { startUI, prompt, toast, choose, showQr, hideQr, openShared } from './ui.js';
 
 if (tg) {
@@ -152,6 +153,7 @@ window.alert = (m) => log('alert: ' + m);
     const kind = /^(t|al|ar|a|pl)_/.test(sp) ? sp.split('_')[0] : '';
     log('запуск: ' + (kind ? 'по ссылке «поделиться» (' + kind + ')' : sp ? 'с параметром (не «поделиться»)' : 'без параметра'));
     if (kind) openShared(sp);
+    deskReady(); // пункт с значка в панели задач (компьютер)
   }
   setTimeout(covCheck, 8000);
   restore(); // без снимка — здесь; со снимком — пересчитывает контекст очереди по полному каталогу
